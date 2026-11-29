@@ -151,7 +151,8 @@ recorded.
   In the app  Menu > Import bookmarks takes the same files, several at once,
               and shows them under their tag. Undo removes the links that
               import added and nothing else. In the browser version it is
-              Sync > Import bookmarks, without Undo.
+              Sync > Import bookmarks, without Undo. The empty start screen
+              has the same button in both.
 
   Removing    A batch goes by its tag, on the command line or on the web page:
 

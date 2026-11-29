@@ -316,7 +316,11 @@ static const char PAGE[] =
 /* empty-state call-to-action, reused by every empty view */
 "var addCTA='<button class=\"primary addcta\" style=\"margin-top:1rem\" onclick=openSheet()>Add</button>';"
 /* the first-run screen: what AIS is for, and the one thing to do */
-"var emptyCTA='<div class=empty><p class=emptyh>Nothing saved yet</p><p>Save a link, note or password under your own tags.</p>'+addCTA+'</div>';"
+"function pickLinks(){$('filelinks').click()}"
+/* the first-run screen also offers the import: a bookmarks file fills the index
+ * in one step, where Add fills it one record at a time */
+"var emptyCTA='<div class=empty><p class=emptyh>Nothing saved yet</p><p>Save a link, note or password under your own tags.</p>'+addCTA"
+"+'<div class=actions style=\"justify-content:center;margin-top:.6rem\"><button id=emptylinks class=ghost style=\"color:var(--fg)\" onclick=pickLinks()>Import bookmarks</button></div></div>';"
 /* The CSS rule above hides the fab through :has(), which WebKit before 15.4 does
  * not have; there both Adds would show. Same rule, said in JS, for those. */
 "new MutationObserver(function(){$('addbtn').style.display=$('out').querySelector('.addcta')?'none':''})"
@@ -1028,7 +1032,7 @@ static const char PAGE[] =
 "$('synchostbtn').onclick=syncHost;$('syncjoinbtn').onclick=syncJoinPane;$('jgo').onclick=syncJoinGo;"
 "$('expbtn').onclick=fileExport;$('impbtn').onclick=function(){$('fileimp').click()};"
 "$('fileimp').onchange=function(){if(this.files[0])fileImport(this.files[0]);this.value=''};"
-"$('linksbtn').onclick=function(){$('filelinks').click()};"
+"$('linksbtn').onclick=pickLinks;"
 "$('filelinks').onchange=function(){if(this.files.length)linksImport(this.files);this.value=''};"
 "$('syncfldbtn').onclick=function(){syncFolderRun(false,0)};"
 "$('syncfldany').onclick=function(){syncFolderRun(false,1)};"

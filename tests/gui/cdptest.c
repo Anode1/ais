@@ -983,6 +983,15 @@ int main(int argc, char **argv) {
     cdp_eval_bool(c, "(function(){setView('timeline');return true})()", &(int){0});
     ok("Recent is the whole library again", cdp_wait_bool(c, HIT "&&document.getElementById('out').innerText.indexOf('proj-item-2')>=0", 5000) == 0);
 
+    /* the first-run screen carries "Import bookmarks", and it opens the same
+     * file picker as the Sync sheet's button (the seeded index never shows that
+     * screen, so its markup is rendered aside and clicked) */
+    ok("the empty start screen offers Import bookmarks", cdp_wait_bool(c,
+        "(function(){var n=0,f=document.getElementById('filelinks'),d=document.createElement('div');"
+        "f.click=function(){n++};d.innerHTML=emptyCTA;document.body.appendChild(d);"
+        "var b=d.querySelector('#emptylinks'),t=b?b.textContent:'';if(b)b.click();"
+        "d.remove();delete f.click;return n===1&&t==='Import bookmarks'})()", 3000) == 0);
+
     cdp_close(c);
     printf("cdp: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;

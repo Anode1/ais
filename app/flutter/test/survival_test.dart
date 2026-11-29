@@ -122,6 +122,12 @@ void main() {
     expect(find.text('Not backed up yet'), findsOneWidget);
   });
 
+  // The first screen of a fresh install carries the bookmarks import.
+  testWidgets('the empty state offers Import bookmarks', (tester) async {
+    await pumpApp(tester, harness(_FakeStore()));
+    expect(find.text('Import bookmarks'), findsOneWidget);
+  });
+
   testWidgets('the empty state offers Restore from a folder on mobile',
       (tester) async {
     await pumpApp(tester, harness(_FakeStore()));

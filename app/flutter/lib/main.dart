@@ -3210,6 +3210,14 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                 icon: const Icon(Icons.add),
                 label: const Text('Add something'),
               ),
+              // A bookmarks file fills the index in one step, where Add fills
+              // it one record at a time.
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _ais == null ? null : _importLinks,
+                icon: const Icon(Icons.bookmarks_outlined),
+                label: const Text('Import bookmarks'),
+              ),
               // Mobile: the store is empty, which is exactly what a fresh
               // install looks like. Offer the way back to a kept copy: a folder
               // on Android, an exported file on iOS (no folder picker there,
