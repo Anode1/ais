@@ -97,6 +97,16 @@ void main() {
     }
   });
 
+  // The tag sync entry says what crosses and what does not, on both platforms.
+  test('the One tag entry says what a tag sync does', () {
+    for (final sections in [helpSections, helpSectionsIos]) {
+      final body = sections.firstWhere((s) => s.$1 == 'One tag with someone else').$2;
+      expect(body, contains('Each device gets what the other has under that tag and nothing else.'));
+      expect(body, contains('an item crossed off on one device is not removed from the other.'));
+      expect(body, contains('Locked items are not sent.'));
+    }
+  });
+
   // The text names controls by their label; a renamed control makes it a lie.
   test('every control the help names is a label in main.dart', () {
     final src = File('lib/main.dart').readAsStringSync();

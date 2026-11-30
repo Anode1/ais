@@ -61,11 +61,12 @@ const _links = (
 
 const _oneTag = (
   'One tag with someone else',
-  "Menu, Sync & backup, Sync one tag, or Sync this tag in a tag's menu on the "
-      'Tags view. Only the items under that tag go both ways, on the same Wi-Fi, '
-      'and nothing is deleted on either device. Both devices name the same tag: '
-      'one shows a code, the other scans it or types it. Locked items stay '
-      'where they are. A new tag hands over a few items.'
+  'Menu, Sync & backup, Sync one tag shares the items under one tag with '
+      "another device; Sync this tag, in a tag's menu on the Tags view, does "
+      'the same. Each device gets what the other has under that tag and nothing '
+      'else. Nothing is deleted, and an item crossed off on one device is not '
+      'removed from the other. Locked items are not sent. A new tag hands over '
+      'a few chosen items.'
 );
 
 const helpSections = <(String, String)>[

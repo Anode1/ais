@@ -124,21 +124,31 @@ DynamicLibrary _load() {
   throw UnsupportedError('AIS: unsupported platform');
 }
 
-/// Index resolution and saved-default, independent of an open handle: the app
-/// finds the index the CLI would, and persists a new choice, before opening
-/// anything. No env vars; the C resolves home via the OS.
-/// A tag sync's outcome, from "<code> <sent> <arrived> <tagged>".
+/// A tag sync's outcome, from the engine's "<code> <sent> <arrived> <tagged>".
 class TagSyncResult {
   final int code, sent, arrived, tagged;
   const TagSyncResult(this.code, this.sent, this.arrived, this.tagged);
-  // Text that does not parse (NULL: out of memory) reads as no peer.
-  static TagSyncResult parse(String text) {
-    final f = text.trim().split(' ').map(int.tryParse).toList();
+  // Text that does not parse (null: the engine returned NULL, out of memory)
+  // reads as no peer.
+  static TagSyncResult parse(String? text) {
+    final f = (text ?? '').trim().split(' ').map(int.tryParse).toList();
     if (f.length < 4 || f.contains(null)) return const TagSyncResult(-2, 0, 0, 0);
     return TagSyncResult(f[0]!, f[1]!, f[2]!, f[3]!);
   }
 }
 
+/// A tag count from the engine's "<records> <locked>": null when it does not
+/// parse (null: the engine refused the tag, or ran out of memory).
+(int, int)? parseTagCount(String? text) {
+  final f = (text ?? '').trim().split(' ');
+  if (f.length < 2) return null;
+  final n = int.tryParse(f[0]), l = int.tryParse(f[1]);
+  return (n == null || l == null) ? null : (n, l);
+}
+
+/// Index resolution and saved-default, independent of an open handle: the app
+/// finds the index the CLI would, and persists a new choice, before opening
+/// anything. No env vars; the C resolves home via the OS.
 class AisIndex {
   static final DynamicLibrary _lib = _load();
   static final _LocateD _locate =
@@ -147,7 +157,8 @@ class AisIndex {
       _lib.lookupFunction<_DefaultSetC, _DefaultSetD>('ais_embed_default_set');
 
   /// Does [url] name a host outside the private networks (sync_url_is_local
-  /// answering 0)? A join asks first, because it sends everything to that host.
+  /// answering 0)? A join asks first, because it sends this device's items to
+  /// that host: all of them, or a tag sync's one tag.
   /// False for a local address and for one that does not parse: the join
   /// reports a bad address itself.
   static bool urlIsFar(String url) {
@@ -572,23 +583,25 @@ class AisEngine {
   }
 
   /// What a sync of [tag] would move from here: (records, locked), the locked
-  /// ones staying behind. Null for a tag no tag sync takes (blank, a space or
-  /// comma, a leading '-', a due: tag): the engine's rule, ais_scope_key_ok.
-  (int, int)? tagCount(String tag) {
-    final fn = _lib.lookupFunction<_TagCountC, _TagCountD>('ais_embed_tag_count');
-    Pointer<Utf8> t = nullptr, r = nullptr;
-    try {
-      t = tag.toNativeUtf8();
-      r = fn(_h, t);
-      if (r == nullptr) return null;
-      final f = engineText(r).trim().split(' ');
-      if (f.length < 2) return null;
-      final n = int.tryParse(f[0]), l = int.tryParse(f[1]);
-      return (n == null || l == null) ? null : (n, l);
-    } finally {
-      if (t != nullptr) calloc.free(t);
-      if (r != nullptr) _free(r);
-    }
+  /// ones staying behind. Null for a tag no tag sync takes (empty, over 255
+  /// bytes, a blank, comma or '|', a leading '-', a due: tag): the engine's
+  /// rule, ais_scope_key_ok. Off the UI isolate: it walks the whole store.
+  Future<(int, int)?> tagCountAsync(String tag) {
+    final addr = _h.address;
+    return Isolate.run(() {
+      final lib = _load();
+      final fn = lib.lookupFunction<_TagCountC, _TagCountD>('ais_embed_tag_count');
+      final freeFn = lib.lookupFunction<_FreeC, _FreeD>('ais_embed_free');
+      Pointer<Utf8> t = nullptr, r = nullptr;
+      try {
+        t = tag.toNativeUtf8();
+        r = fn(Pointer<Void>.fromAddress(addr), t);
+        return parseTagCount(r == nullptr ? null : engineText(r));
+      } finally {
+        if (t != nullptr) calloc.free(t);
+        if (r != nullptr) freeFn(r);
+      }
+    });
   }
 
   /// One tag sync, hosting ([url] null: wait on [port]) or joining [url], off
@@ -615,7 +628,7 @@ class AisEngine {
           r = lib.lookupFunction<_PullTagC, _PullTagD>('ais_embed_sync_pull_tag')(
               h, u, t, g);
         }
-        return TagSyncResult.parse(r == nullptr ? '' : engineText(r));
+        return TagSyncResult.parse(r == nullptr ? null : engineText(r));
       } finally {
         if (t != nullptr) calloc.free(t);
         if (g != nullptr) calloc.free(g);

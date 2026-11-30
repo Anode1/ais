@@ -11,7 +11,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 // Scan-to-join: the phone's camera opens an ais://sync?host=..&token=.. link
-// (shown as a QR by the host device); Android routes it here. We hand it to Dart
+// (whole index) or an ais://tag?host=..&token=..&tag=.. link (one tag), shown
+// as a QR by the host device; Android routes it here. We hand it to Dart
 // over a MethodChannel -- no in-app QR scanner. A link that cold-started the app
 // waits for getInitialLink; one that arrives while running is pushed as onLink.
 class MainActivity : FlutterActivity() {

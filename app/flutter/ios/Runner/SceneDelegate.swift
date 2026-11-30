@@ -1,8 +1,9 @@
 import Flutter
 import UIKit
 
-// Scan-to-join: iOS opens an ais://sync?host=..&token=.. link (a QR the host
-// device showed) and routes it to the scene; it reaches Dart over the same
+// Scan-to-join: iOS opens an ais://sync?host=..&token=.. link (whole index) or
+// an ais://tag?host=..&token=..&tag=.. link (one tag), a QR the host device
+// showed, and routes it to the scene; it reaches Dart over the same
 // 'ais/deeplink' channel the Android side uses. No in-app QR scanner.
 //
 // Two arrival paths, and BOTH are needed. A link that arrives while the app runs

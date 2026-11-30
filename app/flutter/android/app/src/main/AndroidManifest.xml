@@ -55,7 +55,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
             <!-- Scan-to-join: the camera opens an ais://sync?host=..&token=.. link
-                 (a QR the host device shows); Android routes it here and
+                 (whole index) or an ais://tag?host=..&token=..&tag=.. link (one
+                 tag), a QR the host device shows; Android routes it here and
                  lib/main.dart offers to join. No in-app QR scanner needed. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
