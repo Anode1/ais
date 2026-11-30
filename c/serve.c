@@ -759,7 +759,8 @@ static const char PAGE[] =
 "var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(before&&!(last<before))return;before=last;"
 "for(var i=0;i<L.length;i++){var a=L[i].indexOf('|'),b=L[i].indexOf('|',a+1),c=L[i].indexOf('|',b+1);"
 "if(fn(L[i].slice(0,a),L[i].slice(b+1,c)))return}}}"
-/* The ids come from /api/get without meta, which costs a store scan per item.
+/* The ids come from /api/get without meta=1: with it the server finds each
+ * item's tags by walking every tag's list (keys_of).
  * The tags come from the timeline of one tag: an all-tags search counts there
  * the items with more tags than it names, an any-tag search inside a project
  * keeps the ids the project's timeline holds. */
