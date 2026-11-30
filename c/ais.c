@@ -1566,9 +1566,11 @@ cleanup:
     return rc;
 }
 
-int ais_untag_key(ais *a, const char *key)
+/* ais_untag_key, and with TO (an encoded key) ais_rename_key: the same sweep
+ * over KEY's posting, each live record's update attaching TO as it detaches KEY. */
+static int untag_core(ais *a, const char *key, const char *to)
 {
-    char enc[AIS_KEY_MAX], detach[AIS_KEY_MAX + 2];
+    char enc[AIS_KEY_MAX], detach[2 * AIS_KEY_MAX + 4];
     long ids[64], after = LONG_MIN;
     int n = 0, i, got;
     post_stream s;
@@ -1581,7 +1583,8 @@ int ais_untag_key(ais *a, const char *key)
      * encoded form never contains whitespace, so both sides name the same thing. */
     if (key_encode(key, enc, sizeof enc) != 0)
         return -1;
-    if (snprintf(detach, sizeof detach, "-%s", enc) >= (int)sizeof detach)
+    if (snprintf(detach, sizeof detach, "%s%s-%s", to != NULL ? to : "",
+                 to != NULL ? " " : "", enc) >= (int)sizeof detach)
         return -1;
 
     /* Collect ids FIRST, then mutate: ais_update rewrites the store and the
@@ -1663,6 +1666,26 @@ int ais_untag_key(ais *a, const char *key)
     }
     debug("untag_key: '%s' detached from %d records", enc, n);
     return n;
+}
+
+int ais_untag_key(ais *a, const char *key)
+{
+    return untag_core(a, key, NULL);
+}
+
+int ais_rename_key(ais *a, const char *key, const char *to)
+{
+    char from[AIS_KEY_MAX], enc[AIS_KEY_MAX];
+
+    if (key == NULL || key[0] == '\0' || to == NULL || to[0] == '\0' || to[0] == '-')
+        return -1;
+    if (strlen(to) > AIS_KEY_NAME_MAX || strpbrk(to, " \t\r\n,|") != NULL)
+        return -1;
+    if (key_encode(key, from, sizeof from) != 0 || key_encode(to, enc, sizeof enc) != 0)
+        return -1;
+    if (strcmp(from, enc) == 0)           /* "x -x" would only detach */
+        return -1;
+    return untag_core(a, key, enc);
 }
 
 /* Find a local record whose value hashes to the target (record identity = value).

@@ -1404,6 +1404,74 @@ static void test_readd_after_delete(void)
     scratch_rm(dir);
 }
 
+/* ---- rename_key: every record moves to the new key, a merge into an existing
+ * key included; a deleted record gains nothing; a bad name changes nothing; the
+ * rename crosses to a peer and survives compaction ------------------------- */
+static void test_rename_key(void)
+{
+    ais a, b;
+    struct idvec v;
+    const char *dir = "/tmp/ais_ut_rename", *dirb = "/tmp/ais_ut_renameB";
+    FILE *f;
+
+    scratch_rm(dir);
+    scratch_rm(dirb);
+    ais_open(&a, dir);
+    ais_put(&a, "trp italy", "r1");      /* id 1 */
+    ais_put(&a, "trp",       "r2");      /* id 2 */
+    ais_put(&a, "trp",       "r3");      /* id 3, deleted below */
+    ais_put(&a, "travel",    "r4");      /* id 4: the target already exists */
+    ais_put(&a, "home",      "r5");
+    ais_del(&a, 3);
+
+    CHECK(ais_rename_key(&a, "trp", "") == -1 && ais_rename_key(&a, "trp", "-x") == -1 &&
+          ais_rename_key(&a, "trp", "a b") == -1 && ais_rename_key(&a, "trp", "a,b") == -1 &&
+          ais_rename_key(&a, "trp", "a|b") == -1 && ais_rename_key(&a, "", "x") == -1 &&
+          ais_rename_key(&a, "trp", NULL) == -1, "rename: a name that is not one key is refused");
+    CHECK(ais_rename_key(&a, "trp", "TRP") == -1, "rename: the same key after folding is refused");
+    query(&a, AIS_AND, &v, 1, "trp");
+    { long w[2] = {1, 2}; CHECK(ids_eq(&v, w, 2), "rename: a refused name changed nothing"); }
+
+    CHECK(ais_rename_key(&a, "trp", "travel") == 2, "rename: two live records move");
+    query(&a, AIS_AND, &v, 1, "trp");
+    CHECK(v.n == 0, "rename: the old key finds nothing");
+    query(&a, AIS_AND, &v, 1, "travel");
+    { long w[3] = {1, 2, 4}; CHECK(ids_eq(&v, w, 3), "rename: the new key holds both sets"); }
+    query(&a, AIS_AND, &v, 1, "italy");
+    { long w[1] = {1}; CHECK(ids_eq(&v, w, 1), "rename: another key of a renamed record stays"); }
+    query(&a, AIS_AND, &v, 1, "home");
+    { long w[1] = {5}; CHECK(ids_eq(&v, w, 1), "rename: an unrelated record is untouched"); }
+    CHECK(ais_rename_key(&a, "trp", "travel") == 0, "rename: a second call finds nothing");
+    CHECK(ais_rename_key(&a, "nosuch", "x") == 0, "rename: a key none carries -> 0");
+
+    CHECK(ais_compact(&a) == 0, "rename: compact ok");
+    query(&a, AIS_AND, &v, 1, "travel");
+    { long w[3] = {1, 2, 4}; CHECK(ids_eq(&v, w, 3), "rename: it holds after compaction"); }
+    query(&a, AIS_AND, &v, 1, "trp");
+    CHECK(v.n == 0, "rename: the old key stays empty after compaction");
+
+    /* a peer that held the records under the old key follows at the next import */
+    ais_open(&b, dirb);
+    ais_put(&b, "trp italy", "r1");
+    ais_put(&b, "trp",       "r2");
+    f = tmpfile();
+    CHECK(f != NULL, "rename: a temp file for the export");
+    if (f != NULL) {
+        feed_export(&a, f);
+        rewind(f);
+        feed_import_from(&b, f);
+        fclose(f);
+    }
+    query(&b, AIS_AND, &v, 1, "trp");
+    CHECK(v.n == 0, "rename: the peer's old key is empty");
+    query(&b, AIS_AND, &v, 1, "travel");
+    CHECK(v.n == 3, "rename: the peer has all three under the new key");
+    ais_close(&b);
+    ais_close(&a);
+    scratch_rm(dir);
+    scratch_rm(dirb);
+}
+
 /* ---- untag_key: detaches the key, destroys nothing -------------------- */
 static void test_untag_key(void)
 {
@@ -7367,6 +7435,17 @@ static void test_embed_untag(void)
           strstr(r, "keys") != NULL, "embed untag: all three records remain");
     ais_embed_free(r);
     CHECK(ais_embed_untag(h, "trip") == 0, "embed untag: a second call finds nothing");
+
+    /* Rename tag through the same seam */
+    CHECK(ais_embed_rename_tag(h, "italy", NULL) == -1 && ais_embed_rename_tag(NULL, "italy", "it") == -1 &&
+          ais_embed_rename_tag(h, "italy", "a b") == -1, "embed rename: bad arguments -> -1");
+    CHECK(ais_embed_rename_tag(h, "italy", "home") == 1, "embed rename: one record moves");
+    r = ais_embed_recall(h, "home", 0);
+    CHECK(r != NULL && strcmp(r, "1|venice\n3|keys\n") == 0, "embed rename: it joined the tag that existed");
+    ais_embed_free(r);
+    r = ais_embed_recall(h, "italy", 0);
+    CHECK(r != NULL && r[0] == '\0', "embed rename: the old tag is empty");
+    ais_embed_free(r);
     ais_embed_close(h);
     scratch_rm(dir);
 }
@@ -9109,6 +9188,7 @@ int main(void)
     test_del();
     test_del_key();
     test_untag_key();
+    test_rename_key();
     test_readd_after_delete();
     test_merge_multilink();
     printf("keys:\n");

@@ -118,6 +118,13 @@ int ais_embed_untag(void *handle, const char *tag)
     return ais_untag_key((ais *)handle, tag);
 }
 
+int ais_embed_rename_tag(void *handle, const char *tag, const char *to)
+{
+    if (handle == NULL || tag == NULL || to == NULL)
+        return -1;
+    return ais_rename_key((ais *)handle, tag, to);
+}
+
 int ais_embed_update(void *handle, long id, const char *keys)
 {
     if (handle == NULL || keys == NULL)

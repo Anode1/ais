@@ -89,6 +89,11 @@ int   ais_embed_del(void *handle, long id);
  * calls it off the UI isolate. */
 int   ais_embed_untag(void *handle, const char *tag);
 
+/* Rename TAG to TO on every record under it: the engine's ais_rename_key, the
+ * app's "Rename tag". Returns how many records were renamed, or -1 on error or
+ * a TO that is not one key. Same cost as ais_embed_untag. */
+int   ais_embed_rename_tag(void *handle, const char *tag, const char *to);
+
 /* Edit record ID's keys: each bare token in KEYS attaches, each "-key" detaches.
  * The id and value are unchanged. Returns 0, or -1 if id is unknown/deleted. */
 int   ais_embed_update(void *handle, long id, const char *keys);

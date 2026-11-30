@@ -1073,6 +1073,236 @@ int main(int argc, char **argv) {
         "if(!b.length)return false;b[0].click();return !document.getElementById('synctag').hidden&&document.getElementById('stag').value!==''})()", 5000) == 0);
     cdp_eval_bool(c, "(function(){closeSync();setView('timeline');return true})()", &(int){0});
 
+    /* ---- Delete all these items --------------------------------------
+     * A menu beside the count deletes the set a tag search matches, to the end
+     * of its pages. 120 items under 'bulk' are more than the embedded page
+     * loads at once (100), 7 of them carry a second tag, and the page asks in
+     * requests of gdPage ids, lowered here so that both loops run three times.
+     * setTimeout is wrapped to read the Undo window without waiting it out. */
+#define RUN(js) cdp_eval_bool(c, "(function(){" js ";return true})()", &(int){0})
+#define EL(id) "document.getElementById('" id "')"
+#define ASK(keys) RUN("window.__k=null;fetch('/api/get?keys=" keys "').then(function(r){return r.text()}).then(function(t){window.__k=t})")
+#define GONE(keys) RUN("window.__k=null;(function p(){fetch('/api/get?keys=" keys "').then(function(r){return r.text()})" \
+                       ".then(function(t){if(t.trim()==='')window.__k='gone';else window.__st0.call(window,p,100)})})()")
+#define NLINES "window.__k.split('\\n').filter(function(s){return s.length}).length"
+#define OPENGRP RUN(EL("grpbtn") ".click();" EL("grpdel") ".click()")
+#define SHOWN(id) "(" EL(id) ".hidden===false&&" EL(id) ".offsetParent!==null)"
+    RUN("window.__p=0;window.__st=[];window.__st0=window.setTimeout;"
+        "window.setTimeout=function(f,ms){window.__st.push(ms);return window.__st0.call(window,f,ms)};"
+        "window.__of=window.fetch;"
+        "(async function(){var put=function(k,v){return fetch('/api/put?keys='+encodeURIComponent(k),{method:'POST',body:v})};"
+        "for(var i=0;i<120;i++)await put(i<7?'bulk extra':'bulk','blk-'+i);"
+        "await put('solo','solo-item');await put('pairx pairz','pair-a');await put('pairx pairy pairz','pair-b');"
+        "await put('memo','memo mentions pairx');await put('oldtag','ren-1');await put('oldtag','ren-2');"
+        "await put('target','ren-3');window.__p=1})()");
+    ok("seed 120 items under one tag", cdp_wait_bool(c, "window.__p===1", 60000) == 0);
+    RUN(EL("q") ".value='solo';setView('recall')");
+    ok("a search with one result offers no menu", cdp_wait_bool(c,
+        EL("count") ".textContent==='1 result'&&" EL("grpw") ".hidden===true", 5000) == 0);
+    RUN(EL("q") ".value='bulk';setView('recall')");
+    ok("a tag search with two or more results shows the menu button", cdp_wait_bool(c,
+        EL("grpbtn") ".offsetParent!==null&&" EL("grpbtn") ".getAttribute('aria-label')==='Actions for these results'", 5000) == 0);
+    ok("it sits beside the count", truthy(c, EL("count") ".nextElementSibling.id==='grpw'"));
+    RUN(EL("grpbtn") ".click()");
+    ok("its menu holds the one item", cdp_wait_bool(c,
+        EL("grpmenu") ".hidden===false&&[].map.call(" EL("grpmenu") ".querySelectorAll('button'),function(b){return b.textContent}).join('|')==='Delete all these items'", 3000) == 0);
+    RUN(EL("grpdel") ".click()");
+    ok("the item opens a sheet, and the menu closes", cdp_wait_bool(c,
+        EL("gsheet") ".hidden===false&&" EL("grpmenu") ".hidden===true", 8000) == 0);
+    ok("the title counts every match, loaded or not", truthy(c,
+        EL("gstitle") ".textContent==='Delete 120 items?'"
+        "&&(!" EL("rcmore") "||document.querySelectorAll('#out .hit').length===100)"));
+    ok("the body names the query", truthy(c,
+        EL("gsbody") ".textContent==='The 120 items found by bulk are deleted here, and on your other devices at the next sync.'"));
+    ok("and says how many carry other tags", truthy(c,
+        SHOWN("gsmore") "&&" EL("gsmore") ".textContent==='7 of them also have other tags.'"));
+    ok("no text matches on screen: no sentence about them", truthy(c, EL("gstext") ".hidden===true"));
+    ok("Cancel has the focus, the other button is the destructive one", truthy(c,
+        "document.activeElement.id==='gscancel'&&" EL("gscancel") ".textContent==='Cancel'"
+        "&&" EL("gsgo") ".textContent==='Delete 120 items'&&" EL("gsgo") ".className==='danger-btn'"));
+    RUN(EL("gscancel") ".click()");
+    ok("Cancel closes the sheet", cdp_wait_bool(c, EL("gsheet") ".hidden===true&&grpRows().length>=100", 3000) == 0);
+    ok("and deletes nothing", ASK("bulk") == 0 && cdp_wait_bool(c, "window.__k!==null&&" NLINES "===120", 5000) == 0);
+    RUN("gdPage=50;window.__st=[];window.__n=0;"
+        "window.fetch=function(u,o){if((''+u).indexOf('/api/del-ids')===0)window.__n++;return window.__of.call(window,u,o)}");
+    OPENGRP;
+    cdp_wait_bool(c, EL("gsheet") ".hidden===false", 8000);
+    ok("paged 50 at a time the count is the same", truthy(c, EL("gstitle") ".textContent==='Delete 120 items?'"
+        "&&" EL("gsmore") ".textContent==='7 of them also have other tags.'"));
+    RUN(EL("gsgo") ".click()");
+    ok("confirming hides the rows and the menu", cdp_wait_bool(c,
+        EL("gsheet") ".hidden===true&&grpRows().length===0&&" EL("grpw") ".hidden===true&&!" EL("rcmore")
+        "&&" EL("count") ".textContent==='0 results'", 3000) == 0);
+    ok("behind 'Deleted 120 items' with Undo, for 8 s", truthy(c,
+        "!" EL("toast") ".hidden&&" EL("toast") ".firstChild.textContent==='Deleted 120 items'"
+        "&&!" EL("toastundo") ".hidden&&window.__st.indexOf(8000)>=0"));
+    ok("nothing is deleted inside the window", ASK("bulk") == 0 &&
+        cdp_wait_bool(c, "window.__k!==null&&" NLINES "===120&&window.__n===0", 5000) == 0);
+    RUN(EL("toastundo") ".click()");
+    ok("Undo runs the search again and the rows are back", cdp_wait_bool(c,
+        EL("toast") ".hidden&&grpRows().length>=100&&" EL("grpbtn") ".offsetParent!==null", 5000) == 0);
+    ok("with every item still in the engine", ASK("bulk") == 0 &&
+        cdp_wait_bool(c, "window.__k!==null&&" NLINES "===120&&window.__n===0", 5000) == 0);
+    OPENGRP;
+    cdp_wait_bool(c, EL("gsheet") ".hidden===false", 8000);
+    RUN(EL("gsgo") ".click();delFlush()");
+    ok("when the window closes the items are gone from the engine", GONE("bulk") == 0 &&
+        cdp_wait_bool(c, "window.__k==='gone'", 15000) == 0);
+    ok("in three requests of 50 ids", truthy(c, "window.__n===3"));
+    ok("under their other tag too", ASK("extra") == 0 && cdp_wait_bool(c, "window.__k!==null&&" NLINES "===0", 5000) == 0);
+    ok("an item outside the search remains", ASK("solo") == 0 &&
+        cdp_wait_bool(c, "window.__k!==null&&window.__k.indexOf('solo-item')>=0", 5000) == 0);
+    /* the query as searched: the project first; M = 1 reads in the singular */
+    RUN("projApply('pairx');" EL("q") ".value='pairz';setView('recall')");
+    cdp_wait_bool(c, EL("grpbtn") ".offsetParent!==null", 5000);
+    OPENGRP;
+    ok("inside a project the query names the project first", cdp_wait_bool(c,
+        EL("gsheet") ".hidden===false&&" EL("gstitle") ".textContent==='Delete 2 items?'"
+        "&&" EL("gsbody") ".textContent==='The 2 items found by pairx pairz are deleted here, and on your other devices at the next sync.'", 8000) == 0);
+    ok("one item with another tag reads in the singular", truthy(c,
+        SHOWN("gsmore") "&&" EL("gsmore") ".textContent==='1 of them also has other tags.'"));
+    cdp_key(c, "Escape");
+    ok("Escape closes the sheet", cdp_wait_bool(c, EL("gsheet") ".hidden===true", 3000) == 0);
+    /* Any tag: the tags joined by " or ", and no sentence about other tags */
+    RUN("projApply('');" EL("anyk") ".setAttribute('aria-pressed','true');" EL("q") ".value='pairx memo';setView('recall')");
+    cdp_wait_bool(c, EL("grpbtn") ".offsetParent!==null&&grpRows().length===3", 5000);
+    OPENGRP;
+    ok("with Any tag on the query is joined by or", cdp_wait_bool(c,
+        EL("gsheet") ".hidden===false&&" EL("gstitle") ".textContent==='Delete 3 items?'"
+        "&&" EL("gsbody") ".textContent==='The 3 items found by pairx or memo are deleted here, and on your other devices at the next sync.'"
+        "&&" EL("gsmore") ".hidden===true", 8000) == 0);
+    RUN(EL("gscancel") ".click();" EL("anyk") ".setAttribute('aria-pressed','false');" EL("q") ".value='pairx';setView('recall')");
+    /* text matches on screen stay; a reply that counts fewer than asked says so */
+    cdp_wait_bool(c, "!!" EL("vsep") "&&" EL("grpbtn") ".offsetParent!==null", 5000);
+    OPENGRP;
+    ok("text matches on screen are said to stay", cdp_wait_bool(c,
+        EL("gsheet") ".hidden===false&&" EL("gstitle") ".textContent==='Delete 2 items?'"
+        "&&" SHOWN("gstext") "&&" EL("gstext") ".textContent==='The items found by their text stay.'"
+        "&&" EL("gsmore") ".textContent==='2 of them also have other tags.'", 8000) == 0);
+    RUN("window.fetch=function(u,o){if((''+u).indexOf('/api/del-ids')===0)return Promise.resolve(new Response('deleted 1\\n'));"
+        "return window.__of.call(window,u,o)};" EL("gsgo") ".click()");
+    ok("the text match stays on screen, and the count is its own", cdp_wait_bool(c,
+        EL("count") ".textContent==='1 result'&&grpRows().length===0"
+        "&&[].filter.call(document.querySelectorAll('#out .hit'),function(r){return r.style.display!=='none'&&r.innerText.indexOf('memo mentions pairx')>=0}).length===1", 3000) == 0);
+    RUN("delFlush()");
+    ok("fewer deleted than asked says how many", cdp_wait_bool(c,
+        "!" EL("toast") ".hidden&&" EL("toast") ".firstChild.textContent==='Couldn\\'t delete 1 of 2 items.'", 5000) == 0);
+    RUN("window.fetch=window.__of;setView('recall')");
+    cdp_wait_bool(c, EL("grpbtn") ".offsetParent!==null", 5000);
+    OPENGRP;
+    cdp_wait_bool(c, EL("gsheet") ".hidden===false", 8000);
+    RUN(EL("gsgo") ".click();setView('timeline')");
+    ok("leaving the view deletes the set", GONE("pairx") == 0 && cdp_wait_bool(c, "window.__k==='gone'", 10000) == 0);
+    ok("and the item found by its text is still there", ASK("memo") == 0 &&
+        cdp_wait_bool(c, "window.__k!==null&&window.__k.indexOf('memo mentions pairx')>=0", 5000) == 0);
+    ok("away from Search the menu button is hidden", truthy(c, EL("grpw") ".hidden===true"));
+
+    /* ---- Rename tag ---------------------------------------------------
+     * On the Tags row menu, between Sync this tag and Remove tag. A sheet with
+     * one field; the rename is deferred behind a 5 s Undo like Remove tag; a
+     * name another tag has merges the two; the project follows its tag. */
+#define RNITEM(k) "[].filter.call(" TAGROW(k) ".querySelectorAll('.pop button'),function(x){return x.textContent==='Rename tag'})[0]"
+#define TYPE(v) RUN("var i=" EL("rsname") ";i.value='" v "';i.dispatchEvent(new Event('input'))")
+#define ONETAG "One tag: no space, comma or |, and no leading -."
+    RUN("gdPage=500;location.hash='#tags';setView('tags')");
+    ok("tags view lists the tag to rename", cdp_wait_bool(c, "!!" TAGROW("oldtag"), 5000) == 0);
+    ok("the row menu holds Rename tag in its place", truthy(c,
+        "[].map.call(" TAGROW("oldtag") ".querySelectorAll('.pop button'),function(x){return x.textContent}).join('|')"
+        "==='Make it the project|Sync this tag|Rename tag|Remove tag|Delete 2 items'"));
+    RUN(TAGROW("oldtag") ".querySelector('.tagmenu').click();" RNITEM("oldtag") ".click()");
+    ok("Rename tag opens a sheet titled for the tag", cdp_wait_bool(c,
+        EL("rsheet") ".hidden===false&&" EL("rstitle") ".textContent==='Rename oldtag'"
+        "&&" TAGROW("oldtag") ".querySelector('.pop').hidden===true", 3000) == 0);
+    ok("one field, labelled New name, filled with the tag", truthy(c,
+        "document.querySelector('label[for=rsname]').textContent==='New name'&&" EL("rsname") ".value==='oldtag'"
+        "&&document.querySelectorAll('#rsheet input').length===1"));
+    ok("no autocorrect, no capitalisation", truthy(c,
+        EL("rsname") ".getAttribute('autocorrect')==='off'&&" EL("rsname") ".getAttribute('autocapitalize')==='off'"));
+    ok("Cancel and Rename, Rename off while the name is unchanged", truthy(c,
+        EL("rscancel") ".textContent==='Cancel'&&" EL("rsgo") ".textContent==='Rename'&&" EL("rsgo") ".disabled===true"
+        "&&" EL("rshelp") ".hidden===true"));
+    TYPE("");
+    ok("off while the field is empty", truthy(c, EL("rsgo") ".disabled===true&&" EL("rshelp") ".hidden===true"));
+    TYPE("OLDTAG");
+    ok("off for the same name in another case", truthy(c, EL("rsgo") ".disabled===true&&" EL("rshelp") ".hidden===true"));
+    TYPE("two words");
+    ok("a space is not one tag, and the sheet says so", truthy(c,
+        EL("rsgo") ".disabled===true&&" SHOWN("rshelp") "&&" EL("rshelp") ".textContent==='" ONETAG "'"));
+    TYPE("a,b");
+    ok("nor is a comma", truthy(c, EL("rsgo") ".disabled===true&&" EL("rshelp") ".textContent==='" ONETAG "'"));
+    TYPE("a|b");
+    ok("nor a bar", truthy(c, EL("rsgo") ".disabled===true&&" EL("rshelp") ".textContent==='" ONETAG "'"));
+    TYPE("-x");
+    ok("nor a leading dash", truthy(c, EL("rsgo") ".disabled===true&&" EL("rshelp") ".textContent==='" ONETAG "'"));
+    TYPE("target");
+    ok("another tag's name says the items join it", truthy(c,
+        EL("rsgo") ".disabled===false&&" SHOWN("rshelp")
+        "&&" EL("rshelp") ".textContent==='target already has 1 item. The items tagged oldtag join them.'"));
+    TYPE("newtag");
+    ok("a free name turns Rename on, with nothing under the field", truthy(c,
+        EL("rsgo") ".disabled===false&&" EL("rshelp") ".hidden===true"));
+    RUN(EL("rscancel") ".click()");
+    ok("Cancel closes the sheet and renames nothing", cdp_wait_bool(c,
+        EL("rsheet") ".hidden===true&&!!" TAGROW("oldtag") "&&delCommit===null", 3000) == 0);
+    RUN("window.__st=[];" RNITEM("oldtag") ".click()");
+    TYPE("newtag");
+    RUN(EL("rsgo") ".click()");
+    ok("the row shows the new name at once", cdp_wait_bool(c,
+        EL("rsheet") ".hidden===true&&!!" TAGROW("newtag") "&&!" TAGROW("oldtag"), 3000) == 0);
+    ok("behind 'Renamed oldtag to newtag' with Undo, for 5 s", truthy(c,
+        "!" EL("toast") ".hidden&&" EL("toast") ".firstChild.textContent==='Renamed oldtag to newtag'"
+        "&&!" EL("toastundo") ".hidden&&window.__st.indexOf(5000)>=0"));
+    ok("the engine has not heard of it yet", ASK("oldtag") == 0 &&
+        cdp_wait_bool(c, "window.__k!==null&&window.__k.indexOf('ren-1')>=0&&window.__k.indexOf('ren-2')>=0", 5000) == 0);
+    RUN(EL("toastundo") ".click()");
+    ok("Undo puts the old name back", cdp_wait_bool(c,
+        EL("toast") ".hidden&&!!" TAGROW("oldtag") "&&!" TAGROW("newtag") "&&delCommit===null", 3000) == 0);
+    RUN(RNITEM("oldtag") ".click()");
+    TYPE("newtag");
+    /* a tap on the renamed row's name is "moving on": it commits, then searches the NEW name */
+    RUN(EL("rsgo") ".click();" TAGROW("newtag") ".querySelector('.taglink').click()");
+    ok("a tap on the renamed row searches the new name", cdp_wait_bool(c,
+        "view==='recall'&&" EL("q") ".value==='newtag'&&" EL("out") ".innerText.indexOf('ren-1')>=0"
+        "&&" EL("out") ".innerText.indexOf('ren-2')>=0", 5000) == 0);
+    ok("the old tag is empty", ASK("oldtag") == 0 && cdp_wait_bool(c, "window.__k!==null&&" NLINES "===0", 5000) == 0);
+    ok("the new tag holds the items", ASK("newtag") == 0 &&
+        cdp_wait_bool(c, "window.__k!==null&&" NLINES "===2&&window.__k.indexOf('ren-1')>=0&&window.__k.indexOf('ren-2')>=0", 5000) == 0);
+    /* into a tag that exists: the renamed row hides, and the two merge */
+    RUN(EL("q") ".value='';setView('tags')");
+    cdp_wait_bool(c, "!!" TAGROW("newtag") "&&!!" TAGROW("target"), 5000);
+    RUN(RNITEM("newtag") ".click()");
+    TYPE("target");
+    RUN(EL("rsgo") ".click()");
+    ok("renamed into an existing tag, its row hides", cdp_wait_bool(c,
+        TAGROW("newtag") ".style.display==='none'&&" TAGROW("target") ".style.display===''", 3000) == 0);
+    RUN("delFlush()");
+    ok("and the two tags merge", cdp_wait_bool(c,
+        "!" TAGROW("newtag") "&&!!" TAGROW("target") "&&" TAGROW("target") ".querySelector('.tagcount').textContent==='3'", 5000) == 0
+        && ASK("target") == 0
+        && cdp_wait_bool(c, "window.__k!==null&&" NLINES "===3&&window.__k.indexOf('ren-1')>=0&&window.__k.indexOf('ren-3')>=0", 5000) == 0);
+    /* the project follows its tag */
+    RUN("projApply('target')");
+    cdp_wait_bool(c, "!!document.querySelector('.tagrow.proj')&&!!" TAGROW("target"), 5000);
+    RUN(RNITEM("target") ".click()");
+    TYPE("final");
+    RUN(EL("rsgo") ".click()");
+    ok("inside the Undo window the project keeps its name", truthy(c, "proj==='target'"));
+    RUN("delFlush()");
+    ok("renaming the project's tag renames the project", cdp_wait_bool(c,
+        "proj==='final'&&localStorage.getItem('ais.project:'+lib)==='final'&&" EL("pname") ".textContent==='final'"
+        "&&!!document.querySelector('.tagrow.proj')&&document.querySelector('.tagrow.proj .taglink').textContent==='final'", 5000) == 0);
+    /* a refusal: the sentence, the old name back in the list, the project too */
+    cdp_wait_bool(c, "!!" TAGROW("final"), 5000);
+    RUN("window.fetch=function(u,o){if((''+u).indexOf('/api/rename-tag')===0)return Promise.resolve(new Response('cannot rename\\n',{status:400}));"
+        "return window.__of.call(window,u,o)};" RNITEM("final") ".click()");
+    TYPE("zzz");
+    RUN(EL("rsgo") ".click();delFlush()");
+    ok("a refused rename says so", cdp_wait_bool(c,
+        "!" EL("toast") ".hidden&&" EL("toast") ".firstChild.textContent==='Couldn\\'t rename that tag.'", 5000) == 0);
+    ok("and the list and the project keep the old name", cdp_wait_bool(c,
+        "proj==='final'&&!!" TAGROW("final") "&&!" TAGROW("zzz"), 5000) == 0);
+    RUN("window.fetch=window.__of;window.setTimeout=window.__st0;projApply('');" EL("q") ".value='';setView('timeline')");
+
     /* the first-run screen carries "Import bookmarks", and it opens the same
      * file picker as the Sync sheet's button (the seeded index never shows that
      * screen, so its markup is rendered aside and clicked) */

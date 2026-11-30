@@ -101,6 +101,24 @@ screen, while the safe one runs a 5s undo window instead of a modal (nothing
 reaches the engine until it lapses). The app's Tags row has the safe one only
 (`ais_embed_untag`), with the same 5s window; the app has no delete-under.
 
+## Actions on a set
+
+Three actions take a whole set and share one shape in all three front ends:
+shown as done at once, Undo in a toast, and the engine told only when the
+window closes or the user moves on.
+
+| Action | Where | Engine | Undo |
+|---|---|---|---|
+| Remove tag | a Tags row's menu | `ais_untag_key` | 5 s |
+| Rename tag | a Tags row's menu | `ais_rename_key` | 5 s |
+| Delete all these items | the result count's menu, from 2 tag matches | `ais_del` per id | 8 s |
+
+Delete all these items collects every id the search matches before it asks,
+so the count in the question is the set that goes; items found only by their
+text are not in it. The app runs each of the three off the UI isolate with
+writes held back, and in place when the caller cannot wait (a sync starting,
+the app leaving).
+
 ## Reference shots
 
 Both web pages, one index, one viewport (1024x820), `#timeline`:

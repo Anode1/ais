@@ -292,6 +292,16 @@ int  ais_del_key(ais *a, const char *key);
  * administrative command behind a confirmation prompt. */
 int  ais_untag_key(ais *a, const char *key);
 
+/* Rename a tag: every live record filed under KEY gains TO and loses KEY in one
+ * update each, by ais_untag_key's sweep (same cost, and the same record of the
+ * detach for a deleted one, which does not gain TO). When TO already has
+ * records the two sets become one. It reaches peers as the detach and attach
+ * facts a hand edit of each record would send. TO is one key: not empty, at
+ * most AIS_KEY_NAME_MAX bytes, no blank, comma or '|', no leading '-', and not
+ * KEY itself after folding. Returns the number of records renamed (>= 0), or
+ * -1 on error or a refused TO. */
+int  ais_rename_key(ais *a, const char *key, const char *to);
+
 /* Retrieval mode for ais_get(). */
 typedef enum { AIS_AND, AIS_OR } ais_mode;
 

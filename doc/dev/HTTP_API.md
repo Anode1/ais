@@ -48,6 +48,7 @@ editable there.
 | POST | `/api/update?id=N&keys=A+-B` | attach/detach tags (a `-` prefix detaches) |
 | POST | `/api/setvalue?id=N` | replace one value in place; body is `oldvalue\nnewtext`. The old value is one line (a document's is its `blobs/` path, from the row's `aisdoc:` header line); the new text may span lines, and the engine stores it inline or as a fresh document blob, as saving does |
 | POST | `/api/del?id=N` | delete one record; 404 with the body `no record N` when no live record has that id, 400 when `id` is missing |
+| POST | `/api/del-ids` | delete the records the body lists (ids separated by blanks or newlines), each as `/api/del` does; replies `deleted N`, the live records that went. The pages' "Delete all these items" sends 500 ids a request |
 | POST | `/api/reveal` | body is `passphrase\nmarked-value`; replies with the cleartext, or empty |
 
 There is deliberately no `/api/add`: the CLI's `--add ID -v VALUE` (a second link
@@ -67,10 +68,12 @@ thing you were protecting.
 | --- | --- | --- |
 | POST | `/api/untag?keys=KEY` | remove the tag, KEEP every record |
 | POST | `/api/del-under?keys=KEY` | DELETE every record filed under the tag |
+| POST | `/api/rename-tag?keys=OLD&to=NEW` | rename the tag on every record (`ais_rename_key`); replies `renamed N`. NEW that another tag has merges the two. 400 `cannot rename` when NEW is not one tag (empty, over 255 bytes, a blank, comma or `\|`, a leading `-`) or is OLD after case folding |
 
-Both take **one** tag, not the whitespace-separated list every other endpoint
-takes, and refuse a value containing whitespace with a 400. Folding `a b` to
-`a_b` and answering 200 for a tag that cannot exist is worse than saying no.
+All three take **one** tag in `keys`, not the whitespace-separated list every
+other endpoint takes, and refuse a value containing whitespace with a 400.
+Folding `a b` to `a_b` and answering 200 for a tag that cannot exist is worse
+than saying no.
 
 `/api/del-under` discards each record's document or encrypted blob
 (`ais_doc_discard`) before tombstoning, the same pre-pass the CLI's `--del-under`

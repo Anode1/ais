@@ -30,11 +30,25 @@
   border-radius: 10px; padding: .6rem; }
 .fldrow { display: flex; gap: .5rem; align-items: center; }
 .fldrow input { flex: 1; margin-bottom: 0; }
+/* the results' menu beside the count, and the two sheets it and the Tags row
+   menu open: Delete all these items, Rename tag */
+#grpw { position: relative; display: inline-flex; }
+#grpw[hidden] { display: none; }
+#grpbtn { margin: -8px -12px -8px -8px; color: var(--muted); }
+#gsheet, #rsheet { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .35);
+  display: flex; align-items: flex-end; justify-content: center; }
+#gsheet[hidden], #rsheet[hidden] { display: none; }
+@media (min-width: 600px) { #gsheet, #rsheet { align-items: center; } }
+#gsheet .card, #rsheet .card { max-height: 85vh; overflow-y: auto; }
+#gsheet p { margin: .2rem 0 .6rem; }
+#rsheet input { font-size: 16px; }       /* under 16px, iOS zooms on focus */
 </style>
 
 <!-- frosted header: title + count, then a rounded search row (recall-first) -->
 <header id="bar">
   <div class="titlerow"><span class="brand">AIS</span><span id="count" class="muted"></span>
+    <span id="grpw" hidden><button id="grpbtn" class="iconbtn" aria-label="Actions for these results" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
+      <div id="grpmenu" class="pop" role="menu" hidden><button id="grpdel" role="menuitem" class="danger">Delete all these items</button></div></span>
     <button id="menubtn" class="iconbtn" aria-label="More" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
     <div id="menu" class="pop" role="menu" hidden>
       <button id="cleanbtn" role="menuitem">Free up space</button>
@@ -164,6 +178,34 @@
     <div class="actions">
       <button id="dscancel" class="ghost">Cancel</button>
       <button id="dsgo" class="danger-btn" disabled>Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Delete all these items: the set a tag search matches, counted before it asks -->
+<div id="gsheet" hidden role="dialog" aria-modal="true" aria-labelledby="gstitle">
+  <div class="card">
+    <h2 id="gstitle"></h2>
+    <p id="gsbody"></p>
+    <p id="gsmore" hidden></p>
+    <p id="gstext" hidden>The items found by their text stay.</p>
+    <div class="actions">
+      <button id="gscancel" class="ghost">Cancel</button>
+      <button id="gsgo" class="danger-btn">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Rename tag: one field; a name another tag has merges the two -->
+<div id="rsheet" hidden role="dialog" aria-modal="true" aria-labelledby="rstitle">
+  <div class="card">
+    <h2 id="rstitle"></h2>
+    <label for="rsname" class="muted" style="font-size:.85rem">New name</label>
+    <input id="rsname" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <p id="rshelp" class="hint" hidden></p>
+    <div class="actions">
+      <button id="rscancel" class="ghost">Cancel</button>
+      <button id="rsgo" class="primary" disabled>Rename</button>
     </div>
   </div>
 </div>
@@ -629,10 +671,12 @@ async function edSave() {
 }
 
 async function recall() {
+  if (gdPend) { gdStale = true; delFlush(); }   // a new search settles a pending Delete all these items
   var q = $('q').value.trim(); if (!q) return;
   var g = gen;
   var oo = anyTag() ? '&or=1' : '';
   rcProj = rcAll ? '' : proj; rcAll = false;
+  rcQ = q; rcOr = oo;                   // the search on screen, for Delete all these items
   // inside a project the AND query carries the project; an OR query keeps the
   // typed tags ORed and drops the rows not filed under it (meta names the tags)
   var u = '/api/get?keys=' + encodeURIComponent(rcProj && !oo ? rcProj + ' ' + q : q) + oo + (rcProj && oo ? '&meta=1' : '');
@@ -866,6 +910,7 @@ async function loadTags() {
   var t = await (await fetch('/api/tags')).text();
   if (g != gen) return;                 // the view moved on: drop it
   var lines = t.split('\n').filter(function (s){ return s.length; });
+  tgAll = lines;                        // Rename tag reads the counts from it
   var out = $('out'); out.innerHTML = '';
   setCount(lines.length + ' tag' + (lines.length==1?'':'s'));
   if (!lines.length) { out.innerHTML = '<p class="empty">No tags yet.</p>'; return; }
@@ -900,7 +945,10 @@ async function loadTags() {
     var sy = document.createElement('button'); sy.setAttribute('role', 'menuitem');
     sy.textContent = 'Sync this tag';
     sy.onclick = function () { closePops(); openTagSync(key); };
-    box.appendChild(pj); box.appendChild(sy); box.appendChild(u); if (count !== '') box.appendChild(x);
+    var rn = document.createElement('button'); rn.setAttribute('role', 'menuitem');
+    rn.textContent = 'Rename tag';
+    rn.onclick = function () { closePops(); openRename(key); };
+    box.appendChild(pj); box.appendChild(sy); box.appendChild(rn); box.appendChild(u); if (count !== '') box.appendChild(x);
     m.onclick = function () { popToggle(m, box); };
     row.appendChild(b); row.appendChild(n); row.appendChild(m); row.appendChild(box);
     out.appendChild(row);
@@ -963,9 +1011,182 @@ async function openDelUnder(key) {
   $('dsheet').querySelector('.card').focus();   // not the input: the keyboard would cover the preview
 }
 function closeDel(){ $('dsheet').hidden = true; dsKey = ''; }
+
+// DELETE ALL THESE ITEMS: the set a tag search matches, to the end of its
+// pages. The ids are taken once, before the confirm, so the number asked about
+// is the number that goes. Items found only by their text are not in the set.
+var rcQ = '', rcOr = '', tgAll = [];
+var gdPage = 500, gd = null, gdPend = false, gdStale = false;
+function lowerA(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }
+// the tag matches on screen: the rows above "Found in the text"
+function grpRows() {
+  var a = [], c = $('out').children, i;
+  for (i = 0; i < c.length && c[i].id != 'vsep'; i++)
+    if (c[i].classList.contains('hit') && c[i].dataset.id && c[i].style.display != 'none') a.push(c[i]);
+  return a;
+}
+// the menu shows for a tag search with two or more items on screen
+function grpSync() {
+  var n = 0, s = {};
+  if (view == 'recall' && !gdPend)
+    grpRows().forEach(function (r) { if (!s[r.dataset.id]) { s[r.dataset.id] = 1; n++; } });
+  $('grpw').hidden = n < 2;
+  if (n < 2) $('grpmenu').hidden = true;
+}
+new MutationObserver(grpSync).observe($('out'), { childList: true });
+function grpSay(t) { if (delTimer) $('count').textContent = t; else toastNote(t); }
+async function grpOpen() {
+  closePops(); delFlush();      // a pending delete would still be counted
+  if (view != 'recall' || !rcQ) return;
+  var g = gen, q = rcQ, or = rcOr, pj = rcProj, keys = pj && !or ? pj + ' ' + q : q;
+  // the tags the query names, each once ("Trip" and "trip" are one tag)
+  var names = {}, nk = 0;
+  keys.split(' ').forEach(function (k) { k = lowerA(k); if (k && !names[k]) { names[k] = 1; nk++; } });
+  var ids = [], seen = {}, m = 0, after = 0;
+  for (;;) {
+    var L = (await (await fetch('/api/get?keys=' + encodeURIComponent(keys) + or + '&meta=1&count=' + gdPage
+      + (after > 0 ? '&after=' + after : ''))).text()).split('\n').filter(function (s) { return s.length; });
+    if (!L.length) break;
+    var last = +L[L.length - 1].slice(0, L[L.length - 1].indexOf('|'));
+    if (!(last > after)) break;
+    after = last;
+    L.forEach(function (ln) {
+      var p = ln.indexOf('|'), r = ln.indexOf('|', p + 1), id = ln.slice(0, p), ks = ln.slice(p + 1, r);
+      if (pj && or && (' ' + ks + ' ').indexOf(' ' + pj + ' ') < 0) return;   // outside the project
+      if (seen[id]) return;     // one line per link: an item counts once
+      seen[id] = 1; ids.push(id);
+      if (!or && ks.split(' ').filter(function (k) { return k; }).length > nk) m++;
+    });
+  }
+  if (g != gen || view != 'recall') return;   // the view moved on
+  var n = ids.length;
+  if (!n) { recall(); return; }
+  var w = n + ' item' + (n == 1 ? '' : 's');
+  gd = { ids: ids, raw: $('q').value, proj: pj };
+  $('gstitle').textContent = 'Delete ' + w + '?';
+  $('gsbody').textContent = 'The ' + w + ' found by ' + (pj ? pj + ' ' : '')
+    + q.split(' ').filter(function (k) { return k; }).join(or ? ' or ' : ' ')
+    + (n == 1 ? ' is' : ' are') + ' deleted here, and on your other devices at the next sync.';
+  $('gsmore').textContent = m == 1 ? '1 of them also has other tags.' : m + ' of them also have other tags.';
+  $('gsmore').hidden = !m;
+  $('gstext').hidden = !$('vsep');
+  $('gsgo').textContent = 'Delete ' + w;
+  $('gsheet').hidden = false;
+  $('gscancel').focus();
+}
+function closeGrp() { $('gsheet').hidden = true; gd = null; }
+// 500 ids a request, one request at a time
+function grpCommit(ids) {
+  var n = ids.length, i = 0, done = 0, g = gen;
+  gdPend = false;
+  (function next() {
+    if (i >= n) {
+      if (done < n) grpSay("Couldn't delete " + (n - done) + ' of ' + n + ' items.');
+      // a view loaded while later requests were still going may list items now gone
+      if (n > gdPage && (gdStale || g != gen)) setView(view);
+      gdStale = false;
+      return;
+    }
+    var b = ids.slice(i, i + gdPage).join('\n'); i += gdPage;
+    fetch('/api/del-ids', { method: 'POST', body: b }).then(function (r) { return r.text(); })
+      .then(function (t) { var d = /^deleted (\d+)/.exec(t); if (d) done += +d[1]; next(); },
+            function () { next(); });
+  })();
+}
+function grpGo() {
+  var d = gd; if (!d) return;
+  closeGrp(); delFlush();
+  var n = d.ids.length, set = {}, left = 0;
+  d.ids.forEach(function (id) { set[id] = 1; });
+  [].forEach.call($('out').querySelectorAll('.hit'), function (r) {
+    if (set[r.dataset.id]) r.style.display = 'none';
+    else if (r.style.display != 'none') left++;
+  });
+  var mb = $('rcmore'); if (mb) mb.remove();    // the next page would list what is going
+  gdPend = true; grpSync();
+  $('count').textContent = left + ' result' + (left == 1 ? '' : 's');
+  delPending('Deleted ' + n + ' item' + (n == 1 ? '' : 's'),
+    function () { grpCommit(d.ids); },
+    // nothing was sent: the same search again brings the rows back
+    function () { gdPend = false; $('q').value = d.raw; rcAll = !d.proj && !!proj; recall(); });
+  clearTimeout(delTimer); delTimer = setTimeout(delFlush, 8000);   // a longer window than one item's
+}
+
+// RENAME TAG: deferred like Remove tag. The row shows the new name at once and
+// the engine hears of it when the window lapses or the user moves on.
+var rnKey = '';
+function tagOne(s) { return !!s && !/[\s,|]/.test(s) && s.charAt(0) != '-' && ulen(s) <= 255; }
+function tagRowOf(k, fold) {
+  var row = null;
+  [].forEach.call(document.querySelectorAll('.taglink'), function (b) {
+    if (fold ? lowerA(b.textContent) == lowerA(k) : b.textContent == k) row = b.parentNode;
+  });
+  return row;
+}
+function rnCheck() {
+  var v = $('rsname').value.trim(), one = tagOne(v), same = lowerA(v) == lowerA(rnKey), t = '';
+  if (v && !one) t = 'One tag: no space, comma or |, and no leading -.';
+  else if (one && !same) tgAll.forEach(function (ln) {
+    var p = ln.indexOf('|'), c = ln.slice(0, p), k = ln.slice(p + 1);
+    if (c !== '' && lowerA(k) == lowerA(v))
+      t = k + ' already has ' + c + ' item' + (+c == 1 ? '' : 's') + '. The items tagged ' + rnKey + ' join them.';
+  });
+  $('rshelp').textContent = t; $('rshelp').hidden = !t;
+  $('rsgo').disabled = !one || same;
+}
+function openRename(k) {
+  delFlush(); rnKey = k;
+  $('rstitle').textContent = 'Rename ' + k;
+  $('rsname').value = k; rnCheck();
+  $('rsheet').hidden = false;
+  $('rsname').focus(); $('rsname').select();
+}
+function closeRename() { $('rsheet').hidden = true; rnKey = ''; }
+function rnName(row, k) {
+  row.querySelector('.taglink').lastChild.textContent = k;
+  row.querySelector('.tagmenu').setAttribute('aria-label', 'Actions for ' + k);
+}
+function renameGo() {
+  if ($('rsgo').disabled) return;
+  var k = rnKey, nw = $('rsname').value.trim();
+  closeRename(); delFlush();
+  var row = tagRowOf(k), other = tagRowOf(nw, true);
+  // until the commit the row still acts for the old name: a tap on its name
+  // searches the new one, any other tap settles the rename first
+  var trap = function (e) {
+    e.stopPropagation(); e.preventDefault();
+    if (e.target.closest('.taglink')) { $('q').value = nw; setView('recall'); } else delFlush();
+  };
+  if (row) {
+    if (other && other != row) row.style.display = 'none'; else rnName(row, nw);
+    row.addEventListener('click', trap, true);
+  }
+  delPending('Renamed ' + k + ' to ' + nw,
+    function () {
+      var was = k == proj;
+      if (was) { proj = nw; projStore(nw); projRender(); }   // the project follows its tag
+      var bad = function () {
+        if (was && proj == nw) { proj = k; projStore(k); projRender(); }
+        Promise.resolve(view == 'tags' ? loadTags() : null)
+          .then(function () { grpSay("Couldn't rename that tag."); });
+      };
+      fetch('/api/rename-tag?keys=' + encodeURIComponent(k) + '&to=' + encodeURIComponent(nw), { method:'POST' })
+        .then(function (r) {
+          return r.text().then(function (t) {
+            if (!r.ok || t.indexOf('renamed') != 0) bad(); else if (view == 'tags') loadTags();
+          });
+        }, bad);
+    },
+    function () {
+      if (!row) return;
+      row.removeEventListener('click', trap, true);
+      row.style.display = ''; rnName(row, k);
+    });
+}
 function setView(v) {
   delFlush();
   view = v; gen++;
+  $('grpw').hidden = true;              // the results' menu returns with the next tag search
   [].forEach.call(document.querySelectorAll('#bnav button'), function (b) {
     b.className = (b.dataset.v == v) ? 'on' : '';
   });
@@ -1218,6 +1439,21 @@ $('dsgo').onclick = async function () {
   if (k == proj) { proj = ''; projStore(''); projRender(); }   // the project went with its items
   loadTags();
 };
+$('grpbtn').onclick = function () { popToggle(this, $('grpmenu')); };
+$('grpdel').onclick = grpOpen;
+$('gscancel').onclick = closeGrp;
+$('gsgo').onclick = grpGo;
+backdrop('gsheet', closeGrp);
+$('rscancel').onclick = closeRename;
+$('rsgo').onclick = renameGo;
+backdrop('rsheet', closeRename);
+$('rsname').oninput = rnCheck;
+$('rsname').onkeydown = function (e) { if (e.key == 'Enter') renameGo(); };
+document.addEventListener('keydown', function (e) {
+  if (e.key != 'Escape') return;
+  if (!$('gsheet').hidden) closeGrp();
+  if (!$('rsheet').hidden) closeRename();
+});
 document.addEventListener('keydown', function (e) {
   if (e.key != 'Escape') return;
   closePops();

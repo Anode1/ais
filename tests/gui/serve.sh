@@ -370,6 +370,38 @@ ok "untag: a multi-key value is refused"  "400" \
    "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/untag?keys=aa+bb")"
 ok "del-under: a multi-key value is refused" "400" \
    "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/del-under?keys=aa+bb")"
+
+# --- rename a tag: the records move, a bad name changes nothing ------------
+printf 'r one' | curl -s -X POST --data-binary @- "$B/api/put?keys=rold+rkeep" >/dev/null
+printf 'r two' | curl -s -X POST --data-binary @- "$B/api/put?keys=rold" >/dev/null
+ok "rename-tag: a name with a comma is refused" "400" \
+   "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/rename-tag?keys=rold&to=a%2Cb")"
+ok "rename-tag: no new name is refused" "400" \
+   "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/rename-tag?keys=rold")"
+ok "rename-tag: the refused names changed nothing" "r two" "$(curl -s "$B/api/get?keys=rold")"
+ok "rename-tag: reports how many records moved" "renamed 2" \
+   "$(curl -s -X POST "$B/api/rename-tag?keys=rold&to=rnew")"
+empty "rename-tag: the old tag is gone" "$(curl -s "$B/api/get?keys=rold")"
+ok "rename-tag: the new tag finds the record" "r two" "$(curl -s "$B/api/get?keys=rnew")"
+ok "rename-tag: the record kept its other tag" "r one" "$(curl -s "$B/api/get?keys=rkeep+rnew")"
+
+# --- delete a list of ids: what "Delete all these items" sends -------------
+printf 'g one' | curl -s -X POST --data-binary @- "$B/api/put?keys=gtag" >/dev/null
+printf 'g two' | curl -s -X POST --data-binary @- "$B/api/put?keys=gtag" >/dev/null
+printf 'g three' | curl -s -X POST --data-binary @- "$B/api/put?keys=gtag" >/dev/null
+gids=$(curl -s "$B/api/get?keys=gtag" | cut -d'|' -f1)
+g1=$(echo "$gids" | sed -n 1p); g2=$(echo "$gids" | sed -n 2p)
+ok "del-ids: counts the live records that went; a dead and an unknown id are passed over" "deleted 2" \
+   "$(printf '%s\n%s\n%s 99999999\n' "$g1" "$g2" "$g1" | curl -s -X POST --data-binary @- "$B/api/del-ids")"
+ok "del-ids: the record not named stays" "g three" "$(curl -s "$B/api/get?keys=gtag")"
+case "$(curl -s "$B/api/get?keys=gtag")" in
+    *"g one"*|*"g two"*) echo "  FAIL del-ids: a named record is still there"; fail=$((fail+1)) ;;
+    *) echo "  ok   del-ids: the named records are gone"; pass=$((pass+1)) ;;
+esac
+ok "del-ids: an empty body deletes nothing" "deleted 0" \
+   "$(printf '' | curl -s -X POST --data-binary @- "$B/api/del-ids")"
+ok "del-ids: text is not an id" "deleted 0" \
+   "$(printf 'all' | curl -s -X POST --data-binary @- "$B/api/del-ids")"
 # /api/del-under shreds encrypted blobs before tombstoning, as /api/del and the
 # CLI do. The blob reference is written by hand, so no crypto module is needed.
 mkdir -p "$IDX/blobs"

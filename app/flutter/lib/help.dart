@@ -34,6 +34,14 @@ const _find = (
       'Recent lists everything by date. Tags lists every tag you used.'
 );
 
+const _sets = (
+  'Many items at once',
+  'After a search, tap the result count and choose Delete all these items: '
+      'every item the search finds goes, after one question, with Undo for 8 '
+      "seconds. On the Tags view a tag's menu has Rename tag and Remove tag; "
+      'both keep the items.'
+);
+
 const _projects = (
   'Projects',
   'A project is a tag you work in for a while. Make it the project, in a '
@@ -79,6 +87,7 @@ const helpSections = <(String, String)>[
   ),
   _reminders,
   _find,
+  _sets,
   _projects,
   _secrets,
   (
@@ -108,6 +117,7 @@ const helpSectionsIos = <(String, String)>[
   ),
   _reminders,
   _find,
+  _sets,
   _projects,
   _secrets,
   (

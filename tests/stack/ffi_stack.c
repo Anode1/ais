@@ -61,6 +61,9 @@ static void *work(void *unused)
         /* the app's Remove tag: ais_untag_key, one ais_update per record under
          * the tag. The index holds two such records. */
         g_rc = (ais_embed_untag(h, "alpha") == 2) ? 0 : 10;
+    } else if (strcmp(g_mode, "rename") == 0) {
+        /* the app's Rename tag: the same sweep, each update attaching too */
+        g_rc = (ais_embed_rename_tag(h, "alpha", "omega") == 2) ? 0 : 11;
     } else if (strcmp(g_mode, "tagsync") == 0) {
         /* the app's Sync one tag, joining: the scoped export of what this index
          * holds under the tag, then the scoped import, record by record, through

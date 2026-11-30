@@ -162,6 +162,13 @@ static const char PAGE[] =
 "#dsheet .ghost{font:inherit;padding:.6rem 1rem;border-radius:8px;cursor:pointer;color:var(--fg)}"
 ".danger-btn{background:var(--danger);color:#fff;border:0;border-radius:8px;font:inherit;font-weight:600;padding:.6rem 1rem;cursor:pointer}"
 ".danger-btn[disabled]{opacity:.45;cursor:not-allowed}"
+/* the results' menu beside the count, and the two sheets it and the Tags row
+ * menu open: Delete all these items, Rename tag */
+"#grpw{position:relative;display:inline-flex}#grpw[hidden]{display:none}#grpbtn{margin:-8px -12px -8px -8px;color:var(--muted)}"
+"#gsheet,#rsheet{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}"
+"#gsheet[hidden],#rsheet[hidden]{display:none}"
+"#gsheet .card,#rsheet .card{max-height:85vh;overflow-y:auto}#gsheet p{margin:.2rem 0 .6rem}"
+"#gsheet .ghost,#rsheet .ghost{color:var(--fg)}#rsheet input{font-size:16px}"
 ".loadmore{display:block;width:100%;margin:1rem 0;padding:.6rem;border:1px solid var(--line);background:var(--card);color:var(--accent);border-radius:8px;cursor:pointer;font:inherit}"
 ".loadmore:hover{background:var(--field)}"
 ".chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.2rem 0 .7rem}"
@@ -204,6 +211,9 @@ static const char PAGE[] =
 ".hint{font-size:.8rem;color:var(--muted);margin:-.55rem 0 .8rem .2rem}"
 "</style>"
 "<header id=bar><div class=barin><div class=titlerow><span class=brand>AIS</span><span id=count class=muted></span>"
+"<span id=grpw hidden><button id=grpbtn class=iconbtn aria-label='Actions for these results' aria-haspopup=menu aria-expanded=false>"
+"<svg viewBox='0 0 24 24' width=24 height=24 aria-hidden=true><path d='M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'/></svg></button>"
+"<div id=grpmenu class=pop role=menu hidden><button id=grpdel role=menuitem class=danger>Delete all these items</button></div></span>"
 "<button id=menubtn class=iconbtn aria-label='More' aria-haspopup=menu aria-expanded=false>"
 "<svg viewBox='0 0 24 24' width=24 height=24 aria-hidden=true><path d='M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'/></svg></button>"
 "<div id=menu class=pop role=menu hidden><button id=cleanbtn role=menuitem>Free up space</button>"
@@ -239,6 +249,16 @@ static const char PAGE[] =
 "<input id=storepath autocomplete=off autocapitalize=off spellcheck=false>"
 "<div class=actions><button id=storecancel class=ghost>Cancel</button><button id=storeok class=primary>Open</button></div></div></div>"
 "<div id=dsheet hidden role=dialog aria-modal=true aria-labelledby=dstitle>""<div class=card tabindex=-1><h2 id=dstitle>Delete these items?</h2>""<p class=lead>This deletes the items, not the tag.</p>""<p id=dsbody class=muted style='font-size:.9rem'></p>""<ul id=dsprev class=prev></ul>""<p><button id=dskeep class=link>Keep the items, remove only the tag</button></p>""<label for=dsname style='font-size:.85rem;color:var(--muted)'>Type the tag name to confirm</label>""<input id=dsname autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>""<div class=row style='display:flex;gap:.5rem;justify-content:flex-end;margin-top:.6rem'>""<button id=dscancel class=ghost>Cancel</button>""<button id=dsgo class=danger-btn disabled>Delete</button></div></div></div>"
+/* Delete all these items: the set a tag search matches, counted before it asks */
+"<div id=gsheet hidden role=dialog aria-modal=true aria-labelledby=gstitle><div class=card><h2 id=gstitle></h2>"
+"<p id=gsbody></p><p id=gsmore hidden></p><p id=gstext hidden>The items found by their text stay.</p>"
+"<div class=actions><button id=gscancel class=ghost>Cancel</button><button id=gsgo class=danger-btn>Delete</button></div></div></div>"
+/* Rename tag: one field; a name another tag has merges the two */
+"<div id=rsheet hidden role=dialog aria-modal=true aria-labelledby=rstitle><div class=card><h2 id=rstitle></h2>"
+"<label for=rsname class=muted style='font-size:.85rem'>New name</label>"
+"<input id=rsname autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>"
+"<p id=rshelp class=hint hidden></p>"
+"<div class=actions><button id=rscancel class=ghost>Cancel</button><button id=rsgo class=primary disabled>Rename</button></div></div></div>"
 "<div id=sheet hidden role=dialog aria-modal=true aria-labelledby=addtitle><div class=card><h2 id=addtitle>New item</h2>"
 /* The thing being saved first, its tags under it: the same order as the app's
  * Add sheet, and the order anyone describes the action in. */
@@ -444,7 +464,10 @@ static const char PAGE[] =
 /* Recall is keyset-paged like the timeline: `more` appends the next page (id >
  * rcAfter) instead of reloading. Recall emits ascending, so rcAfter tracks the
  * largest id shown. */
-"async function recall(more){var o=$('out');var qq=normkeys($('q').value);var g=viewGen;"
+"async function recall(more){"
+/* a new search settles a pending Delete all these items */
+"if(!more&&gdPend){gdStale=true;delFlush()}"
+"var o=$('out');var qq=normkeys($('q').value);var g=viewGen;"
 "if(!more){if(!qq)return;rcAfter=0;rcN=0;rcQ=qq;rcOr=anyTag()?'&or=1':'';rcProj=rcAll?'':proj;rcAll=false;o.className='';o.innerHTML=''}"
 "if(!rcQ)return;"
 /* inside a project the AND query carries the project; an OR query keeps the
@@ -668,7 +691,9 @@ static const char PAGE[] =
 "x.onclick=function(){closePops();openDelUnder(k)};"
 "var sy=document.createElement('button');sy.setAttribute('role','menuitem');sy.textContent='Sync this tag';"
 "sy.onclick=function(){closePops();openTagSync(k)};"
-"box.appendChild(pj);box.appendChild(sy);box.appendChild(u);if(c!=='')box.appendChild(x);m.onclick=function(){popToggle(m,box)};"
+"var rn=document.createElement('button');rn.setAttribute('role','menuitem');rn.textContent='Rename tag';"
+"rn.onclick=function(){closePops();openRename(k)};"
+"box.appendChild(pj);box.appendChild(sy);box.appendChild(rn);box.appendChild(u);if(c!=='')box.appendChild(x);m.onclick=function(){popToggle(m,box)};"
 "row.appendChild(b);row.appendChild(n);row.appendChild(m);row.appendChild(box);o.appendChild(row)});"
 "tgN+=L.length;$('count').textContent=tgN+' tag'+(tgN==1?'':'s');"
 "if(tgN<tgAll.length){tgMore=true;var mo=document.createElement('button');mo.id='tgmore';mo.className='loadmore';mo.textContent='Load more';mo.onclick=pageMore;o.appendChild(mo)}else tgMore=false}"
@@ -710,6 +735,95 @@ static const char PAGE[] =
 "$('dsgo').textContent='Delete '+w;$('dsgo').disabled=true;"
 "$('dsheet').hidden=false;$('dsheet').querySelector('.card').focus()}"
 "function closeDel(){$('dsheet').hidden=true;dsKey=''}"
+/* DELETE ALL THESE ITEMS: the set a tag search matches, to the end of its
+ * pages. The ids are taken once, before the confirm, so the number asked about
+ * is the number that goes. Items found only by their text are not in the set. */
+"var gdPage=500,gd=null,gdPend=false,gdStale=false;"
+"function lowerA(s){return s.replace(/[A-Z]/g,function(c){return c.toLowerCase()})}"
+/* the tag matches on screen: the rows above "Found in the text" */
+"function grpRows(){var a=[],c=$('out').children,i;"
+"for(i=0;i<c.length&&c[i].id!='vsep';i++)if(c[i].classList.contains('hit')&&c[i].dataset.id&&c[i].style.display!='none')a.push(c[i]);"
+"return a}"
+/* the menu shows for a tag search with two or more items on screen */
+"function grpSync(){var n=0,s={};"
+"if(view=='recall'&&!gdPend)grpRows().forEach(function(r){if(!s[r.dataset.id]){s[r.dataset.id]=1;n++}});"
+"$('grpw').hidden=n<2;if(n<2)$('grpmenu').hidden=true}"
+"new MutationObserver(grpSync).observe($('out'),{childList:true});"
+"function grpSay(t){if(delTimer)$('count').textContent=t;else note(t)}"
+"async function grpOpen(){closePops();delFlush();"
+"if(view!='recall'||!rcQ)return;"
+"var g=viewGen,q=rcQ,or=rcOr,pj=rcProj,keys=pj&&!or?pj+' '+q:q;"
+/* the tags the query names, each once ("Trip" and "trip" are one tag) */
+"var names={},nk=0;keys.split(' ').forEach(function(k){k=lowerA(k);if(k&&!names[k]){names[k]=1;nk++}});"
+"var ids=[],seen={},m=0,after=0;"
+"for(;;){var L=(await(await fetch('/api/get?keys='+encodeURIComponent(keys)+or+'&meta=1&count='+gdPage+(after>0?'&after='+after:''))).text()).split('\\n').filter(function(s){return s.length});"
+"if(!L.length)break;"
+"var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(!(last>after))break;after=last;"
+/* one line per link: an item counts once; an OR page drops the rows outside the project */
+"L.forEach(function(ln){var p=ln.indexOf('|'),r=ln.indexOf('|',p+1),id=ln.slice(0,p),ks=ln.slice(p+1,r);"
+"if(pj&&or&&(' '+ks+' ').indexOf(' '+pj+' ')<0)return;"
+"if(seen[id])return;seen[id]=1;ids.push(id);"
+"if(!or&&ks.split(' ').filter(function(k){return k}).length>nk)m++})}"
+"if(g!=viewGen||view!='recall')return;"
+"var n=ids.length;if(!n){recall();return}"
+"var w=n+' item'+(n==1?'':'s');gd={ids:ids,raw:$('q').value,proj:pj};"
+"$('gstitle').textContent='Delete '+w+'?';"
+"$('gsbody').textContent='The '+w+' found by '+(pj?pj+' ':'')+q.split(' ').filter(function(k){return k}).join(or?' or ':' ')"
+"+(n==1?' is':' are')+' deleted here, and on your other devices at the next sync.';"
+"$('gsmore').textContent=m==1?'1 of them also has other tags.':m+' of them also have other tags.';$('gsmore').hidden=!m;"
+"$('gstext').hidden=!$('vsep');$('gsgo').textContent='Delete '+w;"
+"$('gsheet').hidden=false;$('gscancel').focus()}"
+"function closeGrp(){$('gsheet').hidden=true;gd=null}"
+/* 500 ids a request, one request at a time; a view loaded while later
+ * requests were still going may list items now gone, so it loads again */
+"function grpCommit(ids){var n=ids.length,i=0,done=0,g=viewGen;gdPend=false;"
+"(function next(){if(i>=n){if(done<n)grpSay(\"Couldn't delete \"+(n-done)+' of '+n+' items.');"
+"if(n>gdPage&&(gdStale||g!=viewGen))setView(view);gdStale=false;return}"
+"var b=ids.slice(i,i+gdPage).join('\\n');i+=gdPage;"
+"fetch('/api/del-ids',{method:'POST',body:b}).then(function(r){return r.text()})"
+".then(function(t){var d=/^deleted (\\d+)/.exec(t);if(d)done+=+d[1];next()},function(){next()})})()}"
+/* the rows leave at once; the 8 s window is the delete's own toast and timer,
+ * and Undo runs the same search again, since nothing was sent */
+"function grpGo(){var d=gd;if(!d)return;closeGrp();delFlush();toastClaim();"
+"var n=d.ids.length,set={},left=0;d.ids.forEach(function(id){set[id]=1});"
+"[].forEach.call($('out').querySelectorAll('.hit'),function(r){if(set[r.dataset.id])r.style.display='none';else if(r.style.display!='none')left++});"
+"var mb=$('rcmore');if(mb)mb.remove();rcMore=false;"
+"gdPend=true;grpSync();$('count').textContent=left+' result'+(left==1?'':'s');"
+"$('toast').firstChild.textContent='Deleted '+n+' item'+(n==1?'':'s');delRow=null;"
+"delCommit=function(){grpCommit(d.ids)};"
+"delUndoFn=function(){gdPend=false;$('q').value=d.raw;rcAll=!d.proj&&!!proj;recall()};"
+"$('toast').hidden=false;delTimer=setTimeout(delFlush,8000)}"
+/* RENAME TAG: deferred like Remove tag. The row shows the new name at once and
+ * the engine hears of it when the window lapses or the user moves on. */
+"var rnKey='';"
+"function tagOne(s){return !!s&&!/[\\s,|]/.test(s)&&s.charAt(0)!='-'&&ulen(s)<=255}"
+"function tagRowOf(k,fold){var row=null;"
+"[].forEach.call(document.querySelectorAll('.taglink'),function(b){if(fold?lowerA(b.textContent)==lowerA(k):b.textContent==k)row=b.parentNode});"
+"return row}"
+"function rnCheck(){var v=$('rsname').value.trim(),one=tagOne(v),same=lowerA(v)==lowerA(rnKey),t='';"
+"if(v&&!one)t='One tag: no space, comma or |, and no leading -.';"
+"else if(one&&!same)tgAll.forEach(function(ln){var p=ln.indexOf('|'),c=ln.slice(0,p),k=ln.slice(p+1);"
+"if(c!==''&&lowerA(k)==lowerA(v))t=k+' already has '+c+' item'+(+c==1?'':'s')+'. The items tagged '+rnKey+' join them.'});"
+"$('rshelp').textContent=t;$('rshelp').hidden=!t;$('rsgo').disabled=!one||same}"
+"function openRename(k){delFlush();rnKey=k;$('rstitle').textContent='Rename '+k;$('rsname').value=k;rnCheck();"
+"$('rsheet').hidden=false;$('rsname').focus();$('rsname').select()}"
+"function closeRename(){$('rsheet').hidden=true;rnKey=''}"
+"function rnName(row,k){row.querySelector('.taglink').lastChild.textContent=k;row.querySelector('.tagmenu').setAttribute('aria-label','Actions for '+k)}"
+"function renameGo(){if($('rsgo').disabled)return;var k=rnKey,nw=$('rsname').value.trim();closeRename();delFlush();toastClaim();"
+"var row=tagRowOf(k),other=tagRowOf(nw,true);"
+/* until the commit the row still acts for the old name: a tap on its name
+ * searches the new one, any other tap settles the rename first */
+"var trap=function(e){e.stopPropagation();e.preventDefault();if(e.target.closest('.taglink')){$('q').value=nw;setView('recall')}else delFlush()};"
+"if(row){if(other&&other!=row)row.style.display='none';else rnName(row,nw);row.addEventListener('click',trap,true)}"
+"$('toast').firstChild.textContent='Renamed '+k+' to '+nw;delRow=null;"
+/* the project follows its tag, and returns to the old name when the engine refuses */
+"delCommit=function(){var was=k==proj;if(was){proj=nw;projStore(nw);projRender()}"
+"var bad=function(){if(was&&proj==nw){proj=k;projStore(k);projRender()}"
+"Promise.resolve(view=='tags'?loadTags():null).then(function(){grpSay(\"Couldn't rename that tag.\")})};"
+"fetch('/api/rename-tag?keys='+encodeURIComponent(k)+'&to='+encodeURIComponent(nw),{method:'POST'})"
+".then(function(r){return r.text().then(function(t){if(!r.ok||t.indexOf('renamed')!=0)bad();else if(view=='tags')loadTags()})},bad)};"
+"delUndoFn=function(){if(!row)return;row.removeEventListener('click',trap,true);row.style.display='';rnName(row,k)};"
+"$('toast').hidden=false;delTimer=setTimeout(delFlush,5000)}"
 /* Infinite scroll: near the bottom, pull the next page for whatever view is up.
  * loadingMore serializes fetches so a scroll burst can't double-load a page. */
 "function pageMore(){if(loadingMore)return;loadingMore=true;"
@@ -719,6 +833,7 @@ static const char PAGE[] =
 "if(window.innerHeight+window.scrollY<document.body.scrollHeight-600)return;"
 "if(document.querySelector('.loadmore'))pageMore()});"
 "function setView(v){delFlush();view=v;viewGen++;"
+"$('grpw').hidden=true;"   /* the results' menu returns with the next tag search */
 "[].forEach.call(document.querySelectorAll('#bnav button'),function(b){b.className=(b.dataset.v==v)?'on':''});"
 "$('tlrange').hidden=!(v=='timeline'&&dateOpen);dateChip();"   /* the range filters Recent only */
 "if(v=='recall'){var q=$('q').value.trim();if(q)recall();"
@@ -830,6 +945,11 @@ static const char PAGE[] =
 "var r=await(await fetch('/api/del-under?keys='+encodeURIComponent(k),{method:'POST'})).text();"
 "var m=+(r.match(/\\d+/)||[0])[0];$('count').textContent='Deleted '+m+' item'+(m==1?'':'s');"
 "if(k==proj){proj='';projStore('');projRender()}loadTags()};"
+"$('grpbtn').onclick=function(){popToggle(this,$('grpmenu'))};$('grpdel').onclick=grpOpen;"
+"$('gscancel').onclick=closeGrp;$('gsgo').onclick=grpGo;backdrop('gsheet',closeGrp);"
+"$('rscancel').onclick=closeRename;$('rsgo').onclick=renameGo;backdrop('rsheet',closeRename);"
+"$('rsname').oninput=rnCheck;$('rsname').onkeydown=function(e){if(e.key=='Enter')renameGo()};"
+"document.addEventListener('keydown',function(e){if(e.key!='Escape')return;if(!$('gsheet').hidden)closeGrp();if(!$('rsheet').hidden)closeRename()});"
 "document.addEventListener('keydown',function(e){if(e.key!='Escape')return;closePops();if(!$('dsheet').hidden)closeDel();else if(!$('storesheet').hidden)$('storesheet').hidden=true;"
 "else if(!$('editsheet').hidden){if(editUntouched())$('editsheet').hidden=true}"
 "else if(!$('sheet').hidden){if(addUntouched())closeSheet()}});"
@@ -1997,6 +2117,7 @@ static void handle(ais *a, int fd)
     int forget = 0;                       /* ?forget=1 -> compaction also drops the
                                            * tombstone hashes (see /api/compact)   */
     long reqid = 0;                       /* ?id= for /api/del and /api/update      */
+    char *renameto = NULL;                /* ?to= for /api/rename-tag               */
     long before = 0;                      /* ?before= cursor for /api/timeline paging */
     long after = 0;                       /* ?after= id cursor for /api/get paging    */
     int meta = 0;                         /* ?meta=1: /api/get lines carry keys too   */
@@ -2181,6 +2302,9 @@ static void handle(ais *a, int fd)
             syncurl = query + 4;
             url_decode(syncurl);
 #endif
+        } else if (strncmp(query, "to=", 3) == 0) {
+            renameto = query + 3;            /* /api/rename-tag: the new name */
+            url_decode(renameto);
         } else if (strncmp(query, "id=", 3) == 0) {
             reqid = strtol(query + 3, NULL, 10);
         } else if (strncmp(query, "before=", 7) == 0) {
@@ -2353,6 +2477,51 @@ static void handle(ais *a, int fd)
             static const char e[] = "HTTP/1.0 400 Bad Request\r\n"
                 "Connection: close\r\n\r\ncannot untag\n";
             write_all(fd, e, sizeof(e) - 1);
+        }
+    } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/rename-tag") == 0) {
+        /* Rename the tag ?keys=OLD to ?to=NEW on every record (ais_rename_key).
+         * ONE tag each, as /api/untag takes it. */
+        int nr = (keys[0] != '\0' && strcspn(keys, " \t") == strlen(keys) && renameto != NULL)
+                 ? ais_rename_key(a, keys, renameto) : -1;
+        if (nr >= 0) {
+            char msg[64];
+            int len = snprintf(msg, sizeof msg, "renamed %d\n", nr);
+            send_head(fd, "text/plain");
+            write_all(fd, msg, (size_t)len);
+        } else {
+            static const char e[] = "HTTP/1.0 400 Bad Request\r\n"
+                "Connection: close\r\n\r\ncannot rename\n";
+            write_all(fd, e, sizeof(e) - 1);
+        }
+    } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/del-ids") == 0) {
+        /* Delete the records whose ids the body lists (blanks or newlines
+         * between them), each as /api/del does it: ais_del, so a secret's or a
+         * document's payload goes with its record. "deleted N" counts the live
+         * records that went; an id that names none is passed over. The page's
+         * "Delete all these items" sends the ids it showed the count of. */
+        long nd = 0;
+        char *p = body;
+        for (;;) {
+            char *end;
+            long id, nlive = 0;
+            while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')
+                p++;
+            if (*p == '\0')
+                break;
+            id = strtol(p, &end, 10);
+            if (end == p)
+                break;                       /* not a number: the rest is ignored */
+            p = end;
+            if (id > 0 && tomb_contains(a, id) == 0)
+                ais_record(a, id, count_link_cb, &nlive);
+            if (nlive > 0 && ais_del(a, id) == 0)
+                nd++;
+        }
+        {
+            char msg[64];
+            int len = snprintf(msg, sizeof msg, "deleted %ld\n", nd);
+            send_head(fd, "text/plain");
+            write_all(fd, msg, (size_t)len);
         }
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/del-under") == 0) {
         /* DELETE every record filed under ?keys=KEY. Shred blobs first, as the

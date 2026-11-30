@@ -47,6 +47,8 @@ typedef _ServeC = Int32 Function(Pointer<Void>, Int32, Pointer<Utf8>);
 typedef _ServeD = int Function(Pointer<Void>, int, Pointer<Utf8>);
 typedef _UntagC = Int32 Function(Pointer<Void>, Pointer<Utf8>); // (handle, tag)
 typedef _UntagD = int Function(Pointer<Void>, Pointer<Utf8>);
+typedef _RenameC = Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>); // (handle, tag, to)
+typedef _RenameD = int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _TagCountC = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>); // (handle, tag)
 typedef _TagCountD = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
 typedef _ServeTagC = Pointer<Utf8> Function(Pointer<Void>, Int32, Pointer<Utf8>, Pointer<Utf8>);
@@ -248,6 +250,8 @@ class AisEngine {
   late final _DelD _del = _lib.lookupFunction<_DelC, _DelD>('ais_embed_del');
   late final _UpdateD _update = _lib.lookupFunction<_UpdateC, _UpdateD>('ais_embed_update');
   late final _UntagD _untag = _lib.lookupFunction<_UntagC, _UntagD>('ais_embed_untag');
+  late final _RenameD _rename =
+      _lib.lookupFunction<_RenameC, _RenameD>('ais_embed_rename_tag');
   late final _SetValTextD _setValueText =
       _lib.lookupFunction<_SetValTextC, _SetValTextD>('ais_embed_set_value_text');
   late final _DisplayD _docReadFn =
@@ -728,6 +732,111 @@ class AisEngine {
       } finally {
         calloc.free(t);
       }
+    });
+  }
+
+  /// Rename [tag] to [to] on every record under it. Returns how many records
+  /// were renamed, -1 on error or a [to] that is not one tag. On the calling
+  /// isolate, as [untag].
+  int renameTag(String tag, String to) {
+    final t = tag.toNativeUtf8(), n = to.toNativeUtf8();
+    try {
+      return _rename(_h, t, n);
+    } finally {
+      calloc.free(t);
+      calloc.free(n);
+    }
+  }
+
+  /// [renameTag] off the UI isolate: the same cost as [untagAsync].
+  Future<int> renameTagAsync(String tag, String to) {
+    final addr = _h.address;
+    return Isolate.run(() {
+      final lib = _load();
+      final fn = lib.lookupFunction<_RenameC, _RenameD>('ais_embed_rename_tag');
+      final t = tag.toNativeUtf8(), n = to.toNativeUtf8();
+      try {
+        return fn(Pointer<Void>.fromAddress(addr), t, n);
+      } finally {
+        calloc.free(t);
+        calloc.free(n);
+      }
+    });
+  }
+
+  /// Every id a search matches, to the end of its pages, off the UI isolate:
+  /// the set "Delete all these items" asks about. [keys] is the query as sent,
+  /// [orMode] the any-tag switch; with [scope] set only the records filed
+  /// under it count (how an any-tag search inside a project is filtered).
+  /// The second number is how many of them carry more than [named] tags
+  /// (0 = do not count).
+  Future<(List<int>, int)> matchIdsAsync(String keys,
+      {bool orMode = false, String scope = '', int named = 0}) {
+    final addr = _h.address;
+    return Isolate.run(() {
+      final lib = _load();
+      final page = lib.lookupFunction<_RecallPageC, _RecallPageD>('ais_embed_recall_page');
+      final keysFn = lib.lookupFunction<_KeysC, _KeysD>('ais_embed_keys');
+      final freeFn = lib.lookupFunction<_FreeC, _FreeD>('ais_embed_free');
+      final h = Pointer<Void>.fromAddress(addr);
+      final ids = <int>[];
+      var others = 0, after = 0;
+      const step = 500;
+      final k = keys.toNativeUtf8();
+      try {
+        for (;;) {
+          final p = page(h, k, orMode ? 1 : 0, after, step);
+          if (p == nullptr) break;
+          final got = <int>[];
+          try {
+            for (final l in engineText(p).split('\n')) {
+              final i = l.indexOf('|');
+              final id = i > 0 ? int.tryParse(l.substring(0, i)) ?? 0 : 0;
+              if (id > 0) got.add(id);
+            }
+          } finally {
+            freeFn(p);
+          }
+          for (final id in got) {
+            var held = const <String>[];
+            if (scope.isNotEmpty || named > 0) {
+              final kp = keysFn(h, id);
+              if (kp != nullptr) {
+                try {
+                  held = engineText(kp)
+                      .split(RegExp(r'\s+'))
+                      .where((t) => t.isNotEmpty)
+                      .toList();
+                } finally {
+                  freeFn(kp);
+                }
+              }
+            }
+            if (scope.isNotEmpty && !held.contains(scope)) continue;
+            ids.add(id);
+            if (named > 0 && held.length > named) others++;
+          }
+          if (got.length < step) break;
+          after = got.last;
+        }
+      } finally {
+        calloc.free(k);
+      }
+      return (ids, others);
+    });
+  }
+
+  /// Delete each record in [ids], off the UI isolate. Returns how many went.
+  Future<int> delIdsAsync(List<int> ids) {
+    final addr = _h.address;
+    return Isolate.run(() {
+      final lib = _load();
+      final fn = lib.lookupFunction<_DelC, _DelD>('ais_embed_del');
+      var n = 0;
+      for (final id in ids) {
+        if (fn(Pointer<Void>.fromAddress(addr), id) == 0) n++;
+      }
+      return n;
     });
   }
 

@@ -21,6 +21,7 @@ import 'add_validation.dart';
 import 'survival.dart';
 import 'tag_sync.dart';
 import 'foldermirror.dart';
+import 'group_actions.dart';
 import 'help.dart';
 import 'version.dart';
 
@@ -449,6 +450,12 @@ class RecallPage extends StatefulWidget {
   // Same seam for Remove tag: how many items lost the tag, -1 on error. Null =
   // the engine's ais_embed_untag.
   final int Function(String tag)? untagHook;
+  // Same seam for Rename tag: how many items were renamed, -1 on error.
+  final int Function(String tag, String to)? renameHook;
+  // Same seams for Delete all these items: every id a search matches with how
+  // many of them carry other tags, and the delete of a set (how many went).
+  final (List<int>, int) Function(String sent, bool any)? matchIds;
+  final int Function(List<int> ids)? deleteIdsHook;
   // Same seam for the off-network test of an address. Null = AisIndex.urlIsFar.
   final bool Function(String url)? urlIsFar;
   const RecallPage(
@@ -465,6 +472,9 @@ class RecallPage extends StatefulWidget {
       this.tagCount,
       this.syncTag,
       this.untagHook,
+      this.renameHook,
+      this.matchIds,
+      this.deleteIdsHook,
       this.urlIsFar});
   @override
   State<RecallPage> createState() => _RecallPageState();
@@ -527,11 +537,15 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   // Done on a due row: the same deferred commit as a delete. The pending edit
   // is the "-due:X" tokens to send when the Undo window lapses.
   final Map<int, String> _pendingDone = {};
-  // Remove tag inside its Undo window: the tag whose row is hidden and whose
-  // detach has not reached the engine yet.
-  String? _pendingUntag;
-  Timer? _untagTimer;
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _untagSnack;
+  // An action on a whole set (Remove tag, Rename tag, Delete all these items)
+  // inside its Undo window: _pendingGroup until it is sent to the engine,
+  // _groupFace until the engine has answered, so its rows stay as shown.
+  _GroupOp? _pendingGroup;
+  _GroupOp? _groupFace;
+  Timer? _groupTimer;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _groupSnack;
+  bool _hiddenId(int id) =>
+      _pendingDelete.contains(id) || (_groupFace?.ids.contains(id) ?? false);
   final Map<int, Timer> _doneTimers = {};
   final Map<int, ScaffoldFeatureController<SnackBar, SnackBarClosedReason>>
       _doneSnack = {};
@@ -825,7 +839,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     // a row the user just deleted.
     final g = oneRowPerRecord(page
         .where((h) =>
-            !_pendingDelete.contains(h.id) &&
+            !_hiddenId(h.id) &&
             (scope.isEmpty || !_matchAny || _filedUnder(h.id, scope)))
         .toList());
     final r = g.rows;
@@ -836,7 +850,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final tagIds = {for (final h in page) h.id};
     final gv = oneRowPerRecord(_findHits(_q.text.trim())
         .where((h) =>
-            !_pendingDelete.contains(h.id) &&
+            !_hiddenId(h.id) &&
             !tagIds.contains(h.id) &&
             (scope.isEmpty || _filedUnder(h.id, scope)))
         .toList());
@@ -870,7 +884,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final page = _ais!.recallPage(_querySent, orMode: _matchAny, after: _recallBefore, count: _recallPage);
     final gm = oneRowPerRecord(page
         .where((h) =>
-            !_pendingDelete.contains(h.id) &&
+            !_hiddenId(h.id) &&
             (_resultScope.isEmpty || !_matchAny || _filedUnder(h.id, _resultScope)))
         .toList());
     final fresh = gm.rows;
@@ -911,7 +925,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final r = _ais!
         .find(_query)
         .where((h) =>
-            !_pendingDelete.contains(h.id) &&
+            !_hiddenId(h.id) &&
             (_resultScope.isEmpty || _filedUnder(h.id, _resultScope)))
         .toList();
     final keysMap = {for (final h in r) h.id: _ais!.keysOf(h.id).trim()};
@@ -1014,12 +1028,12 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         const <TlRow>[];
     setState(() {
       // Hide ids inside their Undo window; cursor/more come from the raw page.
-      _tl = page.where((r) => !_pendingDelete.contains(r.id)).toList();
+      _tl = page.where((r) => !_hiddenId(r.id)).toList();
       _tlBefore = page.isNotEmpty ? page.last.id : 0;
       _tlMore = page.length == _tlPage;
       _due = due
           .where((r) =>
-              !_pendingDelete.contains(r.id) && !_pendingDone.containsKey(r.id))
+              !_hiddenId(r.id) && !_pendingDone.containsKey(r.id))
           .toList();
     });
   }
@@ -2991,14 +3005,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                       const Spacer(),
                       // A SEARCH-result count: off this view it would linger as a
                       // wrong number over the Recent/Tags lists.
-                      if (_view == 'recall' && _searched)
-                        Text(
-                          '${_results.length} result${_results.length == 1 ? '' : 's'}',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(color: cs.onSurfaceVariant),
-                        ),
+                      if (_view == 'recall' && _searched) _resultCount(cs),
                       // Config home for store/sync/theme/help/about. 48dp target.
                       PopupMenuButton<String>(
                         icon: const Icon(Icons.more_vert),
@@ -3340,7 +3347,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   // Called before a new delete and before any view re-query, so a "deleted" row
   // cannot resurrect on refresh.
   void _flushPendingDeletes() {
-    if (_pendingUntag != null) _commitUntag(wait: true);
+    if (_pendingGroup != null) _commitGroup(wait: true);
     for (final id in _pendingDelete.toList()) {
       _commitDelete(id);
     }
@@ -3349,84 +3356,204 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     }
   }
 
-  // Remove tag from the Tags row menu: the items stay. The row hides NOW and
-  // Undo has 5 s; the engine is touched only when that window closes, as the
-  // pages do it.
-  void _deferUntag(String key) {
+  // An action on a whole set: shown as done NOW, with Undo; the engine is
+  // touched only when that window closes, as the pages do it.
+  void _deferGroup(_GroupOp op) {
     if (_syncBlocks()) return;
     _flushPendingDeletes();
     final messenger = ScaffoldMessenger.of(context);
-    _pendingUntag = key;
-    _untagTimer = Timer(const Duration(milliseconds: 5500), _commitUntag);
+    _pendingGroup = op;
+    _groupFace = op;
+    _groupTimer =
+        Timer(Duration(milliseconds: op.seconds * 1000 + 500), _commitGroup);
     setState(() {});
     final ctl = messenger.showSnackBar(SnackBar(
-      content: Text("Removed tag '$key'"),
-      duration: const Duration(seconds: 5),
+      content: Text(op.said),
+      duration: Duration(seconds: op.seconds),
       action: SnackBarAction(
         label: 'UNDO',
         onPressed: () {
-          if (_pendingUntag != key) return; // already committed
-          _untagTimer?.cancel();
-          _untagTimer = null;
-          _pendingUntag = null;
-          if (mounted) setState(() {});
+          if (!identical(_pendingGroup, op)) return; // already committed
+          _groupTimer?.cancel();
+          _groupTimer = null;
+          _pendingGroup = null;
+          _groupFace = null;
+          if (!mounted) return;
+          setState(() {});
+          op.undone?.call();
         },
       ),
     ));
-    _untagSnack = ctl;
+    _groupSnack = ctl;
     ctl.closed.then((_) {
-      if (_untagSnack == ctl) _untagSnack = null;
-      if (_pendingUntag == key) _commitUntag();
+      if (_groupSnack == ctl) _groupSnack = null;
+      if (identical(_pendingGroup, op)) _commitGroup();
     });
   }
 
-  // Send a pending Remove tag to the engine. The detach costs seconds on a tag
-  // with thousands of items, so it runs off the UI isolate with writes held
-  // back, as a sync holds them. WAIT is for the callers that cannot return
-  // first (the app leaving, a sync about to start): the same call, in place.
-  Future<void> _commitUntag({bool wait = false}) async {
-    final key = _pendingUntag;
-    _untagTimer?.cancel();
-    _untagTimer = null;
-    if (key == null) return;
-    _pendingUntag = null;
-    _untagSnack?.close();
-    _untagSnack = null;
+  // Send the pending set action to the engine. On a set of thousands it costs
+  // seconds, so it runs off the UI isolate with writes held back, as a sync
+  // holds them. WAIT is for the callers that cannot return first (the app
+  // leaving, a sync about to start): the same call, in place.
+  Future<void> _commitGroup({bool wait = false}) async {
+    final op = _pendingGroup;
+    _groupTimer?.cancel();
+    _groupTimer = null;
+    if (op == null) return;
+    _pendingGroup = null;
+    _groupSnack?.close();
+    _groupSnack = null;
     int n;
-    if (widget.untagHook != null) {
-      n = widget.untagHook!(key);
-    } else if (_ais == null) {
-      return;
-    } else if (wait) {
-      n = _ais!.untag(key);
+    if (wait) {
+      n = op.now();
     } else {
       _syncBusy = true;
       try {
-        n = await _ais!.untagAsync(key);
+        n = await op.later();
       } finally {
         _syncBusy = false;
       }
     }
     _backupDirty = true;
-    if (n >= 0) {
-      _tagsAll = _tagsAll.where((t) => t.key != key).toList();
-      _tagFilter = null;
-      _tags = _tags.where((t) => t.key != key).toList();
-      if (key == _project) {
-        _project = '';
-        _storeProject('');
-      }
-    }
-    // WAIT may be the page's own dispose: no widget work there. The row is
-    // already out of the lists, and the caller re-queries or is leaving.
+    op.done(n);
+    _groupFace = null;
+    // WAIT may be the page's own dispose: no widget work there. The lists
+    // already read as done, and the caller re-queries or is leaving.
     if (wait || !mounted) return;
-    if (n < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Couldn't remove that tag")));
+    final problem = op.problem(n);
+    if (problem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
     }
     _setView(_view);
-    _runFolderSync(silent: true); // the removal settled: push it to peers
+    _runFolderSync(silent: true); // it settled: push it to peers
     _refreshBackupCopy();
+  }
+
+  // Remove tag from a Tags row: the items stay.
+  void _deferUntag(String key) => _deferGroup(_GroupOp(
+        said: "Removed tag '$key'",
+        seconds: 5,
+        hideTag: key,
+        now: () => widget.untagHook?.call(key) ?? _ais?.untag(key) ?? -1,
+        later: () async =>
+            widget.untagHook?.call(key) ?? await _ais?.untagAsync(key) ?? -1,
+        done: (n) {
+          if (n < 0) return;
+          _retag(key, null);
+          if (key == _project) {
+            _project = '';
+            _storeProject('');
+          }
+        },
+        problem: (n) => n < 0 ? "Couldn't remove that tag" : null,
+      ));
+
+  // The Tags lists after a row's tag went (TO null) or took the name TO; a TO
+  // that has its own row keeps that row and the old one goes.
+  void _retag(String key, String? to) {
+    List<TagRow> swap(List<TagRow> l) => [
+          for (final t in l)
+            if (t.key != key) t else if (to != null) TagRow(to, t.count)
+        ];
+    _tagsAll = swap(_tagsAll);
+    _tags = swap(_tags);
+    _tagFilter = null;
+  }
+
+  // The loaded row of another tag named as TYPED (ASCII case aside), if any.
+  TagRow? _tagNamed(String typed, {required String not}) {
+    final f = asciiLower(typed);
+    for (final t in _tagsAll) {
+      if (t.key != not && asciiLower(t.key) == f) return t;
+    }
+    return null;
+  }
+
+  // Rename tag from a Tags row: ask the new name, then as _deferUntag.
+  Future<void> _renameTag(String old) async {
+    if (_syncBlocks()) return;
+    final to = await showDialog<String>(
+        context: context,
+        builder: (_) => _RenameTagDialog(
+            old: old, existing: (typed) => _tagNamed(typed, not: old)));
+    if (to == null || !mounted) return;
+    final joins = _tagNamed(to, not: old) != null;
+    _deferGroup(_GroupOp(
+      said: 'Renamed $old to $to',
+      seconds: 5,
+      hideTag: old,
+      showAs: joins ? null : to,
+      now: () => widget.renameHook?.call(old, to) ?? _ais?.renameTag(old, to) ?? -1,
+      later: () async =>
+          widget.renameHook?.call(old, to) ?? await _ais?.renameTagAsync(old, to) ?? -1,
+      done: (n) {
+        if (n < 0) return;
+        _retag(old, joins ? null : to);
+        if (old == _project) {
+          _project = to;
+          _storeProject(to);
+        }
+      },
+      problem: (n) => n < 0 ? "Couldn't rename that tag." : null,
+    ));
+  }
+
+  // Delete all these items, from the results' menu: every item the search
+  // matches, counted once before the question, so what is confirmed is what
+  // goes. Items found only by their text are not part of it.
+  Future<void> _deleteAllShown() async {
+    if (_syncBlocks()) return;
+    _flushPendingDeletes();
+    final sent = _querySent, any = _matchAny;
+    final textRows = _valueOnly.isNotEmpty;
+    final (ids, others) = widget.matchIds != null
+        ? widget.matchIds!(sent, any)
+        : _ais == null
+            ? (const <int>[], 0)
+            : await _ais!.matchIdsAsync(sent,
+                orMode: any,
+                scope: any ? _resultScope : '',
+                named: any ? 0 : queryTagCount(sent));
+    if (!mounted || ids.isEmpty || sent != _querySent) return;
+    final n = ids.length;
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+              scrollable: true,
+              title: Text('Delete ${nItems(n)}?'),
+              content: Text(deleteAllBody(n, queryWords(sent, any: any),
+                  others: others, textRows: textRows)),
+              actions: [
+                TextButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel')),
+                TextButton(
+                    style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(ctx).colorScheme.error),
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: Text('Delete ${nItems(n)}')),
+              ],
+            ));
+    if (ok != true || !mounted) return;
+    final set = ids.toSet();
+    _deferGroup(_GroupOp(
+      said: 'Deleted ${nItems(n)}',
+      seconds: 8,
+      ids: set,
+      now: () =>
+          widget.deleteIdsHook?.call(ids) ??
+          ids.where((id) => _ais?.del(id) ?? false).length,
+      later: () async =>
+          widget.deleteIdsHook?.call(ids) ?? await _ais?.delIdsAsync(ids) ?? 0,
+      done: (_) {},
+      problem: (went) => deleteAllProblem(went, n),
+      undone: _recall,
+    ));
+    if (identical(_groupFace?.ids, set)) {
+      setState(() =>
+          _results = _results.where((h) => !set.contains(h.id)).toList());
+    }
   }
 
   // A key edit through the seam the tests inject, else the engine.
@@ -4235,6 +4362,35 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       );
 
   // A quiet marker above find() results: note-TEXT matches, not tag matches.
+  // The search's count in the top bar. From two tag matches up it opens the
+  // menu that acts on the whole search; the arrow says so.
+  Widget _resultCount(ColorScheme cs) {
+    final count = Text(
+      '${_results.length} result${_results.length == 1 ? '' : 's'}',
+      style: Theme.of(context)
+          .textTheme
+          .bodySmall
+          ?.copyWith(color: cs.onSurfaceVariant),
+    );
+    final tagRows = _results.length - _valueOnly.length;
+    if (_textSearch || tagRows < 2) return count;
+    return PopupMenuButton<String>(
+      tooltip: 'Actions for these results',
+      onSelected: (_) => _deleteAllShown(),
+      itemBuilder: (_) => const [
+        PopupMenuItem(
+            value: 'delete-all', child: Text('Delete all these items')),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          count,
+          Icon(Icons.arrow_drop_down, size: 18, color: cs.onSurfaceVariant),
+        ]),
+      ),
+    );
+  }
+
   Widget _textMatchHeader(ColorScheme cs) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
         child: Row(children: [
@@ -4262,7 +4418,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final page = _ais!.timeline(
         before: _tlBefore, count: _tlPage, from: _tlFrom, to: _tlTo, key: _project);
     setState(() {
-      _tl = [..._tl, ...page.where((r) => !_pendingDelete.contains(r.id))];
+      _tl = [..._tl, ...page.where((r) => !_hiddenId(r.id))];
       if (page.isNotEmpty) _tlBefore = page.last.id;
       _tlMore = page.length == _tlPage;
     });
@@ -4484,8 +4640,15 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   Widget _tagsBody(ColorScheme cs) {
     final filtering = _tagsTyped.trim().isNotEmpty;
     var tags = filtering ? _filteredTags(_tagsTyped) : _tags;
-    if (_pendingUntag != null) {
-      tags = tags.where((t) => t.key != _pendingUntag).toList();
+    final face = _groupFace;
+    if (face?.hideTag != null) {
+      tags = [
+        for (final t in tags)
+          if (t.key != face!.hideTag)
+            t
+          else if (face.showAs != null)
+            TagRow(face.showAs!, t.count)
+      ];
     }
     final more = !filtering && _tagsMore;
     // The active project's row comes first, tinted; this is where projects are
@@ -4541,6 +4704,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                 icon: const Icon(Icons.more_vert),
                 tooltip: 'Actions for ${t.key}',
                 onSelected: (a) {
+                  // a row may show a name the engine has not heard yet
+                  _flushPendingDeletes();
                   if (a == 'project') {
                     if (isProject) {
                       _leaveProject();
@@ -4549,6 +4714,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                     }
                   } else if (a == 'tag-sync') {
                     _tagSyncPane(t.key);
+                  } else if (a == 'rename') {
+                    _renameTag(t.key);
                   } else if (a == 'untag') {
                     _deferUntag(t.key);
                   }
@@ -4559,6 +4726,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                       child: Text(isProject ? 'Leave project' : 'Make it the project')),
                   const PopupMenuItem(
                       value: 'tag-sync', child: Text('Sync this tag')),
+                  const PopupMenuItem(
+                      value: 'rename', child: Text('Rename tag')),
                   const PopupMenuItem(
                       value: 'untag', child: Text('Remove tag')),
                 ],
@@ -5449,4 +5618,92 @@ class _SyncWaitDialogState extends State<_SyncWaitDialog> {
               child: const Text('Hide')),
         ],
       );
+}
+
+// One action on a whole set inside its Undo window: Remove tag, Rename tag,
+// Delete all these items.
+class _GroupOp {
+  final String said; // the snackbar's words
+  final int seconds; // the Undo window
+  final int Function() now; // the engine call, in place
+  final Future<int> Function() later; // the same call off the UI isolate
+  final void Function(int n) done; // the lists once the engine answered N
+  final String? Function(int n) problem; // what to say when it fell short
+  final VoidCallback? undone;
+  final Set<int> ids; // item rows hidden meanwhile
+  final String? hideTag; // the Tags row hidden meanwhile,
+  final String? showAs; // or shown under this name
+  const _GroupOp(
+      {required this.said,
+      required this.seconds,
+      required this.now,
+      required this.later,
+      required this.done,
+      required this.problem,
+      this.undone,
+      this.ids = const {},
+      this.hideTag,
+      this.showAs});
+}
+
+// "Rename TAG": one field; Rename is off until the text is one tag other than
+// TAG. Pops the new name.
+class _RenameTagDialog extends StatefulWidget {
+  final String old;
+  final TagRow? Function(String typed) existing;
+  const _RenameTagDialog({required this.old, required this.existing});
+  @override
+  State<_RenameTagDialog> createState() => _RenameTagDialogState();
+}
+
+class _RenameTagDialogState extends State<_RenameTagDialog> {
+  late final _ctrl = TextEditingController(text: widget.old)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.old.length);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final typed = _ctrl.text.trim();
+    final check = renameCheck(widget.old, typed);
+    final joins = check == RenameCheck.ok ? widget.existing(typed) : null;
+    void go() {
+      if (check == RenameCheck.ok) Navigator.pop(context, typed);
+    }
+
+    return AlertDialog(
+      scrollable: true,
+      title: Text('Rename ${widget.old}'),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        textCapitalization: TextCapitalization.none,
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => go(),
+        decoration: InputDecoration(
+          labelText: 'New name',
+          errorText: check == RenameCheck.notOneTag ? renameNotOneTag : null,
+          errorMaxLines: 3,
+          helperText: joins == null
+              ? null
+              : renameJoins(widget.old, joins.key, joins.count),
+          helperMaxLines: 4,
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(
+            onPressed: check == RenameCheck.ok ? go : null,
+            child: const Text('Rename')),
+      ],
+    );
+  }
 }

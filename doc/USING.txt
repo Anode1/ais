@@ -45,6 +45,11 @@ The everyday actions are recall and add; you can also fix or remove an item.
             Tags, type a keyword to add it, or click the x on a tag to remove
             it; the item itself stays. "delete" removes the whole item.
 
+  A whole   After a search, the menu beside the result count has "Delete all
+  set       these items": every item the search finds goes, after one
+            question, with Undo for 8 seconds. In the tag list each tag's menu
+            has "Rename tag" and "Remove tag"; both keep the items.
+
 The timeline shows your most recent items; "Load more" reveals older ones.
 
 Reminders  A keyword due:2028, due:2028-11 or due:2028-11-02 makes an item a
