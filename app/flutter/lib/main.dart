@@ -2290,7 +2290,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final String msg;
     switch (rc) {
       case 0:
-        msg = 'Synced. Both devices now have the same notes.'
+        msg = 'Synced. Both devices now have the same items.'
             '${_mergeDetail(before)}';
         _markSynced();
         break;
@@ -2396,7 +2396,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final String msg;
     switch (rc) {
       case 0:
-        msg = 'Synced. Both devices now have the same notes.'
+        msg = 'Synced. Both devices now have the same items.'
             '${_mergeDetail(before)}';
         _markSynced();
         break;
