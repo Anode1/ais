@@ -298,7 +298,9 @@ int  ais_untag_key(ais *a, const char *key);
  * records the two sets become one. It reaches peers as the detach and attach
  * facts a hand edit of each record would send. TO is one key: not empty, at
  * most AIS_KEY_NAME_MAX bytes, no blank, comma or '|', no leading '-', and not
- * KEY itself after folding. Returns the number of records renamed (>= 0), or
+ * the key KEY is filed as (Trip and trip are one key, a/b and a_b too). Every
+ * record's edit time is stamped, as ais_untag_key does, so the rename outranks
+ * a peer's earlier delete of it. Returns the number of records renamed (>= 0), or
  * -1 on error or a refused TO. */
 int  ais_rename_key(ais *a, const char *key, const char *to);
 

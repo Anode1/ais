@@ -44,6 +44,21 @@ void main() {
     expect(deleteAllProblem(-1, 3), "Couldn't delete 3 of 3 items.");
   });
 
+  // The set that is asked about: each record once though a record with two
+  // links has two lines, only the project's records in an any-tag search, and
+  // the count of records carrying more tags than the search names.
+  test('the set from the engine lines', () {
+    expect(recallLineIds('1|rome\n1|rome2\n2|venice\n\nx|bad\n'), [1, 1, 2]);
+    expect(timelineTagCounts('3|2026-01-01T00:00:00Z|trip italy|a|b\n2|2026-01-01T00:00:00Z|trip|v\n1|ts||no tags\nbad\n'),
+        {3: 2, 2: 1, 1: 0});
+    { final r = matchSet([1, 1, 2]); expect(r.$1, [1, 2]); expect(r.$2, 0); }
+    { final r = matchSet([1, 1, 2, 3], tagCounts: {1: 1, 2: 3, 3: 2}, named: 1); expect(r.$1, [1, 2, 3]); expect(r.$2, 2); }
+    { final r = matchSet([1, 2, 3], tagCounts: {2: 2}, scoped: true); expect(r.$1, [2]); expect(r.$2, 0); }
+    { final r = matchSet([1, 2], tagCounts: {}, named: 1); expect(r.$1, [1, 2]); expect(r.$2, 0); } // no tag line: not counted
+    expect(queryWords('trip italy', any: true, scope: 'work'), 'trip or italy in work');
+    expect(queryWords('work trip', any: false, scope: 'work'), 'work trip');
+  });
+
   // The engine's rule for a new tag name, checked before the engine is asked.
   test('what Rename tag takes', () {
     expect(renameCheck('trip', ''), RenameCheck.same);
@@ -170,6 +185,64 @@ void main() {
       await tester.pump(const Duration(seconds: 8));
       await tester.pump(const Duration(seconds: 1));
       expect(renamed, isEmpty);
+    });
+
+    // The engine refused: the old row is back and the app says so.
+    testWidgets('a refused rename says so and keeps the row', (tester) async {
+      await openTags(tester);
+      await tester.pumpWidget(MaterialApp(
+          home: RecallPage(
+        key: const ValueKey('refuse'),
+        tagLookup: (_) => const [],
+        tagCloud: () => cloud,
+        recallLookup: (_, __) => const [],
+        findLookup: (_) => const [],
+        timelineLookup: (_) => const [],
+        renameHook: (_, __) => -1,
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await openTab(tester, 'Tags');
+      await openDialog(tester);
+      await tester.enterText(field(), 'trip');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text("Couldn't rename that tag."), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'trp'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'trip'), findsNothing);
+    });
+
+    // The project's row is pinned first; inside the Undo window it follows
+    // the same rule as any row, and the project takes the new name after.
+    testWidgets('the project row shows the new name and the project follows',
+        (tester) async {
+      await openTags(tester);
+      await tester.tap(find.descendant(
+          of: find.widgetWithText(ListTile, 'trp'),
+          matching: find.byIcon(Icons.more_vert)));
+      await settle(tester);
+      await tester.tap(find.text('Make it the project'));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 6)); // its own toast goes
+      await openDialog(tester);
+      await tester.enterText(field(), 'trip');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+      await settle(tester);
+      expect(find.widgetWithText(ListTile, 'trp'), findsNothing);
+      expect(find.widgetWithText(ListTile, 'trip'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(const Duration(seconds: 1));
+      expect(renamed, [('trp', 'trip')]);
+      expect(find.widgetWithText(ListTile, 'trp'), findsNothing);
+      await tester.tap(find.descendant(
+          of: find.widgetWithText(ListTile, 'trip'),
+          matching: find.byIcon(Icons.more_vert)));
+      await settle(tester);
+      expect(find.text('Leave project'), findsOneWidget);
     });
 
     // Into a tag that has its own row: the old row hides, the other stays.
@@ -301,6 +374,26 @@ void main() {
       await openTab(tester, 'Recent');
       expect(deleted.length, 1);
       await tester.pump(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 1));
+      expect(deleted.length, 1);
+    });
+
+    // A dialog above the page may write when it closes, so the delete waits
+    // for it; it is sent once the page is on top again.
+    testWidgets('the delete waits while a dialog is open', (tester) async {
+      await search(tester);
+      await openConfirm(tester);
+      await tester.tap(find.text('Delete 5 items'));
+      await settle(tester);
+      showDialog<void>(
+          context: tester.element(find.byType(NavigationBar)),
+          builder: (_) => const AlertDialog(title: Text('something else')));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 12));
+      expect(deleted, isEmpty);
+      Navigator.of(tester.element(find.text('something else'))).pop();
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       expect(deleted.length, 1);
     });

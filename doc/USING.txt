@@ -46,9 +46,10 @@ The everyday actions are recall and add; you can also fix or remove an item.
             it; the item itself stays. "delete" removes the whole item.
 
   A whole   After a search, the menu beside the result count has "Delete all
-  set       these items": every item the search finds goes, after one
-            question, with Undo for 8 seconds. In the tag list each tag's menu
-            has "Rename tag" and "Remove tag"; both keep the items.
+  set       these items": every item found by its tags is deleted after you
+            confirm, with Undo for 8 seconds; items found only by their text
+            stay. In the tag list each tag's menu has "Rename tag" and
+            "Remove tag"; both keep the items.
 
 The timeline shows your most recent items; "Load more" reveals older ones.
 

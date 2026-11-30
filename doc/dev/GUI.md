@@ -115,9 +115,13 @@ window closes or the user moves on.
 
 Delete all these items collects every id the search matches before it asks,
 so the count in the question is the set that goes; items found only by their
-text are not in it. The app runs each of the three off the UI isolate with
-writes held back, and in place when the caller cannot wait (a sync starting,
-the app leaving).
+text are not in it. The ids come from the paged recall and the tag counts from
+the timeline of one tag: asking each record for its keys costs a store scan
+apiece (2.2 s per 500 on a 3,000-item index). The app runs each of the three
+off the UI isolate once no other isolate is writing and no dialog or page is
+above the main one, with writes held back while it runs; and in place when the
+caller cannot wait (a view change, a sync starting, the app leaving), which
+holds the screen for the same seconds on a set of thousands.
 
 ## Reference shots
 

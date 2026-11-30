@@ -86,7 +86,7 @@ int   ais_embed_del(void *handle, long id);
  * engine's ais_untag_key, the app's "Remove tag". Returns how many records lost
  * the tag (0 for a tag none carries), or -1 on error or an empty TAG. The cost
  * is quadratic in the records under TAG (about 2 s for 5,000), so the app
- * calls it off the UI isolate. */
+ * calls it off the UI isolate unless the caller cannot wait. */
 int   ais_embed_untag(void *handle, const char *tag);
 
 /* Rename TAG to TO on every record under it: the engine's ais_rename_key, the

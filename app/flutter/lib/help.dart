@@ -37,9 +37,9 @@ const _find = (
 const _sets = (
   'Many items at once',
   'After a search, tap the result count and choose Delete all these items: '
-      'every item the search finds goes, after one question, with Undo for 8 '
-      "seconds. On the Tags view a tag's menu has Rename tag and Remove tag; "
-      'both keep the items.'
+      'every item found by its tags is deleted after you confirm, with Undo '
+      'for 8 seconds; items found only by their text stay. On the Tags view a '
+      "tag's menu has Rename tag and Remove tag; both keep the items."
 );
 
 const _projects = (

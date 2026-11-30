@@ -39,7 +39,7 @@
   display: flex; align-items: flex-end; justify-content: center; }
 #gsheet[hidden], #rsheet[hidden] { display: none; }
 @media (min-width: 600px) { #gsheet, #rsheet { align-items: center; } }
-#gsheet .card, #rsheet .card { max-height: 85vh; overflow-y: auto; }
+#gsheet .card, #rsheet .card { max-height: 85vh; overflow-y: auto; overflow-wrap: anywhere; }   /* a long tag wraps */
 #gsheet p { margin: .2rem 0 .6rem; }
 #rsheet input { font-size: 16px; }       /* under 16px, iOS zooms on focus */
 </style>
@@ -576,9 +576,10 @@ function delRec(id) {
     return r.dataset.id == id;
   });
   rows.forEach(function (r){ r.style.display = 'none'; });
+  grpSync();                                   // one row left: no menu for the results
   delPending('Deleted',
     function () { fetch('/api/del?id=' + id, { method:'POST' }); },
-    function () { rows.forEach(function (r){ r.style.display = ''; }); });
+    function () { rows.forEach(function (r){ r.style.display = ''; }); grpSync(); });
 }
 // Edit: a chip editor over the record's CURRENT keys, saved as a minimal
 // +key/-key delta. The old prompt() asked the user to compose that delta by hand
@@ -1016,7 +1017,7 @@ function closeDel(){ $('dsheet').hidden = true; dsKey = ''; }
 // pages. The ids are taken once, before the confirm, so the number asked about
 // is the number that goes. Items found only by their text are not in the set.
 var rcQ = '', rcOr = '', tgAll = [];
-var gdPage = 500, gd = null, gdPend = false, gdStale = false;
+var gdPage = 500, gd = null, gdPend = false, gdStale = false, gdBusy = Promise.resolve();
 function lowerA(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }
 // the tag matches on screen: the rows above "Found in the text"
 function grpRows() {
@@ -1035,6 +1036,31 @@ function grpSync() {
 }
 new MutationObserver(grpSync).observe($('out'), { childList: true });
 function grpSay(t) { if (delTimer) $('count').textContent = t; else toastNote(t); }
+// one page of a list route, as lines; a refusal or a dead server throws
+async function grpLines(u) {
+  var r = await fetch(u); if (!r.ok) throw 0;
+  return (await r.text()).split('\n').filter(function (s) { return s.length; });
+}
+// TAG's items newest first (id|ts|keys|value), to the end or until FN says stop
+async function grpWalk(tag, fn) {
+  var before = 0;
+  for (;;) {
+    var L = await grpLines('/api/timeline?key=' + encodeURIComponent(tag) + '&count=' + gdPage
+      + (before > 0 ? '&before=' + before : ''));
+    if (!L.length) return;
+    var last = +L[L.length - 1].slice(0, L[L.length - 1].indexOf('|'));
+    if (before && !(last < before)) return;
+    before = last;
+    for (var i = 0; i < L.length; i++) {
+      var a = L[i].indexOf('|'), b = L[i].indexOf('|', a + 1), c = L[i].indexOf('|', b + 1);
+      if (fn(L[i].slice(0, a), L[i].slice(b + 1, c))) return;
+    }
+  }
+}
+// The ids come from /api/get without meta, which costs a store scan per item.
+// The tags come from the timeline of one tag: an all-tags search counts there
+// the items with more tags than it names, an any-tag search inside a project
+// keeps the ids the project's timeline holds.
 async function grpOpen() {
   closePops(); delFlush();      // a pending delete would still be counted
   if (view != 'recall' || !rcQ) return;
@@ -1042,30 +1068,42 @@ async function grpOpen() {
   // the tags the query names, each once ("Trip" and "trip" are one tag)
   var names = {}, nk = 0;
   keys.split(' ').forEach(function (k) { k = lowerA(k); if (k && !names[k]) { names[k] = 1; nk++; } });
-  var ids = [], seen = {}, m = 0, after = 0;
-  for (;;) {
-    var L = (await (await fetch('/api/get?keys=' + encodeURIComponent(keys) + or + '&meta=1&count=' + gdPage
-      + (after > 0 ? '&after=' + after : ''))).text()).split('\n').filter(function (s) { return s.length; });
-    if (!L.length) break;
-    var last = +L[L.length - 1].slice(0, L[L.length - 1].indexOf('|'));
-    if (!(last > after)) break;
-    after = last;
-    L.forEach(function (ln) {
-      var p = ln.indexOf('|'), r = ln.indexOf('|', p + 1), id = ln.slice(0, p), ks = ln.slice(p + 1, r);
-      if (pj && or && (' ' + ks + ' ').indexOf(' ' + pj + ' ') < 0) return;   // outside the project
-      if (seen[id]) return;     // one line per link: an item counts once
-      seen[id] = 1; ids.push(id);
-      if (!or && ks.split(' ').filter(function (k) { return k; }).length > nk) m++;
-    });
-  }
-  if (g != gen || view != 'recall') return;   // the view moved on
+  var ids = [], seen = {}, m = 0, after = 0, lost = false, was = $('count').textContent;
+  $('count').textContent = 'Counting';
+  try {
+    for (;;) {
+      var L = await grpLines('/api/get?keys=' + encodeURIComponent(keys) + or + '&count=' + gdPage
+        + (after > 0 ? '&after=' + after : ''));
+      if (!L.length) break;
+      var last = +L[L.length - 1].slice(0, L[L.length - 1].indexOf('|'));
+      if (!(last > after)) break;
+      after = last;
+      L.forEach(function (ln) {
+        var id = ln.slice(0, ln.indexOf('|'));
+        if (!seen[id]) { seen[id] = 1; ids.push(id); }   // one line per link: an item counts once
+      });
+    }
+    var left = ids.length;
+    if (left && (!or || pj))
+      await grpWalk(or ? pj : keys.split(' ')[0], function (id, ks) {
+        if (seen[id] != 1) return false;
+        seen[id] = 2;
+        if (!or && ks.split(' ').filter(function (k) { return k; }).length > nk) m++;
+        return !--left;
+      });
+    if (or && pj) ids = ids.filter(function (id) { return seen[id] == 2; });
+  } catch (e) { lost = true; }
+  if ($('count').textContent == 'Counting') $('count').textContent = was;
+  if (lost) { grpSay("Couldn't reach AIS."); return; }
+  // the view or the search moved on while counting: this set is not the one on screen
+  if (g != gen || view != 'recall' || q != rcQ || or != rcOr || pj != rcProj) return;
   var n = ids.length;
   if (!n) { recall(); return; }
-  var w = n + ' item' + (n == 1 ? '' : 's');
+  var w = n + ' item' + (n == 1 ? '' : 's'), tags = q.split(' ').filter(function (k) { return k; });
   gd = { ids: ids, raw: $('q').value, proj: pj };
   $('gstitle').textContent = 'Delete ' + w + '?';
-  $('gsbody').textContent = 'The ' + w + ' found by ' + (pj ? pj + ' ' : '')
-    + q.split(' ').filter(function (k) { return k; }).join(or ? ' or ' : ' ')
+  $('gsbody').textContent = 'The ' + w + ' found by '
+    + (or ? tags.join(' or ') + (pj ? ' in ' + pj : '') : (pj ? pj + ' ' : '') + tags.join(' '))
     + (n == 1 ? ' is' : ' are') + ' deleted here, and on your other devices at the next sync.';
   $('gsmore').textContent = m == 1 ? '1 of them also has other tags.' : m + ' of them also have other tags.';
   $('gsmore').hidden = !m;
@@ -1075,22 +1113,26 @@ async function grpOpen() {
   $('gscancel').focus();
 }
 function closeGrp() { $('gsheet').hidden = true; gd = null; }
-// 500 ids a request, one request at a time
+// 500 ids a request, one request at a time; gdBusy settles with the last, and
+// a sync waits for it
 function grpCommit(ids) {
-  var n = ids.length, i = 0, done = 0, g = gen;
+  var n = ids.length, i = 0, done = 0, g = gen, end;
   gdPend = false;
-  (function next() {
-    if (i >= n) {
-      if (done < n) grpSay("Couldn't delete " + (n - done) + ' of ' + n + ' items.');
+  gdBusy = new Promise(function (res) { end = res; });
+  (function next(lost) {
+    if (lost || i >= n) {
+      if (lost) grpSay("Couldn't reach AIS.");
+      else if (done < n) grpSay("Couldn't delete " + (n - done) + ' of ' + n + ' item' + (n == 1 ? '' : 's') + '.');
       // a view loaded while later requests were still going may list items now gone
       if (n > gdPage && (gdStale || g != gen)) setView(view);
-      gdStale = false;
+      gdStale = false; end();
       return;
     }
     var b = ids.slice(i, i + gdPage).join('\n'); i += gdPage;
-    fetch('/api/del-ids', { method: 'POST', body: b }).then(function (r) { return r.text(); })
+    fetch('/api/del-ids', { method: 'POST', body: b })
+      .then(function (r) { if (!r.ok) throw 0; return r.text(); })
       .then(function (t) { var d = /^deleted (\d+)/.exec(t); if (d) done += +d[1]; next(); },
-            function () { next(); });
+            function () { next(true); });
   })();
 }
 function grpGo() {
@@ -1163,6 +1205,7 @@ function renameGo() {
   }
   delPending('Renamed ' + k + ' to ' + nw,
     function () {
+      if (row) row.removeEventListener('click', trap, true);   // settled: the row's own menu answers again
       var was = k == proj;
       if (was) { proj = nw; projStore(nw); projRender(); }   // the project follows its tag
       var bad = function () {
@@ -1782,6 +1825,7 @@ async function syncHost() {
   pickShow(false);
   $('synchost').hidden = false;
   $('hoststatus').textContent = 'Starting...';
+  delFlush(); await gdBusy;             // a pending Undo settles before anything is sent
   var r = await fetch('/api/sync/host' + (syncTag ? '?tag=' + encodeURIComponent(syncTag) : ''), { method:'POST' });
   if (r.status != 409 && !r.ok) {
     hostClear(); $('hoststatus').textContent = "Couldn't start a sync. Try again in a moment.";
@@ -1868,6 +1912,7 @@ async function syncJoinGo(far) {
   var jq = [];
   if (jt) jq.push('tag=' + encodeURIComponent(jt));
   if (far === 1) jq.push('far=1');
+  delFlush(); await gdBusy;             // a pending Undo settles before anything is sent
   var r = await fetch('/api/sync/join' + (jq.length ? '?' + jq.join('&') : ''), { method:'POST', body: url + '\n' + tok });
   var s = (await r.text()).trim();
   if (s == 'not local') {

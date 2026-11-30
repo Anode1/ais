@@ -68,7 +68,7 @@ thing you were protecting.
 | --- | --- | --- |
 | POST | `/api/untag?keys=KEY` | remove the tag, KEEP every record |
 | POST | `/api/del-under?keys=KEY` | DELETE every record filed under the tag |
-| POST | `/api/rename-tag?keys=OLD&to=NEW` | rename the tag on every record (`ais_rename_key`); replies `renamed N`. NEW that another tag has merges the two. 400 `cannot rename` when NEW is not one tag (empty, over 255 bytes, a blank, comma or `\|`, a leading `-`) or is OLD after case folding |
+| POST | `/api/rename-tag?keys=OLD&to=NEW` | rename the tag on every record (`ais_rename_key`); replies `renamed N`. NEW that another tag has merges the two. 400 `cannot rename` when NEW is not one tag (empty, over 255 bytes, a blank, comma or `\|`, a leading `-`) or is filed as OLD is (`Trip` and `trip`, `a/b` and `a_b`) |
 
 All three take **one** tag in `keys`, not the whitespace-separated list every
 other endpoint takes, and refuse a value containing whitespace with a 400.

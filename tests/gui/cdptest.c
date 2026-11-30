@@ -1197,6 +1197,76 @@ int main(int argc, char **argv) {
         cdp_wait_bool(c, "window.__k!==null&&window.__k.indexOf('memo mentions pairx')>=0", 5000) == 0);
     ok("away from Search the menu button is hidden", truthy(c, EL("grpw") ".hidden===true"));
 
+    /* ---- the same menu, after review ------------------------------------
+     * Results found only by their text have no menu. Any tag inside a project:
+     * the set is the project's share, and the query reads "a or b in project".
+     * The count line says Counting while the ids are read. A search changed
+     * meanwhile, or a dead server, opens no sheet. A single delete that leaves
+     * one row takes the menu away. A new search, or a sync, settles a pending
+     * delete first. */
+#define NOTE(t) "(!" EL("toast") ".hidden&&" EL("toast") ".firstChild.textContent==='" t "')"
+    RUN("window.__p=0;(async function(){var put=function(k,v){return fetch('/api/put?keys='+encodeURIComponent(k),{method:'POST',body:v})};"
+        "await put('gwork gtrip','gx-1');await put('gwork gitaly','gx-2');await put('gtrip','gx-3');"
+        "await put('gt1','zebratext one');await put('gt2','zebratext two');"
+        "await put('gsync','gs-1');await put('gsync','gs-2');window.__p=1})()");
+    cdp_wait_bool(c, "window.__p===1", 10000);
+    RUN(EL("q") ".value='zebratext';setView('recall')");
+    ok("two results found only by their text offer no menu", cdp_wait_bool(c,
+        "!!" EL("vsep") "&&document.querySelectorAll('#out .hit').length===2", 5000) == 0
+        && truthy(c, "grpRows().length===0&&" EL("grpw") ".hidden===true"));
+    RUN("projApply('gwork');" EL("anyk") ".setAttribute('aria-pressed','true');" EL("q") ".value='gtrip gitaly';setView('recall')");
+    ok("Any tag inside a project lists the project's share", cdp_wait_bool(c,
+        EL("grpbtn") ".offsetParent!==null&&grpRows().length===2&&" EL("count") ".textContent==='2 results'", 5000) == 0);
+    RUN("window.__g=0;grpOpen().then(function(){window.__g=1});window.__c=" EL("count") ".textContent");
+    ok("and the sheet counts that share, the project named last", cdp_wait_bool(c,
+        EL("gsheet") ".hidden===false&&" EL("gstitle") ".textContent==='Delete 2 items?'"
+        "&&" EL("gsbody") ".textContent==='The 2 items found by gtrip or gitaly in gwork are deleted here, and on your other devices at the next sync.'"
+        "&&" EL("gsmore") ".hidden===true", 8000) == 0);
+    ok("the count line said Counting meanwhile, and is back", truthy(c,
+        "window.__c==='Counting'&&" EL("count") ".textContent==='2 results'"));
+    ok("a long tag wraps inside both sheets", truthy(c,
+        "getComputedStyle(document.querySelector('#gsheet .card')).overflowWrap==='anywhere'"
+        "&&getComputedStyle(document.querySelector('#rsheet .card')).overflowWrap==='anywhere'"));
+    RUN(EL("gscancel") ".click();window.__g=0;grpOpen().then(function(){window.__g=1});rcOr=''");
+    ok("a search that changed while counting gets no sheet", cdp_wait_bool(c, "window.__g===1", 8000) == 0
+        && truthy(c, EL("gsheet") ".hidden===true&&" EL("count") ".textContent==='2 results'"));
+    RUN("rcOr='&or=1';window.fetch=function(u,o){if((''+u).indexOf('/api/get')===0)return Promise.reject(new Error('down'));"
+        "return window.__of.call(window,u,o)};window.__g=0;grpOpen().then(function(){window.__g=1})");
+    ok("a dead server while counting says so, with no sheet", cdp_wait_bool(c, "window.__g===1", 8000) == 0
+        && truthy(c, NOTE("Couldn\\'t reach AIS.") "&&" EL("gsheet") ".hidden===true&&" EL("count") ".textContent==='2 results'"));
+    RUN("window.fetch=window.__of;delRec(grpRows()[0].dataset.id)");
+    ok("a single delete that leaves one row takes the menu away", cdp_wait_bool(c,
+        "grpRows().length===1&&" EL("grpw") ".hidden===true", 3000) == 0);
+    RUN("delUndo()");
+    ok("and its Undo brings the menu back", cdp_wait_bool(c,
+        "grpRows().length===2&&" EL("grpbtn") ".offsetParent!==null", 3000) == 0);
+    OPENGRP;
+    cdp_wait_bool(c, EL("gsheet") ".hidden===false", 8000);
+    RUN(EL("gsgo") ".click()");
+    cdp_wait_bool(c, NOTE("Deleted 2 items"), 3000);
+    RUN(EL("anyk") ".click()");                  /* a new search without a view change */
+    ok("a new search settles a pending delete", cdp_wait_bool(c, "delCommit===null&&" EL("toast") ".hidden", 3000) == 0
+        && GONE("gwork") == 0 && cdp_wait_bool(c, "window.__k==='gone'", 10000) == 0);
+    ok("and the item outside the project is still there", ASK("gtrip") == 0 &&
+        cdp_wait_bool(c, "window.__k!==null&&" NLINES "===1&&window.__k.indexOf('gx-3')>=0", 5000) == 0);
+    RUN("projApply('');window.fetch=function(u,o){if((''+u).indexOf('/api/del-ids')===0)return Promise.resolve(new Response('deleted 0\\n'));"
+        "return window.__of.call(window,u,o)};grpCommit(['999999'])");
+    ok("one item that stayed reads in the singular", cdp_wait_bool(c, NOTE("Couldn\\'t delete 1 of 1 item."), 5000) == 0);
+    RUN("window.fetch=function(u,o){if((''+u).indexOf('/api/del-ids')===0)return Promise.reject(new Error('down'));"
+        "return window.__of.call(window,u,o)};grpCommit(['999999'])");
+    ok("a dead server while deleting says so", cdp_wait_bool(c, NOTE("Couldn\\'t reach AIS."), 5000) == 0);
+    RUN("window.fetch=window.__of;" EL("q") ".value='gsync';setView('recall')");
+    cdp_wait_bool(c, EL("grpbtn") ".offsetParent!==null", 5000);
+    OPENGRP;
+    cdp_wait_bool(c, EL("gsheet") ".hidden===false", 8000);
+    RUN(EL("gsgo") ".click()");
+    cdp_wait_bool(c, NOTE("Deleted 2 items"), 3000);
+    /* a join to a port where nothing listens: the request is sent, the sync fails */
+    RUN("openSync();syncJoinPane();" EL("jaddr") ".value='http://127.0.0.1:9';" EL("jtok") ".value='abc';syncJoinGo()");
+    ok("starting a sync settles a pending delete first", cdp_wait_bool(c, "delCommit===null", 3000) == 0
+        && GONE("gsync") == 0 && cdp_wait_bool(c, "window.__k==='gone'", 10000) == 0);
+    RUN("closeSync();" EL("q") ".value='';setView('timeline')");
+
     /* ---- Rename tag ---------------------------------------------------
      * On the Tags row menu, between Sync this tag and Remove tag. A sheet with
      * one field; the rename is deferred behind a 5 s Undo like Remove tag; a
@@ -1291,6 +1361,32 @@ int main(int argc, char **argv) {
     ok("renaming the project's tag renames the project", cdp_wait_bool(c,
         "proj==='final'&&localStorage.getItem('ais.project:'+lib)==='final'&&" EL("pname") ".textContent==='final'"
         "&&!!document.querySelector('.tagrow.proj')&&document.querySelector('.tagrow.proj .taglink').textContent==='final'", 5000) == 0);
+    /* Escape closes the sheet; Enter in the field is Rename, when Rename is on */
+    RUN(RNITEM("gt2") ".click()");
+    cdp_wait_bool(c, EL("rsheet") ".hidden===false", 3000);
+    cdp_key(c, "Escape");
+    ok("Escape closes the Rename sheet and renames nothing", cdp_wait_bool(c,
+        EL("rsheet") ".hidden===true&&delCommit===null&&!!" TAGROW("gt2"), 3000) == 0);
+    RUN(RNITEM("gt2") ".click()");
+    TYPE("");
+    cdp_key(c, "Enter");
+    ok("Enter does nothing while Rename is off", truthy(c, EL("rsheet") ".hidden===false&&delCommit===null"));
+    TYPE("gt8");
+    cdp_key(c, "Enter");
+    ok("Enter renames when Rename is on", cdp_wait_bool(c,
+        EL("rsheet") ".hidden===true&&" NOTE("Renamed gt2 to gt8") "&&!!" TAGROW("gt8"), 3000) == 0);
+    RUN("delUndo()");
+    /* the reply is held back: once the rename is sent, the row's own menu answers */
+    RUN("window.__hold=null;window.fetch=function(u,o){if((''+u).indexOf('/api/rename-tag')===0)"
+        "return new Promise(function(res){window.__hold=function(){window.__of.call(window,u,o).then(res)}});"
+        "return window.__of.call(window,u,o)};" RNITEM("gt1") ".click()");
+    TYPE("gt9");
+    RUN(EL("rsgo") ".click();delFlush();" TAGROW("gt9") ".querySelector('.tagmenu').click()");
+    ok("once the rename is sent the row's menu opens again", cdp_wait_bool(c,
+        "window.__hold!==null&&" TAGROW("gt9") ".querySelector('.pop').hidden===false", 3000) == 0);
+    RUN("closePops();window.fetch=window.__of;window.__hold()");
+    ok("and the held rename lands", GONE("gt1") == 0 && cdp_wait_bool(c, "window.__k==='gone'", 5000) == 0
+        && ASK("gt9") == 0 && cdp_wait_bool(c, "window.__k!==null&&window.__k.indexOf('zebratext one')>=0", 5000) == 0);
     /* a refusal: the sentence, the old name back in the list, the project too */
     cdp_wait_bool(c, "!!" TAGROW("final"), 5000);
     RUN("window.fetch=function(u,o){if((''+u).indexOf('/api/rename-tag')===0)return Promise.resolve(new Response('cannot rename\\n',{status:400}));"

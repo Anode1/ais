@@ -5,6 +5,7 @@ import 'dart:ffi';
 import 'dart:io' show Platform;
 import 'dart:isolate';
 import 'package:ffi/ffi.dart';
+import 'group_actions.dart';
 
 // --- C signatures (native) and their Dart shapes -------------------------
 // A C `long` is bound as Long, never as a fixed 64-bit integer. It is 32 bits
@@ -764,65 +765,73 @@ class AisEngine {
     });
   }
 
-  /// Every id a search matches, to the end of its pages, off the UI isolate:
-  /// the set "Delete all these items" asks about. [keys] is the query as sent,
-  /// [orMode] the any-tag switch; with [scope] set only the records filed
-  /// under it count (how an any-tag search inside a project is filtered).
-  /// The second number is how many of them carry more than [named] tags
-  /// (0 = do not count).
+  /// Every record a search matches, to the end of its pages, off the UI
+  /// isolate: the set "Delete all these items" asks about. [keys] is the query
+  /// as sent, [orMode] the any-tag switch; with [scope] set only the records
+  /// filed under it count (how an any-tag search inside a project is
+  /// filtered). The second number is how many of them carry more than [named]
+  /// tags (0 = do not count). A record with several links is one id. The tags
+  /// come from the timeline of one tag (one store pass a page), not a lookup
+  /// per record, which costs a store scan each.
   Future<(List<int>, int)> matchIdsAsync(String keys,
       {bool orMode = false, String scope = '', int named = 0}) {
     final addr = _h.address;
     return Isolate.run(() {
       final lib = _load();
       final page = lib.lookupFunction<_RecallPageC, _RecallPageD>('ais_embed_recall_page');
-      final keysFn = lib.lookupFunction<_KeysC, _KeysD>('ais_embed_keys');
+      final tl = lib.lookupFunction<_TimelineKeyC, _TimelineKeyD>('ais_embed_timeline_key');
       final freeFn = lib.lookupFunction<_FreeC, _FreeD>('ais_embed_free');
       final h = Pointer<Void>.fromAddress(addr);
-      final ids = <int>[];
-      var others = 0, after = 0;
       const step = 500;
+      final found = <int>[];
       final k = keys.toNativeUtf8();
       try {
-        for (;;) {
+        for (var after = 0;;) {
           final p = page(h, k, orMode ? 1 : 0, after, step);
           if (p == nullptr) break;
-          final got = <int>[];
+          final String text;
           try {
-            for (final l in engineText(p).split('\n')) {
-              final i = l.indexOf('|');
-              final id = i > 0 ? int.tryParse(l.substring(0, i)) ?? 0 : 0;
-              if (id > 0) got.add(id);
-            }
+            text = engineText(p);
           } finally {
             freeFn(p);
           }
-          for (final id in got) {
-            var held = const <String>[];
-            if (scope.isNotEmpty || named > 0) {
-              final kp = keysFn(h, id);
-              if (kp != nullptr) {
-                try {
-                  held = engineText(kp)
-                      .split(RegExp(r'\s+'))
-                      .where((t) => t.isNotEmpty)
-                      .toList();
-                } finally {
-                  freeFn(kp);
-                }
-              }
-            }
-            if (scope.isNotEmpty && !held.contains(scope)) continue;
-            ids.add(id);
-            if (named > 0 && held.length > named) others++;
-          }
+          final got = recallLineIds(text);
+          found.addAll(got);
           if (got.length < step) break;
           after = got.last;
         }
       } finally {
         calloc.free(k);
       }
-      return (ids, others);
+      // the tag whose timeline names every record that can be in the set
+      final first = keys.trim().split(RegExp(r'\s+')).first;
+      final under = scope.isNotEmpty ? scope : (named > 0 ? first : '');
+      final tagCounts = <int, int>{};
+      if (under.isNotEmpty) {
+        final u = under.toNativeUtf8();
+        try {
+          for (var before = 0;;) {
+            final p = tl(h, u, before, step, nullptr, nullptr);
+            if (p == nullptr) break;
+            final String text;
+            try {
+              text = engineText(p);
+            } finally {
+              freeFn(p);
+            }
+            final rows = timelineTagCounts(text);
+            tagCounts.addAll(rows);
+            if (rows.length < step) break;
+            before = rows.keys.last; // the page's last row, as Recent pages on
+          }
+        } finally {
+          calloc.free(u);
+        }
+      }
+      return matchSet(found,
+          tagCounts: under.isEmpty ? null : tagCounts,
+          scoped: scope.isNotEmpty,
+          named: named);
     });
   }
 

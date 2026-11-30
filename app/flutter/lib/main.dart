@@ -2166,7 +2166,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             ],
       initialDirectory: mobile ? null : (await getDownloadsDirectory())?.path,
     );
-    if (files.isEmpty || _ais == null) return;
+    if (files.isEmpty || _ais == null || _syncBlocks()) return;
     final eng = _ais!;
     _flushPendingDeletes();
     final before = eng.countLive();
@@ -2238,6 +2238,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   Future<void> _undoImport(int from, int to) async {
     if (_ais == null || _syncBlocks()) return;
     final messenger = ScaffoldMessenger.of(context);
+    _flushPendingDeletes(); // one writer: settle what is pending before the isolate
     _syncBusy = true;
     int n;
     try {
@@ -3367,6 +3368,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     _groupTimer =
         Timer(Duration(milliseconds: op.seconds * 1000 + 500), _commitGroup);
     setState(() {});
+    // Shown at once, the queue dropped: the window runs from now, and an
+    // earlier toast's Undo must not stand where this one is expected.
+    messenger.clearSnackBars();
     final ctl = messenger.showSnackBar(SnackBar(
       content: Text(op.said),
       duration: Duration(seconds: op.seconds),
@@ -3400,6 +3404,13 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     _groupTimer?.cancel();
     _groupTimer = null;
     if (op == null) return;
+    // The isolate must be the only writer. Another one may be running, and a
+    // dialog or page above this one may write when it closes (Edit tags asked
+    // before it opened): wait for both, the action stays pending meanwhile.
+    if (!wait && (_syncBusy || !(ModalRoute.of(context)?.isCurrent ?? true))) {
+      _groupTimer = Timer(const Duration(milliseconds: 500), _commitGroup);
+      return;
+    }
     _pendingGroup = null;
     _groupSnack?.close();
     _groupSnack = null;
@@ -3410,6 +3421,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       _syncBusy = true;
       try {
         n = await op.later();
+      } catch (_) {
+        n = -1; // the rows must not stay hidden behind a call that never answered
       } finally {
         _syncBusy = false;
       }
@@ -3504,7 +3517,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   Future<void> _deleteAllShown() async {
     if (_syncBlocks()) return;
     _flushPendingDeletes();
-    final sent = _querySent, any = _matchAny;
+    final sent = _querySent, any = _matchAny, scope = _resultScope;
     final textRows = _valueOnly.isNotEmpty;
     final (ids, others) = widget.matchIds != null
         ? widget.matchIds!(sent, any)
@@ -3512,7 +3525,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             ? (const <int>[], 0)
             : await _ais!.matchIdsAsync(sent,
                 orMode: any,
-                scope: any ? _resultScope : '',
+                scope: any ? scope : '',
                 named: any ? 0 : queryTagCount(sent));
     if (!mounted || ids.isEmpty || sent != _querySent) return;
     final n = ids.length;
@@ -3521,8 +3534,10 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         builder: (ctx) => AlertDialog(
               scrollable: true,
               title: Text('Delete ${nItems(n)}?'),
-              content: Text(deleteAllBody(n, queryWords(sent, any: any),
-                  others: others, textRows: textRows)),
+              content: Text(deleteAllBody(
+                  n, queryWords(sent, any: any, scope: scope),
+                  others: others,
+                  textRows: textRows)),
               actions: [
                 TextButton(
                     autofocus: true,
@@ -3822,7 +3837,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       context: context,
       builder: (ctx) => EditTagsDialog(initial: original, suggest: _tagMatches),
     );
-    if (tags == null || _ais == null) return;
+    if (tags == null || _ais == null || _syncBlocks()) return;
     final delta = <String>[
       for (final t in original) if (!tags.contains(t)) '-$t',
       for (final t in tags) if (!original.contains(t)) t,
@@ -4377,9 +4392,11 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     return PopupMenuButton<String>(
       tooltip: 'Actions for these results',
       onSelected: (_) => _deleteAllShown(),
-      itemBuilder: (_) => const [
+      itemBuilder: (_) => [
         PopupMenuItem(
-            value: 'delete-all', child: Text('Delete all these items')),
+            value: 'delete-all',
+            child: Text('Delete all these items',
+                style: TextStyle(color: cs.error))),
       ],
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
@@ -4640,16 +4657,6 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   Widget _tagsBody(ColorScheme cs) {
     final filtering = _tagsTyped.trim().isNotEmpty;
     var tags = filtering ? _filteredTags(_tagsTyped) : _tags;
-    final face = _groupFace;
-    if (face?.hideTag != null) {
-      tags = [
-        for (final t in tags)
-          if (t.key != face!.hideTag)
-            t
-          else if (face.showAs != null)
-            TagRow(face.showAs!, t.count)
-      ];
-    }
     final more = !filtering && _tagsMore;
     // The active project's row comes first, tinted; this is where projects are
     // switched, so the list stays whole. A project beyond the shown rows is
@@ -4659,6 +4666,18 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       tags = [
         i >= 0 ? tags[i] : TagRow(_project, -1),
         ...tags.where((t) => t.key != _project),
+      ];
+    }
+    // A row inside its Undo window reads as done: gone, or under its new
+    // name. After the pin, so the project's own row follows the same rule.
+    final face = _groupFace;
+    if (face?.hideTag != null) {
+      tags = [
+        for (final t in tags)
+          if (t.key != face!.hideTag)
+            t
+          else if (face.showAs != null)
+            TagRow(face.showAs!, t.count)
       ];
     }
     if (tags.isEmpty) {

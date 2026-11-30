@@ -167,7 +167,7 @@ static const char PAGE[] =
 "#grpw{position:relative;display:inline-flex}#grpw[hidden]{display:none}#grpbtn{margin:-8px -12px -8px -8px;color:var(--muted)}"
 "#gsheet,#rsheet{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}"
 "#gsheet[hidden],#rsheet[hidden]{display:none}"
-"#gsheet .card,#rsheet .card{max-height:85vh;overflow-y:auto}#gsheet p{margin:.2rem 0 .6rem}"
+"#gsheet .card,#rsheet .card{max-height:85vh;overflow-y:auto;overflow-wrap:anywhere}#gsheet p{margin:.2rem 0 .6rem}"
 "#gsheet .ghost,#rsheet .ghost{color:var(--fg)}#rsheet input{font-size:16px}"
 ".loadmore{display:block;width:100%;margin:1rem 0;padding:.6rem;border:1px solid var(--line);background:var(--card);color:var(--accent);border-radius:8px;cursor:pointer;font:inherit}"
 ".loadmore:hover{background:var(--field)}"
@@ -542,11 +542,11 @@ static const char PAGE[] =
 "function toastClaim(){if(syncFldTimer){clearTimeout(syncFldTimer);syncFldTimer=null}$('toastundo').hidden=false}"
 "function delFlush(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delCommit){var f=delCommit;delCommit=null;delRow=null;delUndoFn=null;f();if(f!==noop&&syncFolderSaved())syncFolderRun(true)}hideToast()}"
 "function delRec(id){delFlush();toastClaim();$('toast').firstChild.textContent='Deleted';"                       /* commit any prior pending delete first */
-"var row=document.querySelector('.hit[data-id=\"'+id+'\"]');if(row)row.style.display='none';delRow=row;"
+"var row=document.querySelector('.hit[data-id=\"'+id+'\"]');if(row)row.style.display='none';delRow=row;grpSync();"
 "delCommit=function(){fetch('/api/del?id='+id,{method:'POST'})};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,5000)}"
 "function delUndo(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delRow)delRow.style.display='';"
-"if(delUndoFn){delUndoFn();delUndoFn=null}delRow=null;delCommit=null;hideToast()}"
+"if(delUndoFn){delUndoFn();delUndoFn=null}delRow=null;delCommit=null;hideToast();grpSync()}"
 /* Edit modal: value (when editable) + a chip tag editor, computing a minimal
  * +tag/-tag delta on save. */
 "var edId=0,edTags=[],edWas='',edOldVal='',edOrig='',edEdit=false;"
@@ -738,7 +738,7 @@ static const char PAGE[] =
 /* DELETE ALL THESE ITEMS: the set a tag search matches, to the end of its
  * pages. The ids are taken once, before the confirm, so the number asked about
  * is the number that goes. Items found only by their text are not in the set. */
-"var gdPage=500,gd=null,gdPend=false,gdStale=false;"
+"var gdPage=500,gd=null,gdPend=false,gdStale=false,gdBusy=Promise.resolve();"
 "function lowerA(s){return s.replace(/[A-Z]/g,function(c){return c.toLowerCase()})}"
 /* the tag matches on screen: the rows above "Found in the text" */
 "function grpRows(){var a=[],c=$('out').children,i;"
@@ -750,38 +750,57 @@ static const char PAGE[] =
 "$('grpw').hidden=n<2;if(n<2)$('grpmenu').hidden=true}"
 "new MutationObserver(grpSync).observe($('out'),{childList:true});"
 "function grpSay(t){if(delTimer)$('count').textContent=t;else note(t)}"
+/* one page of a list route, as lines; a refusal or a dead server throws */
+"async function grpLines(u){var r=await fetch(u);if(!r.ok)throw 0;return(await r.text()).split('\\n').filter(function(s){return s.length})}"
+/* TAG's items newest first (id|ts|keys|value), to the end or until FN says stop */
+"async function grpWalk(tag,fn){var before=0;"
+"for(;;){var L=await grpLines('/api/timeline?key='+encodeURIComponent(tag)+'&count='+gdPage+(before>0?'&before='+before:''));"
+"if(!L.length)return;"
+"var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(before&&!(last<before))return;before=last;"
+"for(var i=0;i<L.length;i++){var a=L[i].indexOf('|'),b=L[i].indexOf('|',a+1),c=L[i].indexOf('|',b+1);"
+"if(fn(L[i].slice(0,a),L[i].slice(b+1,c)))return}}}"
+/* The ids come from /api/get without meta, which costs a store scan per item.
+ * The tags come from the timeline of one tag: an all-tags search counts there
+ * the items with more tags than it names, an any-tag search inside a project
+ * keeps the ids the project's timeline holds. */
 "async function grpOpen(){closePops();delFlush();"
 "if(view!='recall'||!rcQ)return;"
 "var g=viewGen,q=rcQ,or=rcOr,pj=rcProj,keys=pj&&!or?pj+' '+q:q;"
 /* the tags the query names, each once ("Trip" and "trip" are one tag) */
 "var names={},nk=0;keys.split(' ').forEach(function(k){k=lowerA(k);if(k&&!names[k]){names[k]=1;nk++}});"
-"var ids=[],seen={},m=0,after=0;"
-"for(;;){var L=(await(await fetch('/api/get?keys='+encodeURIComponent(keys)+or+'&meta=1&count='+gdPage+(after>0?'&after='+after:''))).text()).split('\\n').filter(function(s){return s.length});"
+"var ids=[],seen={},m=0,after=0,lost=false,was=$('count').textContent;$('count').textContent='Counting';"
+"try{for(;;){var L=await grpLines('/api/get?keys='+encodeURIComponent(keys)+or+'&count='+gdPage+(after>0?'&after='+after:''));"
 "if(!L.length)break;"
 "var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(!(last>after))break;after=last;"
-/* one line per link: an item counts once; an OR page drops the rows outside the project */
-"L.forEach(function(ln){var p=ln.indexOf('|'),r=ln.indexOf('|',p+1),id=ln.slice(0,p),ks=ln.slice(p+1,r);"
-"if(pj&&or&&(' '+ks+' ').indexOf(' '+pj+' ')<0)return;"
-"if(seen[id])return;seen[id]=1;ids.push(id);"
-"if(!or&&ks.split(' ').filter(function(k){return k}).length>nk)m++})}"
-"if(g!=viewGen||view!='recall')return;"
+/* one line per link: an item counts once */
+"L.forEach(function(ln){var id=ln.slice(0,ln.indexOf('|'));if(!seen[id]){seen[id]=1;ids.push(id)}})}"
+"var left=ids.length;"
+"if(left&&(!or||pj))await grpWalk(or?pj:keys.split(' ')[0],function(id,ks){if(seen[id]!=1)return false;seen[id]=2;"
+"if(!or&&ks.split(' ').filter(function(k){return k}).length>nk)m++;return !--left});"
+"if(or&&pj)ids=ids.filter(function(id){return seen[id]==2})}catch(e){lost=true}"
+"if($('count').textContent=='Counting')$('count').textContent=was;"
+"if(lost){grpSay(\"Couldn't reach AIS.\");return}"
+/* the view or the search moved on while counting: this set is not the one on screen */
+"if(g!=viewGen||view!='recall'||q!=rcQ||or!=rcOr||pj!=rcProj)return;"
 "var n=ids.length;if(!n){recall();return}"
-"var w=n+' item'+(n==1?'':'s');gd={ids:ids,raw:$('q').value,proj:pj};"
+"var w=n+' item'+(n==1?'':'s'),tags=q.split(' ').filter(function(k){return k});gd={ids:ids,raw:$('q').value,proj:pj};"
 "$('gstitle').textContent='Delete '+w+'?';"
-"$('gsbody').textContent='The '+w+' found by '+(pj?pj+' ':'')+q.split(' ').filter(function(k){return k}).join(or?' or ':' ')"
+"$('gsbody').textContent='The '+w+' found by '+(or?tags.join(' or ')+(pj?' in '+pj:''):(pj?pj+' ':'')+tags.join(' '))"
 "+(n==1?' is':' are')+' deleted here, and on your other devices at the next sync.';"
 "$('gsmore').textContent=m==1?'1 of them also has other tags.':m+' of them also have other tags.';$('gsmore').hidden=!m;"
 "$('gstext').hidden=!$('vsep');$('gsgo').textContent='Delete '+w;"
 "$('gsheet').hidden=false;$('gscancel').focus()}"
 "function closeGrp(){$('gsheet').hidden=true;gd=null}"
-/* 500 ids a request, one request at a time; a view loaded while later
- * requests were still going may list items now gone, so it loads again */
-"function grpCommit(ids){var n=ids.length,i=0,done=0,g=viewGen;gdPend=false;"
-"(function next(){if(i>=n){if(done<n)grpSay(\"Couldn't delete \"+(n-done)+' of '+n+' items.');"
-"if(n>gdPage&&(gdStale||g!=viewGen))setView(view);gdStale=false;return}"
+/* 500 ids a request, one request at a time; gdBusy settles with the last, and
+ * a sync waits for it. A view loaded while later requests were still going
+ * may list items now gone, so it loads again. */
+"function grpCommit(ids){var n=ids.length,i=0,done=0,g=viewGen,end;gdPend=false;gdBusy=new Promise(function(res){end=res});"
+"(function next(lost){if(lost||i>=n){if(lost)grpSay(\"Couldn't reach AIS.\");"
+"else if(done<n)grpSay(\"Couldn't delete \"+(n-done)+' of '+n+' item'+(n==1?'':'s')+'.');"
+"if(n>gdPage&&(gdStale||g!=viewGen))setView(view);gdStale=false;end();return}"
 "var b=ids.slice(i,i+gdPage).join('\\n');i+=gdPage;"
-"fetch('/api/del-ids',{method:'POST',body:b}).then(function(r){return r.text()})"
-".then(function(t){var d=/^deleted (\\d+)/.exec(t);if(d)done+=+d[1];next()},function(){next()})})()}"
+"fetch('/api/del-ids',{method:'POST',body:b}).then(function(r){if(!r.ok)throw 0;return r.text()})"
+".then(function(t){var d=/^deleted (\\d+)/.exec(t);if(d)done+=+d[1];next()},function(){next(true)})})()}"
 /* the rows leave at once; the 8 s window is the delete's own toast and timer,
  * and Undo runs the same search again, since nothing was sent */
 "function grpGo(){var d=gd;if(!d)return;closeGrp();delFlush();toastClaim();"
@@ -817,7 +836,7 @@ static const char PAGE[] =
 "if(row){if(other&&other!=row)row.style.display='none';else rnName(row,nw);row.addEventListener('click',trap,true)}"
 "$('toast').firstChild.textContent='Renamed '+k+' to '+nw;delRow=null;"
 /* the project follows its tag, and returns to the old name when the engine refuses */
-"delCommit=function(){var was=k==proj;if(was){proj=nw;projStore(nw);projRender()}"
+"delCommit=function(){if(row)row.removeEventListener('click',trap,true);var was=k==proj;if(was){proj=nw;projStore(nw);projRender()}"
 "var bad=function(){if(was&&proj==nw){proj=k;projStore(k);projRender()}"
 "Promise.resolve(view=='tags'?loadTags():null).then(function(){grpSay(\"Couldn't rename that tag.\")})};"
 "fetch('/api/rename-tag?keys='+encodeURIComponent(k)+'&to='+encodeURIComponent(nw),{method:'POST'})"
@@ -1121,6 +1140,7 @@ static const char PAGE[] =
 "function hostClear(){hostUrl='';hostTok='';hostTag='';$('hostaddr').textContent='';$('hosttok').textContent='';$('hosttag').textContent='';$('hosttagline').hidden=true;$('qr').innerHTML=''}"
 "async function syncHost(){pickShow(false);$('synchost').hidden=false;"
 "$('hoststatus').textContent='Starting...';"
+"delFlush();await gdBusy;"   /* a pending Undo settles before anything is sent */
 "var r=await fetch('/api/sync/host'+(syncTag?'?tag='+encodeURIComponent(syncTag):''),{method:'POST'});"
 /* Refused means the host started a moment ago is still waiting, and ITS code is
  * still good: show that one rather than a dead one, or nothing. */
@@ -1208,6 +1228,7 @@ static const char PAGE[] =
 "if(!confirm(tagJoinText(jt,jc,url)))return}"
 "$('joinstatus').textContent='Syncing...';"
 "var jq=[];if(jt)jq.push('tag='+encodeURIComponent(jt));if(far===1)jq.push('far=1');"
+"delFlush();await gdBusy;"   /* a pending Undo settles before anything is sent */
 "var r=await fetch('/api/sync/join'+(jq.length?'?'+jq.join('&'):''),{method:'POST',body:url+'\\n'+tok});var s=(await r.text()).trim();"
 "if(s=='not local'){$('joinstatus').textContent='';"
 "if(confirm(farText(url,jt)))return syncJoinGo(1);return}"
@@ -2117,7 +2138,6 @@ static void handle(ais *a, int fd)
     int forget = 0;                       /* ?forget=1 -> compaction also drops the
                                            * tombstone hashes (see /api/compact)   */
     long reqid = 0;                       /* ?id= for /api/del and /api/update      */
-    char *renameto = NULL;                /* ?to= for /api/rename-tag               */
     long before = 0;                      /* ?before= cursor for /api/timeline paging */
     long after = 0;                       /* ?after= id cursor for /api/get paging    */
     int meta = 0;                         /* ?meta=1: /api/get lines carry keys too   */
@@ -2302,9 +2322,6 @@ static void handle(ais *a, int fd)
             syncurl = query + 4;
             url_decode(syncurl);
 #endif
-        } else if (strncmp(query, "to=", 3) == 0) {
-            renameto = query + 3;            /* /api/rename-tag: the new name */
-            url_decode(renameto);
         } else if (strncmp(query, "id=", 3) == 0) {
             reqid = strtol(query + 3, NULL, 10);
         } else if (strncmp(query, "before=", 7) == 0) {
@@ -2480,9 +2497,10 @@ static void handle(ais *a, int fd)
         }
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/rename-tag") == 0) {
         /* Rename the tag ?keys=OLD to ?to=NEW on every record (ais_rename_key).
-         * ONE tag each, as /api/untag takes it. */
-        int nr = (keys[0] != '\0' && strcspn(keys, " \t") == strlen(keys) && renameto != NULL)
-                 ? ais_rename_key(a, keys, renameto) : -1;
+         * ONE tag each, as /api/untag takes it. ?to= is the parameter the
+         * timeline's date range reads too, so it arrives in tlto. */
+        int nr = (keys[0] != '\0' && strcspn(keys, " \t") == strlen(keys) && tlto[0] != '\0')
+                 ? ais_rename_key(a, keys, tlto) : -1;
         if (nr >= 0) {
             char msg[64];
             int len = snprintf(msg, sizeof msg, "renamed %d\n", nr);
@@ -2509,8 +2527,9 @@ static void handle(ais *a, int fd)
             if (*p == '\0')
                 break;
             id = strtol(p, &end, 10);
-            if (end == p)
-                break;                       /* not a number: the rest is ignored */
+            if (end == p || (*end != '\0' && *end != ' ' && *end != '\n' &&
+                             *end != '\r' && *end != '\t'))
+                break;                       /* not a number ("3abc" too): the rest is ignored */
             p = end;
             if (id > 0 && tomb_contains(a, id) == 0)
                 ais_record(a, id, count_link_cb, &nlive);

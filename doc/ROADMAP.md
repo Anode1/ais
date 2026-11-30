@@ -265,6 +265,11 @@ Each needs hardware or time rather than code:
   camera scanning the code and the `ais://tag` link opening the app (warm and
   cold start, Android and iPhone), the app hosting or joining over Wi-Fi, and
   the Windows build's host thread reporting its counts.
+- **Remove tag, Rename tag and Delete all these items in the app against the
+  engine.** The widget tests inject the engine's part, the engine calls have
+  their own tests, and the pages run the whole path in a browser. The app's
+  isolates for the three (`untagAsync`, `renameTagAsync`, `matchIdsAsync`,
+  `delIdsAsync`) have never run, on a device or off one.
 - **A multi-day soak.** Everything converges in seconds here. Nothing has tested
   a week of use, clock skew between two machines, or an index that grew.
 - **Backgrounding mid-sync, and doze during the 300-second host wait.** The

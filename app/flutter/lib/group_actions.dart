@@ -19,12 +19,16 @@ int queryTagCount(String sent) => sent
     .toSet()
     .length;
 
-/// The search as the confirm names it: "trip italy", or "trip or italy" with
-/// the any-tag switch on.
-String queryWords(String sent, {required bool any}) => sent
-    .split(RegExp(r'\s+'))
-    .where((t) => t.isNotEmpty)
-    .join(any ? ' or ' : ' ');
+/// The search as the confirm names it: "trip italy", "trip or italy" with the
+/// any-tag switch on, and "trip or italy in work" for that inside a project.
+String queryWords(String sent, {required bool any, String scope = ''}) {
+  final words = sent
+      .split(RegExp(r'\s+'))
+      .where((t) => t.isNotEmpty)
+      .join(any ? ' or ' : ' ');
+  // an any-tag search inside a project is sent without it and filtered after
+  return any && scope.isNotEmpty ? '$words in $scope' : words;
+}
 
 String nItems(int n) => n == 1 ? '1 item' : '$n items';
 
@@ -74,3 +78,53 @@ const renameNotOneTag = 'One tag: no space, comma or |, and no leading -.';
 /// "travel already has 12 items. The items tagged trip join them."
 String renameJoins(String old, String to, int count) =>
     '$to already has ${nItems(count)}. The items tagged $old join them.';
+
+/// The ids on a recall page, in order ("id|value" lines). A record with
+/// several links has a line for each, so its id repeats.
+List<int> recallLineIds(String text) {
+  final out = <int>[];
+  for (final l in text.split('\n')) {
+    final i = l.indexOf('|');
+    final id = i > 0 ? int.tryParse(l.substring(0, i)) ?? 0 : 0;
+    if (id > 0) out.add(id);
+  }
+  return out;
+}
+
+/// id -> how many tags, from timeline lines "id|ts|keys|value".
+Map<int, int> timelineTagCounts(String text) {
+  final out = <int, int>{};
+  for (final l in text.split('\n')) {
+    final a = l.indexOf('|');
+    final b = a < 0 ? -1 : l.indexOf('|', a + 1);
+    final c = b < 0 ? -1 : l.indexOf('|', b + 1);
+    final id = a > 0 ? int.tryParse(l.substring(0, a)) ?? 0 : 0;
+    if (id <= 0 || c < 0) continue;
+    out[id] = l
+        .substring(b + 1, c)
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .length;
+  }
+  return out;
+}
+
+/// The set Delete all these items asks about, from the search's ids [found]
+/// (repeats allowed) and the tag counts of the records under one tag.
+/// [scoped]: keep only the ids [tagCounts] names (an any-tag search inside a
+/// project). Returns the ids, each once, and how many carry more than [named]
+/// tags (0 = not counted).
+(List<int>, int) matchSet(List<int> found,
+    {Map<int, int>? tagCounts, bool scoped = false, int named = 0}) {
+  final seen = <int>{};
+  final ids = <int>[];
+  var others = 0;
+  for (final id in found) {
+    if (!seen.add(id)) continue;
+    final n = tagCounts?[id];
+    if (scoped && n == null) continue;
+    ids.add(id);
+    if (named > 0 && n != null && n > named) others++;
+  }
+  return (ids, others);
+}

@@ -402,6 +402,17 @@ ok "del-ids: an empty body deletes nothing" "deleted 0" \
    "$(printf '' | curl -s -X POST --data-binary @- "$B/api/del-ids")"
 ok "del-ids: text is not an id" "deleted 0" \
    "$(printf 'all' | curl -s -X POST --data-binary @- "$B/api/del-ids")"
+ok "del-ids: a number with letters after it is not an id" "deleted 0" \
+   "$(printf '%sabc' "$(curl -s "$B/api/get?keys=gtag" | cut -d'|' -f1 | sed -n 1p)" | curl -s -X POST --data-binary @- "$B/api/del-ids")"
+ok "del-ids: and that record is still there" "g three" "$(curl -s "$B/api/get?keys=gtag")"
+
+# --- the timeline's date range: ?to= is shared with rename-tag and must still filter
+empty "timeline: to= before every record gives nothing" \
+   "$(curl -s "$B/api/timeline?count=10&to=2001-01-01")"
+ok "timeline: to= after every record gives rows" "g three" \
+   "$(curl -s "$B/api/timeline?count=200&to=2999-01-01")"
+empty "timeline: from= after every record gives nothing" \
+   "$(curl -s "$B/api/timeline?count=10&from=2999-01-01")"
 # /api/del-under shreds encrypted blobs before tombstoning, as /api/del and the
 # CLI do. The blob reference is written by hand, so no crypto module is needed.
 mkdir -p "$IDX/blobs"
