@@ -91,7 +91,8 @@ void main() {
       expect(text, isNot(contains(absent)), reason: 'iOS help names $absent');
     }
     for (final present in ['Export to a file', 'Import from a file',
-        'Import a backup file', 'Show a code', 'Import bookmarks']) {
+        'Import a backup file', 'Show a code', 'Import bookmarks',
+        'Sync one tag']) {
       expect(text, contains(present), reason: 'iOS help lost $present');
     }
   });
@@ -110,6 +111,8 @@ void main() {
       'Restore from a folder',
       'Show a code',
       'Scan or type a code',
+      'Sync one tag',
+      'Sync this tag',
       'Recent',
       'Tags',
       'Due',

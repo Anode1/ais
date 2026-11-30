@@ -180,6 +180,23 @@
       <button id="syncjoinbtn" class="ghost">Scan or type a code</button>
       <button id="synchostbtn" class="primary">Show a code</button>
     </div>
+    <!-- Tag sync: the same exchange for the items under ONE tag. Its own row, so
+         the two buttons above stay the whole-index sync they have always been. -->
+    <div id="synctagpick">
+      <p class="muted" style="margin:1rem 0 .5rem;font-size:.85rem;text-align:center">Or only the items under one tag, with another device:</p>
+      <div class="actions" style="justify-content:center">
+        <button id="synctagbtn" class="ghost">Sync one tag</button>
+      </div>
+    </div>
+    <div id="synctag" hidden>
+      <input id="stag" placeholder="Tag" autocomplete="off" autocapitalize="off" style="margin-bottom:.4rem">
+      <p class="muted" style="margin:0 0 .6rem;font-size:.85rem">The same tag on both devices. Use a new one to hand over a few items.</p>
+      <p id="stagmsg" style="margin:0 0 .6rem;font-size:.85rem;color:var(--danger)"></p>
+      <div class="actions">
+        <button id="stagjoin" class="ghost">Type the code</button>
+        <button id="staghost" class="primary">Show a code</button>
+      </div>
+    </div>
     <!-- File transfer: no network at all. Export the whole Library to a file, or
          merge one in (moved by Drive, USB or email). -->
     <div id="syncfile">
@@ -210,12 +227,14 @@
     <!-- Host pane: address + token to read off, a QR to scan, a live status line -->
     <div id="synchost" hidden>
       <p style="margin:.2rem 0 .6rem;font-size:.9rem">Scan with the phone's camera, or on the other device choose Scan or type a code and enter:</p>
+      <p id="hosttagline" hidden style="margin:.2rem 0 .6rem;font-size:.9rem;font-weight:600"></p>
       <div id="qr"></div>
-      <div class="pair"><div id="hostaddr"></div><div id="hosttok" class="muted"></div></div>
+      <div class="pair"><div id="hostaddr"></div><div id="hosttok" class="muted"></div><div id="hosttag" class="muted"></div></div>
       <p id="hoststatus" class="muted" style="margin:.6rem 0 0;font-size:.9rem">Waiting for the other device...</p>
     </div>
     <!-- Join pane: address + token inputs and a status line -->
     <div id="syncjoin" hidden>
+      <p id="jointagline" hidden style="margin:.2rem 0 .6rem;font-size:.9rem;font-weight:600"></p>
       <input id="jaddr" placeholder="Address" value="http://">
       <input id="jtok" placeholder="Code">
       <p class="muted" style="margin:0 0 .6rem;font-size:.85rem">On the other device, choose Show a code. Type its address and code here.</p>
@@ -878,7 +897,10 @@ async function loadTags() {
     var x = document.createElement('button'); x.setAttribute('role', 'menuitem'); x.className = 'danger';
     x.textContent = 'Delete ' + count + ' item' + (+count==1 ? '' : 's');
     x.onclick = function () { closePops(); openDelUnder(key); };
-    box.appendChild(pj); box.appendChild(u); if (count !== '') box.appendChild(x);
+    var sy = document.createElement('button'); sy.setAttribute('role', 'menuitem');
+    sy.textContent = 'Sync this tag';
+    sy.onclick = function () { closePops(); openTagSync(key); };
+    box.appendChild(pj); box.appendChild(sy); box.appendChild(u); if (count !== '') box.appendChild(x);
     m.onclick = function () { popToggle(m, box); };
     row.appendChild(b); row.appendChild(n); row.appendChild(m); row.appendChild(box);
     out.appendChild(row);
@@ -1408,13 +1430,70 @@ function qrDraw(el, text) {
 
 // the sheet: a role picker, then a Host pane (address + token + QR, polling) or
 // a Join pane (address + token). Both ends converge: the exchange is two-way.
-var syncPoll = null, hostUrl = '', hostTok = '';
+// syncTag: '' for the whole index, else the one tag this sheet is syncing. Set by
+// the tag pane only, cleared whenever the sheet opens, so the two original
+// buttons can never run a tag sync and the tag pane never a whole one.
+var syncPoll = null, hostUrl = '', hostTok = '', hostTag = '', syncTag = '';
+function pickShow(on) {
+  $('syncpick').style.display = on ? 'flex' : 'none';
+  $('syncfile').style.display = on ? 'block' : 'none';
+  $('synctagpick').style.display = on ? 'block' : 'none';
+}
 function openSync() {
-  $('syncpick').style.display = 'flex';
-  $('syncfile').style.display = 'block';
+  syncTag = '';
+  pickShow(true);
+  $('synctag').hidden = true;
   $('synchost').hidden = true; $('syncjoin').hidden = true;
+  $('hosttagline').hidden = true; $('jointagline').hidden = true;
   $('syncsheet').hidden = false;
   $('syncsheet').querySelector('.card').focus();
+}
+// the engine's rule (ais_scope_key_ok), for the message under the field; the
+// server refuses the same tags whatever the page thinks
+function tagOk(t) { return !!t && !/[\s,|]/.test(t) && t.charAt(0) != '-' && !/^due:/i.test(t); }
+function nItems(n) { return n == 1 ? '1 item' : n + ' items'; }
+function lockedLine(l) {
+  return l > 0 ? '\n\n' + (l == 1 ? '1 locked item stays here.' : l + ' locked items stay here.') : '';
+}
+function tagHostText(t, c) {
+  return 'Sync ' + t + '?\n\n' + (c[0] > 0
+    ? nItems(c[0]) + ' tagged ' + t + (c[0] == 1 ? ' goes' : ' go') + ' to the other device, and its items tagged '
+      + t + ' come here. Only this tag goes with them. Nothing is deleted on either device. '
+      + 'This is one round: later changes stay where they are made.'
+    : 'You have no items tagged ' + t + ", so nothing goes from here. The other device's items tagged "
+      + t + ' come here. Nothing is deleted on either device.') + lockedLine(c[1]);
+}
+function tagJoinText(t, c, url) {
+  return 'Sync one tag?\n\nThe other device (' + url.replace(/^https?:\/\//, '') + ') offers the tag ' + t
+    + '. Its items tagged ' + t + ' come here'
+    + (c[0] > 0 ? ', and your ' + nItems(c[0]) + ' tagged ' + t + (c[0] == 1 ? ' goes' : ' go') + ' there.'
+                : '. You have no items tagged ' + t + ', so nothing goes from here.')
+    + ' Nothing is deleted on either device.' + lockedLine(c[1]);
+}
+function tagDone(t, p) {
+  return 'Synced ' + t + '. ' + ((+p[2] || 0) + (+p[3] || 0)) + ' arrived, ' + (+p[1] || 0)
+    + ' sent. Nothing was deleted.';
+}
+async function tagCount(t) {
+  var r = await fetch('/api/tag-count?tag=' + encodeURIComponent(t));
+  if (!r.ok) return null;
+  var p = (await r.text()).trim().split(' ');
+  return [+p[0] || 0, +p[1] || 0];
+}
+function openTagSync(t) {
+  openSync(); pickShow(false);
+  $('synctag').hidden = false;
+  $('stag').value = t || proj || '';
+  $('stagmsg').textContent = '';
+  $('stag').focus();
+}
+async function tagGo(host) {
+  var t = $('stag').value.trim(), c = tagOk(t) ? await tagCount(t) : null;
+  if (!c) { $('stagmsg').textContent = 'One tag: no space or comma, and not a due: tag.'; return; }
+  $('stagmsg').textContent = '';
+  if (host && !confirm(tagHostText(t, c))) return;
+  syncTag = t; $('synctag').hidden = true;
+  if (host) syncHost(); else syncJoinPane();
 }
 function closeSync() {
   $('syncsheet').hidden = true;
@@ -1422,21 +1501,29 @@ function closeSync() {
 }
 // A code on screen is an invitation to scan it, so it is there only while it still
 // works: drawn when a host starts, wiped the moment that host is spent.
-function hostShow(url, tok) {
-  hostUrl = url; hostTok = tok;
+function hostLink(url, tok, tag) {
+  return 'ais://' + (tag ? 'tag' : 'sync') + '?host=' + encodeURIComponent(url.split('://')[1])
+    + '&token=' + tok + (tag ? '&tag=' + encodeURIComponent(tag) : '');
+}
+function hostShow(url, tok, tag) {
+  hostUrl = url; hostTok = tok; hostTag = tag || '';
   $('hostaddr').textContent = url;
   $('hosttok').textContent = 'code: ' + tok;
-  qrDraw($('qr'), 'ais://sync?host=' + encodeURIComponent(url.split('://')[1]) + '&token=' + tok);
+  $('hosttag').textContent = hostTag ? 'Tag: ' + hostTag : '';
+  $('hosttagline').hidden = !hostTag;
+  $('hosttagline').textContent = hostTag ? 'Only the items tagged ' + hostTag + '. Nothing is deleted.' : '';
+  qrDraw($('qr'), hostLink(url, tok, hostTag));
 }
 function hostClear() {
-  hostUrl = ''; hostTok = '';
-  $('hostaddr').textContent = ''; $('hosttok').textContent = ''; $('qr').innerHTML = '';
+  hostUrl = ''; hostTok = ''; hostTag = '';
+  $('hostaddr').textContent = ''; $('hosttok').textContent = ''; $('hosttag').textContent = '';
+  $('hosttagline').hidden = true; $('qr').innerHTML = '';
 }
 async function syncHost() {
-  $('syncpick').style.display = 'none'; $('syncfile').style.display = 'none';
+  pickShow(false);
   $('synchost').hidden = false;
   $('hoststatus').textContent = 'Starting...';
-  var r = await fetch('/api/sync/host', { method:'POST' });
+  var r = await fetch('/api/sync/host' + (syncTag ? '?tag=' + encodeURIComponent(syncTag) : ''), { method:'POST' });
   if (r.status != 409 && !r.ok) {
     hostClear(); $('hoststatus').textContent = "Couldn't start a sync. Try again in a moment.";
     return;
@@ -1445,8 +1532,8 @@ async function syncHost() {
   // still good: show that one rather than a dead one, or nothing.
   if (!r.ok) {
     var w = (await (await fetch('/api/sync/status')).text()).trim();
-    if (w == 'waiting' && hostUrl) {
-      hostShow(hostUrl, hostTok);
+    if (w == 'waiting' && hostUrl && hostTag == syncTag) {
+      hostShow(hostUrl, hostTok, hostTag);
       $('hoststatus').textContent = 'This code is still waiting. Scan it.';
       hostPoll();
       return;
@@ -1457,7 +1544,7 @@ async function syncHost() {
     return;
   }
   var t = (await r.text()).split('\n');
-  hostShow(t[0], t[1]);
+  hostShow(t[0], t[1], syncTag);
   $('hoststatus').textContent = 'Waiting for the other device...';
   hostPoll();
 }
@@ -1468,8 +1555,14 @@ function hostPoll() {
     var s = (await (await fetch('/api/sync/status')).text()).trim();
     if (s == 'waiting') return;
     clearInterval(syncPoll); syncPoll = null;
+    var ht = hostTag;
     hostClear();
-    if (s == 'synced') {
+    if (ht && s.indexOf('synced') == 0) {
+      $('hoststatus').textContent = tagDone(ht, s.split(' '));
+      setView(view);
+    } else if (ht && s == 'timeout') {
+      $('hoststatus').textContent = 'No device joined. The other device needs the same tag and the code shown here.';
+    } else if (s == 'synced') {
       $('hoststatus').textContent = 'Synced. Both devices now have the same items.';
       setView(view);
     } else if (s == 'half') {
@@ -1485,23 +1578,42 @@ function hostPoll() {
   }, 1500);
 }
 function syncJoinPane() {
-  $('syncpick').style.display = 'none'; $('syncfile').style.display = 'none';
-  $('syncjoin').hidden = false; $('joinstatus').textContent = ''; $('jaddr').focus();
+  pickShow(false);
+  $('syncjoin').hidden = false; $('joinstatus').textContent = '';
+  $('jointagline').hidden = !syncTag;
+  $('jointagline').textContent = syncTag ? 'Type the code for ' + syncTag : '';
+  $('jaddr').focus();
 }
 // far === 1 is the second call, after the user agreed to an address outside the
 // private networks (the click passes an event, which is not 1)
 async function syncJoinGo(far) {
   var url = $('jaddr').value.trim(), tok = $('jtok').value.trim();
   if (!url || !tok) { $('joinstatus').textContent = 'Enter an address and a code.'; return; }
+  // a tag sync: say what leaves this device, once, before anything connects
+  var jt = syncTag;
+  if (jt && far !== 1) {
+    var jc = await tagCount(jt);
+    if (!jc) { $('joinstatus').textContent = 'One tag: no space or comma, and not a due: tag.'; return; }
+    if (!confirm(tagJoinText(jt, jc, url))) return;
+  }
   $('joinstatus').textContent = 'Syncing...';
-  var r = await fetch('/api/sync/join' + (far === 1 ? '?far=1' : ''), { method:'POST', body: url + '\n' + tok });
+  var jq = [];
+  if (jt) jq.push('tag=' + encodeURIComponent(jt));
+  if (far === 1) jq.push('far=1');
+  var r = await fetch('/api/sync/join' + (jq.length ? '?' + jq.join('&') : ''), { method:'POST', body: url + '\n' + tok });
   var s = (await r.text()).trim();
   if (s == 'not local') {
     $('joinstatus').textContent = '';
-    if (confirm(url + ' is not an address on a home or office network. Syncing sends everything you saved to that computer.\n\nSync anyway?')) return syncJoinGo(1);
+    if (confirm(url + ' is not an address on a home or office network. Syncing sends '
+        + (jt ? 'your items tagged ' + jt : 'everything you saved') + ' to that computer.\n\nSync anyway?')) return syncJoinGo(1);
     return;
   }
-  if (s == 'merged') {
+  if (jt && s.indexOf('merged') == 0) {
+    $('joinstatus').textContent = tagDone(jt, s.split(' '));
+    setView(view);
+  } else if (jt && s != 'half' && s != 'bad url') {
+    $('joinstatus').textContent = "Couldn't connect. Check the address, the code and the tag: all three are shown on the other device.";
+  } else if (s == 'merged') {
     $('joinstatus').textContent = 'Synced. Both devices now have the same items.';
     setView(view);
   } else if (s == 'half') {
@@ -1614,6 +1726,9 @@ function syncFolderAlert(msg) {
 $('syncbtn').onclick = openSync;
 $('synccancel').onclick = closeSync;
 $('synchostbtn').onclick = syncHost;
+$('synctagbtn').onclick = function () { openTagSync(''); };
+$('staghost').onclick = function () { tagGo(true); };
+$('stagjoin').onclick = function () { tagGo(false); };
 $('syncjoinbtn').onclick = syncJoinPane;
 $('jgo').onclick = syncJoinGo;
 $('expbtn').onclick = fileExport;

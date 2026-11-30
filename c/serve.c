@@ -274,6 +274,15 @@ static const char PAGE[] =
 "<p class=muted style='margin:.2rem 0 1rem;font-size:.9rem'>Both devices end up with the same items. One shows a code, the other scans or types it. Same Wi-Fi.</p>"
 "<div id=syncpick class=actions style='justify-content:center'>"
 "<button id=syncjoinbtn class=ghost>Scan or type a code</button><button id=synchostbtn class=primary>Show a code</button></div>"
+/* Tag sync: the same exchange for the items under ONE tag (sync.h). Its own row,
+ * so the two buttons above stay the whole-index sync they have always been. */
+"<div id=synctagpick><p class=muted style='margin:1rem 0 .5rem;font-size:.85rem;text-align:center'>Or only the items under one tag, with another device:</p>"
+"<div class=actions style='justify-content:center'><button id=synctagbtn class=ghost>Sync one tag</button></div></div>"
+"<div id=synctag hidden>"
+"<input id=stag placeholder='Tag' autocomplete=off autocapitalize=off style='margin-bottom:.4rem'>"
+"<p class=muted style='margin:0 0 .6rem;font-size:.85rem'>The same tag on both devices. Use a new one to hand over a few items.</p>"
+"<p id=stagmsg style='margin:0 0 .6rem;font-size:.85rem;color:var(--danger)'></p>"
+"<div class=actions><button id=stagjoin class=ghost>Type the code</button><button id=staghost class=primary>Show a code</button></div></div>"
 /* File transfer: no network -- export the whole index to a file, or merge one in
  * (move it by Drive / USB / email). Mirrors the app's Export / Import. */
 "<div id=syncfile><p class=muted style='margin:1rem 0 .5rem;font-size:.85rem'>Or a file, moved by Drive, USB or email:</p>"
@@ -294,12 +303,14 @@ static const char PAGE[] =
 /* Host pane: address + token to read off, a QR to scan, and a live status line. */
 "<div id=synchost hidden>"
 "<p style='margin:.2rem 0 .6rem;font-size:.9rem'>Scan with the phone's camera, or on the other device choose Scan or type a code and enter:</p>"
+"<p id=hosttagline hidden style='margin:.2rem 0 .6rem;font-size:.9rem;font-weight:600'></p>"
 "<div id=qr style='display:flex;justify-content:center;margin:.4rem 0 .8rem'></div>"
 "<div style='font-family:monospace;font-size:.85rem;word-break:break-all;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.6rem'>"
-"<div id=hostaddr></div><div id=hosttok class=muted></div></div>"
+"<div id=hostaddr></div><div id=hosttok class=muted></div><div id=hosttag class=muted></div></div>"
 "<p id=hoststatus class=muted style='margin:.6rem 0 0;font-size:.9rem'>Waiting for the other device...</p></div>"
 /* Join pane: address + token inputs and a status line. */
 "<div id=syncjoin hidden>"
+"<p id=jointagline hidden style='margin:.2rem 0 .6rem;font-size:.9rem;font-weight:600'></p>"
 "<input id=jaddr placeholder='Address' value='http://' style='margin-bottom:.6rem'>"
 "<input id=jtok placeholder='Code' style='margin-bottom:.6rem'>"
 "<p class=muted style='margin:0 0 .6rem;font-size:.85rem'>On the other device, choose Show a code. Type its address and code here.</p>"
@@ -655,7 +666,9 @@ static const char PAGE[] =
 "var x=document.createElement('button');x.setAttribute('role','menuitem');x.className='danger';"
 "x.textContent='Delete '+c+' item'+(+c==1?'':'s');"
 "x.onclick=function(){closePops();openDelUnder(k)};"
-"box.appendChild(pj);box.appendChild(u);if(c!=='')box.appendChild(x);m.onclick=function(){popToggle(m,box)};"
+"var sy=document.createElement('button');sy.setAttribute('role','menuitem');sy.textContent='Sync this tag';"
+"sy.onclick=function(){closePops();openTagSync(k)};"
+"box.appendChild(pj);box.appendChild(sy);box.appendChild(u);if(c!=='')box.appendChild(x);m.onclick=function(){popToggle(m,box)};"
 "row.appendChild(b);row.appendChild(n);row.appendChild(m);row.appendChild(box);o.appendChild(row)});"
 "tgN+=L.length;$('count').textContent=tgN+' tag'+(tgN==1?'':'s');"
 "if(tgN<tgAll.length){tgMore=true;var mo=document.createElement('button');mo.id='tgmore';mo.className='loadmore';mo.textContent='Load more';mo.onclick=pageMore;o.appendChild(mo)}else tgMore=false}"
@@ -942,33 +955,60 @@ static const char PAGE[] =
 "el.appendChild(cv)}catch(e){el.textContent='(QR unavailable)'}}"
 /* the Sync sheet: a role picker, then a Host pane (address+token+QR, polling) or
  * a Join pane (address+token inputs). Both converge (the bidir exchange). */
-"var syncPoll=null,hostUrl='',hostTok='';"
-"function openSync(){$('syncpick').style.display='flex';$('syncfile').style.display='block';$('synchost').hidden=true;$('syncjoin').hidden=true;$('syncsheet').hidden=false}"
+/* syncTag: '' for the whole index, else the one tag this sheet is syncing. Set by
+ * the tag pane only, cleared whenever the sheet opens, so the two original
+ * buttons can never run a tag sync and the tag pane never a whole one. */
+"var syncPoll=null,hostUrl='',hostTok='',hostTag='',syncTag='';"
+"function pickShow(on){$('syncpick').style.display=on?'flex':'none';$('syncfile').style.display=on?'block':'none';$('synctagpick').style.display=on?'block':'none'}"
+"function openSync(){syncTag='';pickShow(true);$('synctag').hidden=true;$('synchost').hidden=true;$('syncjoin').hidden=true;"
+"$('hosttagline').hidden=true;$('jointagline').hidden=true;$('syncsheet').hidden=false}"
+/* the engine's rule (ais_scope_key_ok), for the message under the field; the
+ * server refuses the same tags whatever the page thinks */
+"function tagOk(t){return !!t&&!/[\\s,|]/.test(t)&&t.charAt(0)!='-'&&!/^due:/i.test(t)}"
+"function nItems(n){return n==1?'1 item':n+' items'}"
+"function lockedLine(l){return l>0?'\\n\\n'+(l==1?'1 locked item stays here.':l+' locked items stay here.'):''}"
+"function tagHostText(t,c){return 'Sync '+t+'?\\n\\n'+(c[0]>0?nItems(c[0])+' tagged '+t+(c[0]==1?' goes':' go')+' to the other device, and its items tagged '+t+' come here. Only this tag goes with them. Nothing is deleted on either device. This is one round: later changes stay where they are made.'"
+":'You have no items tagged '+t+', so nothing goes from here. The other device\\'s items tagged '+t+' come here. Nothing is deleted on either device.')+lockedLine(c[1])}"
+"function tagJoinText(t,c,url){return 'Sync one tag?\\n\\nThe other device ('+url.replace(/^https?:\\/\\//,'')+') offers the tag '+t+'. Its items tagged '+t+' come here'"
+"+(c[0]>0?', and your '+nItems(c[0])+' tagged '+t+(c[0]==1?' goes':' go')+' there.':'. You have no items tagged '+t+', so nothing goes from here.')+' Nothing is deleted on either device.'+lockedLine(c[1])}"
+"function tagDone(t,p){return 'Synced '+t+'. '+((+p[2]||0)+(+p[3]||0))+' arrived, '+(+p[1]||0)+' sent. Nothing was deleted.'}"
+"async function tagCount(t){var r=await fetch('/api/tag-count?tag='+encodeURIComponent(t));if(!r.ok)return null;var p=(await r.text()).trim().split(' ');return [+p[0]||0,+p[1]||0]}"
+"function openTagSync(t){openSync();pickShow(false);$('synctag').hidden=false;$('stag').value=t||proj||'';$('stagmsg').textContent='';$('stag').focus()}"
+"async function tagGo(host){var t=$('stag').value.trim(),c=tagOk(t)?await tagCount(t):null;"
+"if(!c){$('stagmsg').textContent='One tag: no space or comma, and not a due: tag.';return}"
+"$('stagmsg').textContent='';if(host&&!confirm(tagHostText(t,c)))return;"
+"syncTag=t;$('synctag').hidden=true;if(host)syncHost();else syncJoinPane()}"
 "function closeSync(){$('syncsheet').hidden=true;if(syncPoll){clearInterval(syncPoll);syncPoll=null}}"
 /* A code on screen is an invitation to scan it, so it is there only while it still
  * works: drawn when a host starts, wiped the moment that host is spent. */
-"function hostShow(url,tok){hostUrl=url;hostTok=tok;$('hostaddr').textContent=url;$('hosttok').textContent='code: '+tok;"
-"qrDraw($('qr'),'ais://sync?host='+encodeURIComponent(url.split('://')[1])+'&token='+tok)}"
-"function hostClear(){hostUrl='';hostTok='';$('hostaddr').textContent='';$('hosttok').textContent='';$('qr').innerHTML=''}"
-"async function syncHost(){$('syncpick').style.display='none';$('syncfile').style.display='none';$('synchost').hidden=false;"
+"function hostLink(url,tok,tag){return 'ais://'+(tag?'tag':'sync')+'?host='+encodeURIComponent(url.split('://')[1])+'&token='+tok+(tag?'&tag='+encodeURIComponent(tag):'')}"
+"function hostShow(url,tok,tag){hostUrl=url;hostTok=tok;hostTag=tag||'';$('hostaddr').textContent=url;$('hosttok').textContent='code: '+tok;"
+"$('hosttag').textContent=hostTag?'Tag: '+hostTag:'';$('hosttagline').hidden=!hostTag;"
+"$('hosttagline').textContent=hostTag?'Only the items tagged '+hostTag+'. Nothing is deleted.':'';"
+"qrDraw($('qr'),hostLink(url,tok,hostTag))}"
+"function hostClear(){hostUrl='';hostTok='';hostTag='';$('hostaddr').textContent='';$('hosttok').textContent='';$('hosttag').textContent='';$('hosttagline').hidden=true;$('qr').innerHTML=''}"
+"async function syncHost(){pickShow(false);$('synchost').hidden=false;"
 "$('hoststatus').textContent='Starting...';"
-"var r=await fetch('/api/sync/host',{method:'POST'});"
+"var r=await fetch('/api/sync/host'+(syncTag?'?tag='+encodeURIComponent(syncTag):''),{method:'POST'});"
 /* Refused means the host started a moment ago is still waiting, and ITS code is
  * still good: show that one rather than a dead one, or nothing. */
 "if(r.status!=409&&!r.ok){hostClear();$('hoststatus').textContent='Couldn\\'t start a sync. Try again in a moment.';return}"
 "if(!r.ok){var w=(await(await fetch('/api/sync/status')).text()).trim();"
-"if(w=='waiting'&&hostUrl){hostShow(hostUrl,hostTok);$('hoststatus').textContent='This code is still waiting. Scan it.';hostPoll();return}"
+"if(w=='waiting'&&hostUrl&&hostTag==syncTag){hostShow(hostUrl,hostTok,hostTag);$('hoststatus').textContent='This code is still waiting. Scan it.';hostPoll();return}"
 "hostClear();$('hoststatus').textContent='A sync started here a moment ago is still running. Let it finish, then press Show a code again.';return}"
-"var t=(await r.text()).split('\\n');hostShow(t[0],t[1]);"
+"var t=(await r.text()).split('\\n');hostShow(t[0],t[1],syncTag);"
 "$('hoststatus').textContent='Waiting for the other device...';hostPoll()}"
 "function hostPoll(){if(syncPoll)clearInterval(syncPoll);"
 "syncPoll=setInterval(async function(){var s=(await(await fetch('/api/sync/status')).text()).trim();"
-"if(s=='waiting')return;clearInterval(syncPoll);syncPoll=null;hostClear();"
-"if(s=='synced'){$('hoststatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
+"if(s=='waiting')return;clearInterval(syncPoll);syncPoll=null;var ht=hostTag;hostClear();"
+"if(ht&&s.indexOf('synced')==0){$('hoststatus').textContent=tagDone(ht,s.split(' '));setView(view)}"
+"else if(ht&&s=='timeout'){$('hoststatus').textContent='No device joined. The other device needs the same tag and the code shown here.'}"
+"else if(s=='synced'){$('hoststatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
 "else if(s=='half'){$('hoststatus').textContent='Half done. Nothing was lost. Sync again to finish.';setView(view)}"
 "else if(s=='again'){$('hoststatus').textContent='Almost done. Sync once more to finish.';setView(view)}"
 "else{$('hoststatus').textContent='That code expired before anyone joined. Press Show a code again for a fresh one.'}},1500)}"
-"function syncJoinPane(){$('syncpick').style.display='none';$('syncfile').style.display='none';$('syncjoin').hidden=false;$('joinstatus').textContent='';$('jaddr').focus()}"
+"function syncJoinPane(){pickShow(false);$('syncjoin').hidden=false;$('joinstatus').textContent='';"
+"$('jointagline').hidden=!syncTag;$('jointagline').textContent=syncTag?'Type the code for '+syncTag:'';$('jaddr').focus()}"
 /* file export/import: no network -- carry the whole index as one .aisb file */
 "function fileExport(){var a=document.createElement('a');a.href='/api/export-bundle';a.download='ais-export.aisb';document.body.appendChild(a);a.click();a.remove()}"
 "async function fileImport(f){var b=await f.arrayBuffer();var r=await fetch('/api/import-bundle',{method:'POST',body:b});"
@@ -1024,16 +1064,23 @@ static const char PAGE[] =
  * private networks (the click passes an event, which is not 1) */
 "async function syncJoinGo(far){var url=$('jaddr').value.trim(),tok=$('jtok').value.trim();"
 "if(!url||!tok){$('joinstatus').textContent='Enter an address and a code.';return}"
+/* a tag sync: say what leaves this device, once, before anything connects */
+"var jt=syncTag;if(jt&&far!==1){var jc=await tagCount(jt);if(!jc){$('joinstatus').textContent='One tag: no space or comma, and not a due: tag.';return}"
+"if(!confirm(tagJoinText(jt,jc,url)))return}"
 "$('joinstatus').textContent='Syncing...';"
-"var r=await fetch('/api/sync/join'+(far===1?'?far=1':''),{method:'POST',body:url+'\\n'+tok});var s=(await r.text()).trim();"
+"var jq=[];if(jt)jq.push('tag='+encodeURIComponent(jt));if(far===1)jq.push('far=1');"
+"var r=await fetch('/api/sync/join'+(jq.length?'?'+jq.join('&'):''),{method:'POST',body:url+'\\n'+tok});var s=(await r.text()).trim();"
 "if(s=='not local'){$('joinstatus').textContent='';"
-"if(confirm(url+' is not an address on a home or office network. Syncing sends everything you saved to that computer.\\n\\nSync anyway?'))return syncJoinGo(1);return}"
-"if(s=='merged'){$('joinstatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
+"if(confirm(url+' is not an address on a home or office network. Syncing sends '+(jt?'your items tagged '+jt:'everything you saved')+' to that computer.\\n\\nSync anyway?'))return syncJoinGo(1);return}"
+"if(jt&&s.indexOf('merged')==0){$('joinstatus').textContent=tagDone(jt,s.split(' '));setView(view)}"
+"else if(jt&&s!='half'&&s!='bad url'){$('joinstatus').textContent='Couldn\\'t connect. Check the address, the code and the tag: all three are shown on the other device.'}"
+"else if(s=='merged'){$('joinstatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
 "else if(s=='half'){$('joinstatus').textContent='Half done. Nothing was lost. Sync again to finish.';setView(view)}"
 "else if(s=='bad url')$('joinstatus').textContent='That address looks wrong. Use http://host:port.';"
 "else $('joinstatus').textContent='Couldn\\'t connect. Check both devices are on the same Wi-Fi and the code is still showing.'}"
 "$('syncbtn').onclick=openSync;$('synccancel').onclick=closeSync;"
 "$('synchostbtn').onclick=syncHost;$('syncjoinbtn').onclick=syncJoinPane;$('jgo').onclick=syncJoinGo;"
+"$('synctagbtn').onclick=function(){openTagSync('')};$('staghost').onclick=function(){tagGo(true)};$('stagjoin').onclick=function(){tagGo(false)};"
 "$('expbtn').onclick=fileExport;$('impbtn').onclick=function(){$('fileimp').click()};"
 "$('fileimp').onchange=function(){if(this.files[0])fileImport(this.files[0]);this.value=''};"
 "$('linksbtn').onclick=pickLinks;"
@@ -1580,6 +1627,12 @@ static int serve_asset(int fd, const char *name)
                                   /* unlock, camera, cold start, confirm -- two   */
                                   /* minutes ran out before the phone joined      */
 
+/* A tag Host (POST /api/sync/host?tag=X): which tag the live or last Host
+ * served ("" = the whole index), and what it moved: sent, arrived, tagged. The
+ * POSIX child reports the three through a pipe, read by the status route. */
+static char sync_tagname[AIS_KEY_MAX];
+static long sync_tagstat[3];
+
 #ifdef _WIN32
 /* The Host is a thread with a FRESH handle to the same dir. The store's
  * LockFileEx lock is per OS handle, so it serialises that merge against this
@@ -1591,7 +1644,7 @@ static int serve_asset(int fd, const char *name)
  * are the POSIX child's. */
 static HANDLE sync_thread = NULL;               /* live Host thread, or NULL (one at a time) */
 static volatile LONG sync_last = -2;            /* last Host outcome: 0 served, 1 half, 2 again, else not */
-static struct { char dir[AIS_PATH_MAX]; char token[33]; int port; } sync_args;
+static struct { char dir[AIS_PATH_MAX]; char token[33]; int port; char tag[AIS_KEY_MAX]; } sync_args;
 
 static unsigned __stdcall sync_host_run(void *unused)
 {
@@ -1601,6 +1654,12 @@ static unsigned __stdcall sync_host_run(void *unused)
     if (ais_open(&fresh, sync_args.dir) != 0)
         return 1;
     ais_on_discard(&fresh, ais_doc_discard_cb, fresh.dir);
+    if (sync_args.tag[0] != '\0') {            /* a tag sync: the counts go to sync_tagstat */
+        sync_tag_stats st;
+        rc = sync_serve_tag(&fresh, sync_args.port, sync_args.token, sync_args.tag,
+                            SERVE_SYNC_TIMEOUT, &st);
+        sync_tagstat[0] = st.sent; sync_tagstat[1] = st.arrived; sync_tagstat[2] = st.tagged;
+    } else
     rc = sync_serve(&fresh, sync_args.port, sync_args.token, SERVE_SYNC_TIMEOUT, SERVE_SYNC_BIDIR);
     ais_close(&fresh);
     return rc == 0 ? 0 : rc == AIS_SYNC_PARTIAL ? 2 : rc == AIS_SYNC_AGAIN ? 3 : 1;
@@ -1624,6 +1683,7 @@ static void sync_reap(void)
 #else
 static volatile sig_atomic_t sync_child = -1;   /* live Host child pid, or -1 (one at a time) */
 static volatile sig_atomic_t sync_last  = -2;   /* last Host outcome: 0 served, 1 half, 2 again, else not */
+static int sync_statfd = -1;                    /* read end of a tag Host child's counts pipe */
 
 /* Reap the Host child if it has finished so it leaves no zombie, remembering its
  * outcome (the child exits 0 when a peer synced, non-zero on timeout/error). Called
@@ -1677,10 +1737,20 @@ static int sync_lan_ip(char *buf, size_t n)
 /* Host: generate a token, find this device's LAN IP, fork a child that serves one
  * peer, and reply "http://ip:port\ntoken\n" so the page shows it and draws a QR.
  * The child exits after one peer or the timeout; /api/sync/status reaps it. */
-static void sync_host(ais *a, int fd)
+static void sync_host(ais *a, int fd, const char *tag)
 {
     char ip[64], token[33], reply[160];
     int port = AIS_SYNC_PORT, m, started;
+#ifndef _WIN32
+    int statpipe[2] = { -1, -1 };
+#endif
+
+    if (tag != NULL && !ais_scope_key_ok(tag)) {
+        static const char e[] = "HTTP/1.0 400 Bad Request\r\nConnection: close\r\n\r\n"
+            "bad tag\n";
+        write_all(fd, e, sizeof(e) - 1);
+        return;
+    }
 
     sync_reap();                              /* clear a finished previous Host */
     if (SYNC_HOST_BUSY) {                      /* one at a time */
@@ -1702,6 +1772,8 @@ static void sync_host(ais *a, int fd)
         snprintf(sync_args.dir, sizeof sync_args.dir, "%s", a->dir);
         memcpy(sync_args.token, token, sizeof sync_args.token);
         sync_args.port = port;
+        snprintf(sync_args.tag, sizeof sync_args.tag, "%s", tag ? tag : "");
+        sync_tagstat[0] = sync_tagstat[1] = sync_tagstat[2] = 0;
         th = _beginthreadex(NULL, 0, sync_host_run, NULL, 0, NULL);
         started = th != 0;
         if (started)
@@ -1709,10 +1781,16 @@ static void sync_host(ais *a, int fd)
     }
 #else
     {
-    pid_t pid = fork();
+    pid_t pid;
+    if (sync_statfd >= 0) { close(sync_statfd); sync_statfd = -1; }
+    sync_tagstat[0] = sync_tagstat[1] = sync_tagstat[2] = 0;
+    if (tag != NULL && pipe(statpipe) != 0)
+        statpipe[0] = statpipe[1] = -1;        /* no counts then; the sync still runs */
+    pid = fork();
     if (pid == 0) {                            /* child: serve one peer, then exit */
         ais fresh;
         int rc;
+        if (statpipe[0] >= 0) close(statpipe[0]);
         signal(SIGCHLD, SIG_DFL);              /* drop the parent's reaper: its handler */
         SOCK_CLOSE(fd);                        /* would EINTR sync_serve's poll(). Also  */
                                                /* close the client fd we no longer use. */
@@ -1721,6 +1799,15 @@ static void sync_host(ais *a, int fd)
         if (ais_open(&fresh, a->dir) != 0)
             _exit(1);
         ais_on_discard(&fresh, ais_doc_discard_cb, fresh.dir);
+        if (tag != NULL) {
+            sync_tag_stats st;
+            long out[3];
+            rc = sync_serve_tag(&fresh, port, token, tag, SERVE_SYNC_TIMEOUT, &st);
+            out[0] = st.sent; out[1] = st.arrived; out[2] = st.tagged;
+            if (statpipe[1] >= 0 && write(statpipe[1], out, sizeof out) != (ssize_t)sizeof out) {
+                /* the counts are lost; the outcome in the exit status stands */
+            }
+        } else
         rc = sync_serve(&fresh, port, token, SERVE_SYNC_TIMEOUT, SERVE_SYNC_BIDIR);
         ais_close(&fresh);
         /* The parent has only an exit status to read: 0 = converged, 2 = half (the
@@ -1731,8 +1818,13 @@ static void sync_host(ais *a, int fd)
               : rc == AIS_SYNC_AGAIN   ? 3 : 1);
     }
     started = pid > 0;
-    if (started)
+    if (statpipe[1] >= 0) close(statpipe[1]);
+    if (started) {
         sync_child = pid;
+        sync_statfd = statpipe[0];
+    } else if (statpipe[0] >= 0) {
+        close(statpipe[0]);
+    }
     }
 #endif
     if (!started) {
@@ -1742,6 +1834,7 @@ static void sync_host(ais *a, int fd)
         return;
     }
     sync_last = -1;                            /* -1 = still waiting */
+    snprintf(sync_tagname, sizeof sync_tagname, "%s", tag ? tag : "");
     m = snprintf(reply, sizeof reply, "http://%s:%d\n%s\n", ip, port, token);
     send_head(fd, "text/plain");
     if (m > 0)
@@ -1753,8 +1846,25 @@ static void sync_host(ais *a, int fd)
 static void sync_status(int fd)
 {
     const char *s;
+    char tagged[96];
     sync_reap();
+#ifndef _WIN32
+    if (!SYNC_HOST_BUSY && sync_statfd >= 0) {  /* a finished tag Host: its counts */
+        long in[3];
+        if (read(sync_statfd, in, sizeof in) == (ssize_t)sizeof in) {
+            sync_tagstat[0] = in[0]; sync_tagstat[1] = in[1]; sync_tagstat[2] = in[2];
+        }
+        close(sync_statfd);
+        sync_statfd = -1;
+    }
+#endif
     if (SYNC_HOST_BUSY)      s = "waiting\n";
+    else if (sync_last == 0 && sync_tagname[0] != '\0') {
+        /* a tag sync says what moved: sent, arrived, already here and tagged */
+        snprintf(tagged, sizeof tagged, "synced %ld %ld %ld\n",
+                 sync_tagstat[0], sync_tagstat[1], sync_tagstat[2]);
+        s = tagged;
+    }
     else if (sync_last == 0) s = "synced\n";
     else if (sync_last == 1) s = "half\n";    /* they got ours, we did not get theirs */
     else if (sync_last == 2) s = "again\n";   /* both merged; one more round needed */
@@ -1766,12 +1876,22 @@ static void sync_status(int fd)
 /* Join: pull + merge from a peer's URL with its token (bidir, so the host also
  * converges). Reply "merged" / "half" / "bad url" / "could not connect or wrong
  * token", or "not local" with nothing sent when the host is outside the private
- * networks and BEYOND is not set. */
-static void sync_join(ais *a, char *body, int fd, int beyond)
+ * networks and BEYOND is not set. With TAG it is a tag sync
+ * (sync.h): the reply on success is "merged <sent> <arrived> <tagged>", and a
+ * TAG no tag sync takes is a 400 "bad tag". */
+static void sync_join(ais *a, char *body, int fd, int beyond, const char *tag)
 {
     char host[128], *tok;
     int port, rc;
     size_t bl;
+    sync_tag_stats st = { 0, 0, 0 };
+
+    if (tag != NULL && !ais_scope_key_ok(tag)) {
+        static const char e[] = "HTTP/1.0 400 Bad Request\r\nConnection: close\r\n\r\n"
+            "bad tag\n";
+        write_all(fd, e, sizeof(e) - 1);
+        return;
+    }
 
     tok = strchr(body, '\n');                  /* body = "url\ntoken" */
     if (tok == NULL) {
@@ -1796,10 +1916,16 @@ static void sync_join(ais *a, char *body, int fd, int beyond)
         write_all(fd, "not local\n", 10);
         return;
     }
-    rc = sync_pull(a, host, port, tok, 10, SERVE_SYNC_BIDIR);   /* 10s LAN timeout */
+    rc = (tag != NULL) ? sync_pull_tag(a, host, port, tok, tag, 10, &st)
+                       : sync_pull(a, host, port, tok, 10, SERVE_SYNC_BIDIR);   /* 10s LAN timeout */
     send_head(fd, "text/plain");
     /* "half" is a SUCCESS with an unfinished second leg: their records are here. */
-    if (rc == 0)                        write_all(fd, "merged\n", 7);
+    if (rc == 0 && tag != NULL) {       /* a tag sync says what moved */
+        char line[96];
+        int n = snprintf(line, sizeof line, "merged %ld %ld %ld\n", st.sent, st.arrived, st.tagged);
+        write_all(fd, line, (size_t)n);
+    }
+    else if (rc == 0)                   write_all(fd, "merged\n", 7);
     else if (rc == AIS_SYNC_PARTIAL)    write_all(fd, "half\n", 5);
     else                                write_all(fd, "could not connect or wrong token\n", 33);
 }
@@ -1843,6 +1969,7 @@ static void handle(ais *a, int fd)
     int enc = 0;                          /* ?enc=1 -> encrypt the value before storing */
 #ifdef SERVE_HAVE_SYNC
     int force = 0;                        /* ?force=1 -> accept a remembered folder gone empty */
+    char *synctag = NULL;                 /* ?tag=X -> a tag sync (host, join, tag-count) */
     int beyond = 0;                       /* ?far=1 -> join a host outside the private networks
                                            * (`far` is a macro in the Windows headers) */
 #endif
@@ -2026,6 +2153,9 @@ static void handle(ais *a, int fd)
             force = (query[6] == '1');       /* sync a remembered folder that is now empty */
         } else if (strncmp(query, "far=", 4) == 0) {
             beyond = (query[4] == '1');      /* join a host outside the private networks */
+        } else if (strncmp(query, "tag=", 4) == 0) {
+            synctag = query + 4;             /* a tag sync: host, join, tag-count */
+            url_decode(synctag);
 #endif
         } else if (strncmp(query, "id=", 3) == 0) {
             reqid = strtol(query + 3, NULL, 10);
@@ -2402,11 +2532,25 @@ static void handle(ais *a, int fd)
         write_all(fd, a->dir, strlen(a->dir));
 #ifdef SERVE_HAVE_SYNC
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/sync/host") == 0) {
-        sync_host(a, fd);                      /* fork a child to serve one peer */
+        sync_host(a, fd, synctag);             /* fork a child to serve one peer */
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/sync/status") == 0) {
         sync_status(fd);                       /* poll: waiting / synced / half / again / timeout */
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/sync/join") == 0) {
-        sync_join(a, body, fd, beyond);        /* pull + merge from a host's url+token */
+        sync_join(a, body, fd, beyond, synctag); /* pull + merge from a host's url+token */
+    } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/tag-count") == 0) {
+        /* "<records> <locked>": what a sync of ?tag= would send from here, and
+         * the locked records it would hold back. 400 for a tag no sync takes. */
+        long recs = 0, locked = 0;
+        if (synctag == NULL || sync_tag_count(a, synctag, &recs, &locked) != 0) {
+            static const char e[] = "HTTP/1.0 400 Bad Request\r\nConnection: close\r\n\r\n"
+                "bad tag\n";
+            write_all(fd, e, sizeof(e) - 1);
+        } else {
+            char line[64];
+            int n = snprintf(line, sizeof line, "%ld %ld\n", recs, locked);
+            send_head(fd, "text/plain");
+            write_all(fd, line, (size_t)n);
+        }
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/export-bundle") == 0) {
         /* Download the WHOLE index as one plaintext .aisb bundle (no passphrase):
          * carry it by Drive / USB / email and Import it elsewhere. Same format the

@@ -19,6 +19,7 @@ import 'ais_ffi.dart';
 import 'record_rows.dart';
 import 'add_validation.dart';
 import 'survival.dart';
+import 'tag_sync.dart';
 import 'foldermirror.dart';
 import 'help.dart';
 import 'version.dart';
@@ -280,11 +281,15 @@ Future<void> showUnlocked(BuildContext context, String clear) => showDialog(
 /// [isFar] says whether an address is outside the private networks. When it
 /// is, Sync first asks, with Cancel as the default: a link can carry any
 /// address, and a join sends everything saved to the host it names.
+///
+/// [tag] makes it the code dialog of a tag sync: its title and its words name
+/// the tag.
 Future<(String, String)?> askJoinCode(BuildContext context,
     {String? prefillUrl,
     String? prefillToken,
     bool afterTimeout = false,
-    bool Function(String url)? isFar}) async {
+    bool Function(String url)? isFar,
+    String? tag}) async {
   final scanned = prefillUrl != null && prefillToken != null;
   final urlCtrl = TextEditingController(text: prefillUrl ?? 'http://');
   final tokCtrl = TextEditingController(text: prefillToken ?? '');
@@ -299,24 +304,8 @@ Future<(String, String)?> askJoinCode(BuildContext context,
         }
         final url = urlCtrl.text.trim();
         if (isFar != null && isFar(url)) {
-          final anyway = await showDialog<bool>(
-            context: ctx,
-            builder: (c) => AlertDialog(
-              title: const Text('Not on your network'),
-              content: Text('$url is not an address on a home or office '
-                  'network. Syncing sends everything you saved to that computer.'),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(c, true),
-                    child: const Text('Sync anyway')),
-                FilledButton(
-                    autofocus: true,
-                    onPressed: () => Navigator.pop(c, false),
-                    child: const Text('Cancel')),
-              ],
-            ),
-          );
-          if (anyway != true || !ctx.mounted) return;
+          final anyway = await askFarAddress(ctx, url, tag: tag);
+          if (!anyway || !ctx.mounted) return;
         }
         Navigator.pop(ctx, true);
       }
@@ -324,7 +313,7 @@ Future<(String, String)?> askJoinCode(BuildContext context,
       return _OwnedFields(
         owned: [urlCtrl, tokCtrl],
         child: AlertDialog(
-          title: const Text('Scan or type a code'),
+          title: Text(tag == null ? 'Scan or type a code' : 'Type the code for $tag'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -348,9 +337,13 @@ Future<(String, String)?> askJoinCode(BuildContext context,
                           'local network access, tap Sync again.'
                       : scanned
                           ? 'Scanned from the other device. Tap Sync to connect.'
-                          : "These come from the OTHER device: open AIS there, tap "
-                              "Sync & backup, choose Show a code, and it shows both. "
-                              "Scanning it with your camera fills them in for you.",
+                          : tag != null
+                              ? 'These come from the OTHER device: open AIS there, tap '
+                                  'Sync & backup, choose Sync one tag, type $tag and tap '
+                                  'Show a code. It shows both.'
+                              : "These come from the OTHER device: open AIS there, tap "
+                                  "Sync & backup, choose Show a code, and it shows both. "
+                                  "Scanning it with your camera fills them in for you.",
                   style: Theme.of(ctx).textTheme.bodySmall),
             ],
           ),
@@ -369,6 +362,54 @@ Future<(String, String)?> askJoinCode(BuildContext context,
   final token = tokCtrl.text.trim();
   return go == true ? (url, token) : null;
 }
+
+/// The question before a join to an address outside the private networks:
+/// true on Sync anyway. Cancel is the default.
+Future<bool> askFarAddress(BuildContext context, String url, {String? tag}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Not on your network'),
+        content: Text(tag == null
+            ? '$url is not an address on a home or office '
+                'network. Syncing sends everything you saved to that computer.'
+            : '$url is not an address on a home or office '
+                'network. Syncing sends your items tagged $tag to that computer.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Sync anyway')),
+          FilledButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel')),
+        ],
+      ),
+    ) ==
+    true;
+
+/// The Sync & backup sheet's nearby-device rows, in order: Show a code, Scan
+/// or type a code, Sync one tag. [pick] gets 'host', 'join' or 'tag'.
+List<Widget> nearbySyncRows(void Function(String choice) pick) => [
+      ListTile(
+        leading: const Icon(Icons.wifi_tethering),
+        title: const Text('Show a code'),
+        subtitle: const Text('Start here. The other device scans it.'),
+        onTap: () => pick('host'),
+      ),
+      ListTile(
+        leading: const Icon(Icons.qr_code_scanner),
+        title: const Text('Scan or type a code'),
+        subtitle: const Text('Use this on the second device'),
+        onTap: () => pick('join'),
+      ),
+      ListTile(
+        leading: const Icon(Icons.label_outline),
+        title: const Text('Sync one tag'),
+        subtitle: const Text('Only the items under one tag, with another device'),
+        onTap: () => pick('tag'),
+      ),
+    ];
 
 class RecallPage extends StatefulWidget {
   // Test seam for the microphone. Null = the plugin.
@@ -392,6 +433,9 @@ class RecallPage extends StatefulWidget {
   // Same seam for the uninstall-survival flow (survival.dart): a fake mobile
   // store the tests save into and restore from. Null = the real engine.
   final SurvivalHarness? survival;
+  // Same seam for a tag sync's counts: (records, locked), null for a tag no
+  // sync takes. Null = the engine's ais_embed_tag_count.
+  final (int, int)? Function(String tag)? tagCount;
   const RecallPage(
       {super.key,
       this.voice,
@@ -402,7 +446,8 @@ class RecallPage extends StatefulWidget {
       this.timelineLookup,
       this.dueLookup,
       this.updateHook,
-      this.survival});
+      this.survival,
+      this.tagCount});
   @override
   State<RecallPage> createState() => _RecallPageState();
 }
@@ -706,6 +751,10 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       uri = Uri.parse(link);
     } catch (_) {
       bad();
+      return;
+    }
+    if (uri.scheme == 'ais' && uri.host == 'tag') {
+      await _handleTagLink(link, bad);
       return;
     }
     if (uri.scheme != 'ais' || uri.host != 'sync') return;   // not ours: not our business
@@ -1254,18 +1303,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                   'leaves your Wi-Fi.',
                   style: Theme.of(ctx).textTheme.bodySmall),
             ),
-            ListTile(
-              leading: const Icon(Icons.wifi_tethering),
-              title: const Text('Show a code'),
-              subtitle: const Text('Start here. The other device scans it.'),
-              onTap: () => Navigator.pop(ctx, 'host'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.qr_code_scanner),
-              title: const Text('Scan or type a code'),
-              subtitle: const Text('Use this on the second device'),
-              onTap: () => Navigator.pop(ctx, 'join'),
-            ),
+            ...nearbySyncRows((c) => Navigator.pop(ctx, c)),
             const Divider(height: 24),
             _syncGroupLabel(ctx, 'A file (move it by Drive, USB, or email)'),
             ListTile(
@@ -1338,6 +1376,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         break;
       case 'join':
         await _syncJoin();
+        break;
+      case 'tag':
+        await _tagSyncPane(_project);
         break;
       case 'export':
         await _exportFile();
@@ -2353,6 +2394,215 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
           : ' $n items deleted on the other device were deleted here too.';
     }
     return ' Nothing new. Both devices already match.';
+  }
+
+  // ---- Sync one tag (tag_sync.dart): the records under one tag, both ways.
+  // Each route below mirrors its whole-index twin (_syncHost, _syncJoin,
+  // _runJoin) with one difference on purpose: a tag sync leaves the device
+  // as unsynced and unbacked as it was, so none calls _markSynced.
+
+  // The engine is the judge of a tag; with neither engine nor seam, the Dart
+  // copy of its rule.
+  (int, int)? _tagCountOf(String tag) {
+    final seam = widget.tagCount;
+    if (seam != null) return seam(tag);
+    final e = _ais;
+    if (e != null) return e.tagCount(tag);
+    return tagSyncable(tag) ? (0, 0) : null;
+  }
+
+  // The pane, from the Sync & backup sheet (the project filled in) or from a
+  // Tags row (that tag).
+  Future<void> _tagSyncPane(String initial) async {
+    final picked = await askTagSync(context,
+        initial: initial,
+        lookup: _tagMatches,
+        accepts: (t) => _tagCountOf(t) != null);
+    if (picked == null || !mounted) return;
+    final (mode, tag) = picked;
+    if (mode == 'host') {
+      await _tagHost(tag);
+    } else {
+      await _tagJoinTyped(tag);
+    }
+  }
+
+  void _tagBusySaid() {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('A sync is already running. Finish it first.')));
+  }
+
+  Future<void> _tagHost(String tag) async {
+    if (_ais == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (_syncBusy) return _tagBusySaid();
+    final counts = _tagCountOf(tag);
+    if (counts == null) {
+      messenger.showSnackBar(const SnackBar(content: Text(kTagRefused)));
+      return;
+    }
+    if (!await askTagHost(context, tag, counts.$1, counts.$2) || !mounted) return;
+    if (_syncBusy) return _tagBusySaid(); // a scanned link may have started one meanwhile
+    final ip = await _lanIp();
+    if (!mounted) return;
+    if (ip == null) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text("Couldn't find your Wi-Fi address. Are you on Wi-Fi?")));
+      return;
+    }
+    final port = await _freeSyncPort();
+    if (!mounted) return;
+    if (port == 0) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text("Couldn't start a sync. Try again in a moment.")));
+      return;
+    }
+    final token = _genToken();
+    final link = tagLink('$ip:$port', token, tag);
+    final detail = 'http://$ip:$port\ncode: $token\nTag: $tag\n\n'
+        'desktop:  ais --sync http://$ip:$port --token $token --just $tag';
+
+    _flushPendingDeletes(); // commit any in-flight delete BEFORE the sync isolate starts
+    _syncBusy = true;
+    _keepAwake(true);
+    final fut = _ais!.syncTagAsync(tag, token, port: port); // blocks up to ~300s
+    var hidden = false;
+    TagSyncResult r;
+    try {
+      hidden = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => _SyncWaitDialog(
+                title: 'Sync $tag',
+                lead: 'Only the items tagged $tag. Nothing is deleted.',
+                qrData: link,
+                commandLabel: 'Or type the address and code on the other device:',
+                command: detail,
+                intro: 'On your OTHER device: point its camera at this code and tap '
+                    'the link, or open AIS, tap Sync & backup, choose Sync one tag, '
+                    'type $tag, tap Type the code and type what is below. Keep this '
+                    'screen open.',
+                waiting: 'Waiting for the other device...',
+                note: 'Keep AIS open until the other device has joined.',
+                done: fut.then((r) => r.code, onError: (_) => -2)),
+          ) ??
+          false;
+      r = await fut;
+    } catch (_) {
+      r = const TagSyncResult(-2, 0, 0, 0);
+    } finally {
+      _syncBusy = false;
+      _keepAwake(false);
+    }
+    if (!mounted) return;
+    // As for the whole-index host: a hidden wait that then failed stays silent.
+    if (hidden && r.code < 0) return;
+    _tagSyncReport(tag, r, kTagHostFailed);
+  }
+
+  // Joiner by typing: the code dialog for this tag, the confirm, the sync.
+  // [afterTimeout] is the iOS retry, already confirmed once.
+  Future<void> _tagJoinTyped(String tag,
+      {String? url, String? token, bool afterTimeout = false}) async {
+    final typed = await askJoinCode(context,
+        prefillUrl: url,
+        prefillToken: token,
+        afterTimeout: afterTimeout,
+        isFar: AisIndex.urlIsFar,
+        tag: tag);
+    if (typed == null || _ais == null || !mounted) return;
+    final (u, t) = typed;
+    if (u.isEmpty || t.isEmpty) return;
+    if (!afterTimeout && !await _confirmTagJoin(tag, u)) return;
+    await _runTagJoin(tag, u, t, retryOffered: afterTimeout);
+  }
+
+  // Joiner by scanning: ais://tag?host=..&token=..&tag=.., routed by _handleLink.
+  Future<void> _handleTagLink(String link, void Function() bad) async {
+    final l = parseTagLink(link);
+    if (l == null || _tagCountOf(l.tag) == null) return bad();
+    if (_syncBusy) return _tagBusySaid();
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    final url = 'http://${l.host}';
+    if (!await _confirmTagJoin(l.tag, url) || !mounted) return;
+    if (AisIndex.urlIsFar(url) &&
+        (!await askFarAddress(context, url, tag: l.tag) || !mounted)) {
+      return;
+    }
+    await _runTagJoin(l.tag, url, l.token);
+  }
+
+  // "Sync one tag?" with this device's counts: true on Sync TAG.
+  Future<bool> _confirmTagJoin(String tag, String url) async {
+    final counts = _tagCountOf(tag);
+    if (counts == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text(kTagRefused)));
+      return false;
+    }
+    var hostPort = url.replaceFirst(RegExp(r'^https?://'), '');
+    if (hostPort.endsWith('/')) hostPort = hostPort.substring(0, hostPort.length - 1);
+    return await askTagJoin(context, tag, hostPort, counts.$1, counts.$2) && mounted;
+  }
+
+  Future<void> _runTagJoin(String tag, String url, String token,
+      {bool retryOffered = false}) async {
+    if (_ais == null || !mounted) return;
+    if (_syncBusy) return _tagBusySaid();
+    _flushPendingDeletes(); // commit any in-flight delete BEFORE the sync isolate starts
+    _syncBusy = true;
+    final fut = _ais!.syncTagAsync(tag, token, url: url);
+    TagSyncResult r;
+    try {
+      await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _SyncWaitDialog(
+            title: 'Sync $tag',
+            waiting: 'Syncing...',
+            note: 'You can hide this; the result is still reported.',
+            done: fut.then((r) => r.code, onError: (_) => -2)),
+      );
+      r = await fut;
+    } catch (_) {
+      r = const TagSyncResult(-2, 0, 0, 0);
+    } finally {
+      _syncBusy = false;
+    }
+    if (!mounted) return;
+    _tagSyncReport(tag, r, kTagJoinFailed, join: true);
+    // The iOS local-network prompt, as in _runJoin: offer the same join once more.
+    if (r.code == -2 && Platform.isIOS && !retryOffered && mounted) {
+      await _tagJoinTyped(tag, url: url, token: token, afterTimeout: true);
+    }
+  }
+
+  // The outcome, on either side. No Undo, unlike Import bookmarks: undoing
+  // means deleting what arrived, and those deletes would travel at the next
+  // whole-index sync and remove the other person's own copies. A tag sync
+  // only adds, here and later.
+  void _tagSyncReport(String tag, TagSyncResult r, String failed,
+      {bool join = false}) {
+    final messenger = ScaffoldMessenger.of(context);
+    final String msg;
+    if (r.code == 0) {
+      msg = tagSyncDone(tag, r);
+    } else if (r.code == 1) {
+      msg = 'Half done. Nothing was lost. Sync again to finish.';
+    } else if (r.code == 2) {
+      msg = 'Almost done. Sync once more to finish.';
+    } else if (r.code == -3) {
+      msg = "Couldn't start a sync. Try again in a moment.";
+    } else if (r.code == -1 && join) {
+      msg = 'That address looks wrong. Use http://host:port.';
+    } else {
+      msg = failed;
+    }
+    messenger.showSnackBar(SnackBar(content: Text(msg)));
+    if (r.code >= 0) {
+      if (r.arrived + r.tagged > 0) _backupDirty = true; // the keep-a-copy refresh
+      _setView(_view);
+    }
   }
 
   // A random 128-bit token as 32 hex chars (the peer must supply the same one).
@@ -4153,12 +4403,16 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                     } else {
                       _setProject(t.key);
                     }
+                  } else if (a == 'tag-sync') {
+                    _tagSyncPane(t.key);
                   }
                 },
                 itemBuilder: (_) => [
                   PopupMenuItem(
                       value: 'project',
                       child: Text(isProject ? 'Leave project' : 'Make it the project')),
+                  const PopupMenuItem(
+                      value: 'tag-sync', child: Text('Sync this tag')),
                 ],
               ),
             ]),
@@ -4924,6 +5178,7 @@ class _SyncWaitDialog extends StatefulWidget {
   final String? commandLabel; // line shown above the command (host); null hides it
   final String? command;      // shown on host; null on join
   final String? intro;        // what to do next, and on WHICH device
+  final String? lead;         // one line right above the QR (a tag sync's scope)
   final String waiting;
   final String? note;         // honest caption: hiding does NOT stop the sync
   final Future<int> done;
@@ -4933,6 +5188,7 @@ class _SyncWaitDialog extends StatefulWidget {
       this.commandLabel,
       this.command,
       this.intro,
+      this.lead,
       required this.waiting,
       this.note,
       required this.done});
@@ -4965,6 +5221,10 @@ class _SyncWaitDialogState extends State<_SyncWaitDialog> {
             if (widget.intro != null) ...[
               Text(widget.intro!, style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 12),
+            ],
+            if (widget.lead != null) ...[
+              Text(widget.lead!),
+              const SizedBox(height: 8),
             ],
             if (widget.qrData != null) ...[
               Container(

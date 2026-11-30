@@ -117,6 +117,15 @@ a 404 without it; `GET /api/sync-folder` and `/api/store` always exist.
 networks (`sync_url_is_local` in `sync.h`) it answers `not local` and connects to
 nothing; the page asks, then resends with `?far=1`.
 
+Tag sync (`sync.h`, "tag sync") adds one parameter and one route:
+
+| Method | Path | Does |
+| --- | --- | --- |
+| GET | `/api/tag-count?tag=X` | `<records> <locked>`: what a sync of X would send from here and the locked records it would hold back; 400 `bad tag` for a tag no sync takes (a blank, a comma, a leading `-`, a `due:` tag) |
+| POST | `/api/sync/host?tag=X` | hosts a sync of X only; the reply is the same `http://ip:port` and token |
+| GET | `/api/sync/status` | for a finished tag host, `synced <sent> <arrived> <tagged>` |
+| POST | `/api/sync/join?tag=X` | joins a sync of X only; `merged <sent> <arrived> <tagged>` on success. A host that was not started for the same tag answers as a wrong token does |
+
 `GET /api/sync-folder` answers the folder this index syncs with (kept in
 `<index>/syncfolder`), or an empty body when none is set.
 

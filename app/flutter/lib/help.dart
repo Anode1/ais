@@ -59,6 +59,15 @@ const _links = (
       'so the batch is found as one. Undo removes what the import added.'
 );
 
+const _oneTag = (
+  'One tag with someone else',
+  "Menu, Sync & backup, Sync one tag, or Sync this tag in a tag's menu on the "
+      'Tags view. Only the items under that tag go both ways, on the same Wi-Fi, '
+      'and nothing is deleted on either device. Both devices name the same tag: '
+      'one shows a code, the other scans it or types it. Locked items stay '
+      'where they are. A new tag hands over a few items.'
+);
+
 const helpSections = <(String, String)>[
   _whatAis,
   (
@@ -85,6 +94,7 @@ const helpSections = <(String, String)>[
         'devices on the same Wi-Fi, encrypted. A sync folder (Syncthing, a '
         'cloud drive) works too.'
   ),
+  _oneTag,
   _links,
 ];
 
@@ -112,6 +122,7 @@ const helpSectionsIos = <(String, String)>[
         'what is under the code. The transfer goes directly between the two '
         'devices on the same Wi-Fi, encrypted.'
   ),
+  _oneTag,
   _links,
 ];
 

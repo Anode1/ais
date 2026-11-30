@@ -62,6 +62,8 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="ais" android:host="sync"/>
+                <!-- ais://tag?host=..&token=..&tag=..: one tag's items (tag sync). -->
+                <data android:scheme="ais" android:host="tag"/>
             </intent-filter>
             <!-- Share-sheet intake: other apps' Share for plain text lands here;
                  MainActivity forwards it over ais/share and the text prefills the

@@ -186,3 +186,8 @@ The same two entries move an index between a phone and a computer with no
 network or folder in common: export, email the file to yourself, import it
 on the other device. The file is not encrypted. Both directions, step by
 step: doc/SYNC.md, "By email, or any app that carries a file".
+
+To give another person a few items, sync one tag with them: Sync & backup >
+Sync one tag (on the command line, ais --sync with --just TAG on both sides).
+Each device gets what the other has under that tag and nothing else, and
+nothing is deleted on either: doc/SYNC.md, "One tag with someone else".

@@ -6,6 +6,7 @@ Every way to move an index between devices, and where each one exists:
 | Channel | Where | Direction | Note |
 |---|---|---|---|
 | Sync by code (Sync > Host / Join; `--sync`) | CLI, web GUI, Android, iOS | two-way, one round | Built in, encrypted, same Wi-Fi. The phone scans the code with its camera. |
+| One tag by code (Sync > Sync one tag; `--sync --just TAG`) | CLI, web GUI, Android, iOS | two-way, one round, adds only | The items under one tag, with someone else's device ([below](#one-tag-with-someone-else)). |
 | One-way LAN (`--export --serve` / `--import <url>`) | CLI | one-way | The older form of the same exchange. |
 | A file (Sync > Export / Import to a file) | web GUI, Android, iOS | either way, by hand | One `.aisb` file, the whole index, carried by email, a messenger or a drive ([below](#by-email-or-any-app-that-carries-a-file)). The CLI reads it too: `ais --import < FILE.aisb`. |
 | A shared folder (Sync > Set a sync folder; `--sync-folder`) | CLI, web GUI, Android | two-way, at every open and change | The set-and-forget path. Syncthing or a mounted drive carries the folder. |
@@ -154,6 +155,44 @@ synced document opens on the peer. If two devices independently saved different 
 under the same name, both are kept (the incoming one lands beside the local one under a new
 name, and its record is repointed). Limits today: it is LAN-only by design; for devices on
 different networks, or for continuous background syncing, use Syncthing below.
+
+## One tag with someone else
+
+A whole-index sync makes two devices identical, which suits your own devices
+and a family that shares one index. To hand a list or an address to another
+person who uses AIS, sync one tag instead: each device receives what the other
+has under that tag.
+
+    # In the app or the browser version, on the device that shows the code:
+    #   Sync & backup > Sync one tag, type the tag, Show a code.
+    #   (Or Tags, the tag's menu, Sync this tag.)
+    # On the other device: scan the code with the camera. Without a camera:
+    #   Sync & backup > Sync one tag, type the same tag, Type the code, and
+    #   enter the address and code shown beside it.
+
+    # On the command line:
+    ais --sync --serve --just travel
+    ais --sync http://192.168.1.5:8766 --token <token> --just travel
+
+Each device says how many of its items go before anything is sent. What it does
+and does not do:
+
+- **It only adds.** Nothing is deleted on either device, and an item you
+  deleted earlier stays deleted unless the other person saved it after that.
+- **Only that tag crosses.** An item arrives under the one tag; its other tags
+  stay on the device they were on.
+- **Locked items stay.** A password or other locked note is not sent.
+- **It is one round.** A later change stays where it was made until you sync
+  the tag again. An item edited on one device then arrives beside the old text
+  on the other, as a second item.
+- **Both devices name the same tag.** With a different tag, or with an ordinary
+  Sync on one side, the two do not connect and nothing is sent. A tag in
+  another case is the same tag for Latin letters (`Shop`, `shop`) and a
+  different one otherwise (`Рецепт`, `рецепт`).
+- A `due:` tag cannot be synced this way.
+
+For a one-time handover, put a new tag on the items first (`for-alex`) and sync
+that tag: a tag neither of you has used carries nothing else with it.
 
 ## Syncthing setup
 

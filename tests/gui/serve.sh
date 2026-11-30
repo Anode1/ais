@@ -301,6 +301,41 @@ case $STAT in
        "$(printf 'http://127.0.0.1:1\n%s' "$HTOK" | curl -s -X POST --data-binary @- "$B/api/sync/join")"
     ;;
 esac
+
+# --- tag sync: one tag's records, over the same Host / Join ------------------
+printf 'tag item one' | curl -s -X POST --data-binary @- "$B/api/put?keys=tsync" >/dev/null
+printf 'tag item two' | curl -s -X POST --data-binary @- "$B/api/put?keys=tsync%20other" >/dev/null
+ok "tag-count: records and locked"            "2 0" "$(curl -s "$B/api/tag-count?tag=tsync")"
+ok "tag-count: an unused tag counts nothing"  "0 0" "$(curl -s "$B/api/tag-count?tag=nosuchtag")"
+ok "tag-count: a due tag is 400"              "400" \
+   "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/tag-count?tag=due:2028-11")"
+ok "tag-count: two words are 400"             "400" \
+   "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/tag-count?tag=two%20words")"
+ok "tag host: a bad tag is 400, nothing starts" "400" \
+   "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/sync/host?tag=a,b")"
+ok "tag join: a bad tag is 400"               "bad tag" \
+   "$(printf 'http://127.0.0.1:8766\nt' | curl -s -X POST --data-binary @- "$B/api/sync/join?tag=due:2028")"
+ok "tag join: a public address still asks first" "not local" \
+   "$(printf 'http://203.0.113.5:8766\nt' | curl -s -X POST --data-binary @- "$B/api/sync/join?tag=tsync")"
+i=0; while [ $i -lt 20 ]; do case $(curl -s "$B/api/sync/status") in *waiting*) sleep 0.3;; *) break;; esac; i=$((i+1)); done
+THOST=$(curl -s -X POST "$B/api/sync/host?tag=tsync")
+TTOK=$(printf '%s' "$THOST" | sed -n 2p)
+case $(curl -s "$B/api/sync/status") in
+  *waiting*)
+    # a whole-index join against the tag host: the handshake fails, the host stays up
+    ok "tag host: a whole-index join is refused" "could not connect or wrong token" \
+       "$(printf 'http://127.0.0.1:8766\n%s' "$TTOK" | curl -s -X POST --data-binary @- "$B/api/sync/join")"
+    ok "tag host: a join naming another tag is refused" "could not connect or wrong token" \
+       "$(printf 'http://127.0.0.1:8766\n%s' "$TTOK" | curl -s -X POST --data-binary @- "$B/api/sync/join?tag=other")"
+    ok "tag join: the same tag merges and reports the counts" "merged 2 0 0" \
+       "$(printf 'http://127.0.0.1:8766\n%s' "$TTOK" | curl -s -X POST --data-binary @- "$B/api/sync/join?tag=tsync")"
+    i=0; ST=; while [ $i -lt 10 ]; do ST=$(curl -s "$B/api/sync/status"); case $ST in *synced*|*timeout*) break;; esac; i=$((i+1)); sleep 0.3; done
+    ok "tag host: status carries the counts"  "synced 2 0 0" "$ST"
+    ;;
+  *)
+    echo "  note tag host could not bind 8766 -- skipping the live tag host<->join"
+    ;;
+esac
 # reap any host child we started so it does not linger on 8766
 for p in $(command -v ss >/dev/null 2>&1 && ss -ltnp 2>/dev/null | grep ':8766 ' | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do kill "$p" 2>/dev/null; done
 

@@ -994,6 +994,68 @@ int main(int argc, char **argv) {
         "&&document.getElementById('joinstatus').textContent===''", 5000) == 0);
     cdp_eval_bool(c, "(function(){closeSync();return true})()", &(int){0});
 
+    /* --- tag sync: one tag's items over the same Host / Join ---------------
+     * The row and the pane; a tag no sync takes is refused with its sentence;
+     * the host says what leaves before it shows a code; the code names the tag
+     * and its link is ais://tag; and a peer joining with that tag (this same
+     * server, over the API) ends the round with the counts on screen. confirm()
+     * is stubbed: a real one would block the protocol. */
+    cdp_eval_bool(c, "(function(){window.__ask=[];window.confirm=function(m){window.__ask.push(m);return true};"
+        "openSync();return true})()", &(int){0});
+    ok("the Sync sheet offers Sync one tag, under the two whole-index buttons", cdp_wait_bool(c,
+        "(function(){var b=document.getElementById('synctagbtn'),h=document.getElementById('synchostbtn');"
+        "return !!b&&b.textContent==='Sync one tag'&&b.offsetParent!==null"
+        "&&(h.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)!==0})()", 3000) == 0);
+    cdp_eval_bool(c, "(function(){document.getElementById('synctagbtn').click();"
+        "document.getElementById('stag').value='two words';document.getElementById('staghost').click();return true})()", &(int){0});
+    ok("a tag no sync takes is refused with its sentence", cdp_wait_bool(c,
+        "document.getElementById('stagmsg').textContent==='One tag: no space or comma, and not a due: tag.'"
+        "&&document.getElementById('synchost').hidden&&window.__ask.length===0", 3000) == 0);
+    cdp_eval_bool(c, "(function(){document.getElementById('stag').value='due:2028-11';"
+        "document.getElementById('stagjoin').click();return true})()", &(int){0});
+    ok("and a due tag likewise, for a join", cdp_wait_bool(c,
+        "document.getElementById('stagmsg').textContent.indexOf('not a due: tag')>0"
+        "&&document.getElementById('syncjoin').hidden", 3000) == 0);
+    cdp_eval_bool(c, "(function(){document.getElementById('stag').value='venice';"
+        "document.getElementById('staghost').click();return true})()", &(int){0});
+    ok("the host says what leaves this device before it shows a code", cdp_wait_bool(c,
+        "window.__ask.length===1&&window.__ask[0].indexOf('Sync venice?')===0"
+        "&&window.__ask[0].indexOf('items tagged venice go to the other device')>0"
+        "&&window.__ask[0].indexOf('Nothing is deleted on either device.')>0", 5000) == 0);
+    ok("the code names the tag and its link is ais://tag", cdp_wait_bool(c,
+        "document.getElementById('hosttag').textContent==='Tag: venice'"
+        "&&document.getElementById('hosttagline').textContent==='Only the items tagged venice. Nothing is deleted.'"
+        "&&hostUrl!==''&&hostLink(hostUrl,hostTok,hostTag).indexOf('ais://tag?host=')===0"
+        "&&hostLink(hostUrl,hostTok,hostTag).indexOf('&tag=venice')>0"
+        "&&hostLink(hostUrl,hostTok,'').indexOf('ais://sync?host=')===0", 8000) == 0);
+    cdp_eval_bool(c, "(function(){fetch('/api/sync/join?tag=venice',{method:'POST',"
+        "body:'http://127.0.0.1:'+hostUrl.split(':').pop()+'\\n'+hostTok});return true})()", &(int){0});
+    ok("a peer joining with the tag ends the round with the counts", cdp_wait_bool(c,
+        "/^Synced venice\\. \\d+ arrived, \\d+ sent\\. Nothing was deleted\\.$/"
+        ".test(document.getElementById('hoststatus').textContent)", 12000) == 0);
+    /* the joiner's side: its pane is titled for the tag, and it asks before connecting */
+    cdp_eval_bool(c, "(function(){window.__ask=[];window.confirm=function(m){window.__ask.push(m);return false};"
+        "openTagSync('venice');document.getElementById('stagjoin').click();return true})()", &(int){0});
+    ok("the join pane is titled for the tag", cdp_wait_bool(c,
+        "document.getElementById('jointagline').textContent==='Type the code for venice'"
+        "&&!document.getElementById('syncjoin').hidden", 5000) == 0);
+    cdp_eval_bool(c, "(function(){document.getElementById('jaddr').value='http://192.168.1.5:8766';"
+        "document.getElementById('jtok').value='abc';syncJoinGo();return true})()", &(int){0});
+    ok("the joiner is told what goes, and a Cancel connects to nothing", cdp_wait_bool(c,
+        "window.__ask.length===1&&window.__ask[0].indexOf('Sync one tag?')===0"
+        "&&window.__ask[0].indexOf('The other device (192.168.1.5:8766) offers the tag venice')>0"
+        "&&window.__ask[0].indexOf('tagged venice go there')>0"
+        "&&document.getElementById('joinstatus').textContent===''", 5000) == 0);
+    /* opening Sync the ordinary way is the whole index again */
+    cdp_eval_bool(c, "(function(){closeSync();openSync();return true})()", &(int){0});
+    ok("the ordinary Sync sheet carries no tag over", cdp_wait_bool(c,
+        "syncTag===''&&document.getElementById('synctag').hidden&&document.getElementById('hosttagline').hidden", 3000) == 0);
+    cdp_eval_bool(c, "(function(){closeSync();location.hash='#tags';setView('tags');return true})()", &(int){0});
+    ok("a tag's menu offers Sync this tag, and it opens the pane with the tag", cdp_wait_bool(c,
+        "(function(){var b=[].filter.call(document.querySelectorAll('.tagrow .pop button'),function(x){return x.textContent==='Sync this tag'});"
+        "if(!b.length)return false;b[0].click();return !document.getElementById('synctag').hidden&&document.getElementById('stag').value!==''})()", 5000) == 0);
+    cdp_eval_bool(c, "(function(){closeSync();setView('timeline');return true})()", &(int){0});
+
     /* the first-run screen carries "Import bookmarks", and it opens the same
      * file picker as the Sync sheet's button (the seeded index never shows that
      * screen, so its markup is rendered aside and clicked) */
