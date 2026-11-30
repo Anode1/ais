@@ -60,10 +60,15 @@ reporting.
 
 ## On-demand LAN sync
 
-The app offers optional **on-demand LAN sync**: a one-time transfer of your index
-**directly between your own devices** over your local network, only when you start
-it. That traffic is **end-to-end encrypted** and travels only between devices you
-control. It does not pass through the developer or any third-party server.
+The app offers optional **on-demand LAN sync**: a one-time transfer **directly
+between two devices** over your local network, only when you start it. Sync
+exchanges your whole index and is meant for your own devices. Sync one tag
+exchanges only the items under one tag you name, and is how you give items to
+another person: you see how many of your items will go, and agree, before
+anything is sent. That traffic is **end-to-end encrypted** and travels only
+between the two devices. It does not pass through the developer or any
+third-party server. Before a sync with an address outside home and office
+networks, the app asks first.
 
 You can also sync through a **shared folder**: an SD card, a USB stick, or a
 cloud folder you chose. Those files are plain text, like your index. Nothing is

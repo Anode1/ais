@@ -6823,6 +6823,16 @@ static void test_merge_put_key_tomb(void)
     CHECK(value_present(&B, "bread") == 0, "put_key tomb: deleted to start with");
     CHECK(ais_merge_put_key(&B, "shop", "bread", "2005-01-01T00:00:00Z") == 0
           && value_present(&B, "bread") == 0, "put_key tomb: an older copy leaves it deleted");
+    {   /* a second record, brought back while its line is still in the store */
+        char h2[17];
+        long id2 = ais_put_at(&B, "old keep", "butter", "2000-01-01T00:00:00Z");
+        content_hash("butter", h2);
+        ais_merge_del(&B, h2, "2010-01-01T00:00:00Z");
+        CHECK(ais_merge_put_key(&B, "shop", "butter", "2015-01-01T00:00:00Z") == 1
+              && value_present(&B, "butter") == 1, "put_key tomb: a later copy brings it back in place");
+        CHECK(key_has_id(&B, "shop", id2) == 1 && key_has_id(&B, "old", id2) == 0
+              && key_has_id(&B, "keep", id2) == 0, "put_key tomb: the same record, under the tag alone");
+    }
     ais_compact(&B);
     CHECK(ais_merge_put_key(&B, "shop", "bread", "2005-01-01T00:00:00Z") == 0
           && value_present(&B, "bread") == 0, "put_key tomb: and after compaction too");
@@ -6839,12 +6849,14 @@ static void test_merge_put_key_tomb(void)
     scratch_rm(d);
 }
 
-/* The tag must not come and go. A and B share a record; B takes the tag off
- * and they sync. A friend's tag sync then puts the tag on at A. Two more
- * family rounds: the tag is on at both, and stays. */
+/* A removed tag, and the tag not coming and going. A and B share a record; B
+ * takes the tag off and they sync. A friend's copy OLDER than the removal
+ * leaves the tag off, on both, for good. A copy saved AFTER it puts the tag
+ * back on at A, and two family rounds later it is on at both, and stays. */
 static void test_tag_sync_no_flap(void)
 {
     const char *da = "/tmp/ais_ut_flapA", *db = "/tmp/ais_ut_flapB";
+    char later[AIS_TS_MAX];
     long ida = 0, idb = 0;
     ais A, B;
 
@@ -6859,9 +6871,21 @@ static void test_tag_sync_no_flap(void)
     ais_update(&B, idb, "-shop");
     ship_all(&B, &A);
     CHECK(key_has_id(&A, "shop", ida) == 0, "no flap: the removal reached A");
-    sleep(1);                                    /* an attach must be strictly later than the detach */
-    CHECK(ais_merge_put_key(&A, "shop", "milk", "2021-01-01T00:00:00Z") == 1,
-          "no flap: the friend's copy puts the tag on at A");
+
+    CHECK(ais_merge_put_key(&A, "shop", "milk", "2021-01-01T00:00:00Z") == 0
+          && key_has_id(&A, "shop", ida) == 0,
+          "no flap: a copy older than the removal leaves the tag off");
+    ship_all(&A, &B);
+    ship_all(&B, &A);
+    CHECK(key_has_id(&A, "shop", ida) == 0 && key_has_id(&B, "shop", idb) == 0,
+          "no flap: and it stays off at both after a family round");
+
+    sleep(1);                                    /* strictly later than the removal */
+    store_now(later, sizeof later);
+    CHECK(ais_merge_put_key(&A, "shop", "milk", later) == 1
+          && key_has_id(&A, "shop", ida) == 1,
+          "no flap: a copy saved after the removal puts the tag on at A");
+    CHECK(key_has_id(&A, "home", ida) == 1, "no flap: its other tag is as it was");
     ship_all(&A, &B);
     ship_all(&B, &A);
     CHECK(key_has_id(&A, "shop", ida) == 1 && key_has_id(&B, "shop", idb) == 1,
@@ -6874,6 +6898,198 @@ static void test_tag_sync_no_flap(void)
     ais_close(&B);
     scratch_rm(da);
     scratch_rm(db);
+}
+
+/* A tag arriving from a peer must not outrank a delete made on another of the
+ * owner's devices. A1 and A2 share a record; A2 deletes it; before they sync,
+ * a friend's tag sync at A1 names the same value. After the family syncs the
+ * record is deleted on both. */
+static void test_tag_sync_keeps_family_delete(void)
+{
+    const char *da = "/tmp/ais_ut_fdelA", *db = "/tmp/ais_ut_fdelB";
+    long idb = 0;
+    ais A1, A2;
+
+    scratch_rm(da);
+    scratch_rm(db);
+    ais_open(&A1, da);
+    ais_open(&A2, db);
+    ais_put_at(&A1, "home", "eggs", "2020-01-01T00:00:00Z");
+    ship_all(&A1, &A2);
+    store_find_value(&A2, "eggs", &idb);
+    sleep(1);
+    ais_del(&A2, idb);
+    CHECK(ais_merge_put_key(&A1, "shop", "eggs", "2021-01-01T00:00:00Z") == 1,
+          "family delete: the friend's copy tags the record at A1");
+    ship_all(&A2, &A1);
+    ship_all(&A1, &A2);
+    ship_all(&A2, &A1);
+    CHECK(value_present(&A1, "eggs") == 0 && value_present(&A2, "eggs") == 0,
+          "family delete: A2's delete holds on both devices");
+    ais_close(&A1);
+    ais_close(&A2);
+    scratch_rm(da);
+    scratch_rm(db);
+}
+
+/* A record with several links is left as it is: the peer named one value, and
+ * the tag would send the others at the next round. Live or deleted. */
+static void test_tag_sync_multi_link_untouched(void)
+{
+    const char *d = "/tmp/ais_ut_multi";
+    char buf[4096], h[17];
+    long id, id2;
+    ais V;
+
+    scratch_rm(d);
+    ais_open(&V, d);
+    id = ais_put(&V, "bank", "https://bank.example/login");
+    ais_add(&V, id, "account 12345, pin hint: dog");
+    CHECK(ais_merge_put_key(&V, "picnic", "https://bank.example/login", "2021-01-01T00:00:00Z") == 0,
+          "multi: naming the first value changes nothing");
+    CHECK(ais_merge_put_key(&V, "picnic", "account 12345, pin hint: dog", "2021-01-01T00:00:00Z") == 0,
+          "multi: nor does naming a further link");
+    CHECK(key_has_id(&V, "picnic", id) == 0, "multi: the record is not under the tag");
+    scoped_text(&V, "picnic", buf, sizeof buf, NULL, NULL);
+    CHECK(strstr(buf, "pin hint") == NULL && strstr(buf, "bank.example") == NULL,
+          "multi: so the next round sends none of it");
+
+    id2 = ais_put_at(&V, "old", "first of two", "2000-01-01T00:00:00Z");
+    ais_add(&V, id2, "second of two");
+    content_hash("first of two", h);
+    ais_merge_del(&V, h, "2030-01-01T00:00:00Z");
+    CHECK(value_present(&V, "first of two") == 0, "multi: deleted to start with");
+    CHECK(ais_merge_put_key(&V, "picnic", "first of two", "2031-01-01T00:00:00Z") == 0
+          && value_present(&V, "first of two") == 0,
+          "multi: a deleted one is not brought back by naming a value");
+    ais_close(&V);
+    scratch_rm(d);
+}
+
+/* A locked record's further link is a document: neither the line nor the body
+ * may go, and the record counts as locked once. A document whose body is not
+ * on disk is not sent or counted. */
+static void test_scoped_export_locked_and_missing_body(void)
+{
+    const char *d = "/tmp/ais_ut_lockdoc";
+    char buf[8192], path[512];
+    long recs = -1, locked = -1, id;
+    FILE *f;
+    ais A;
+
+    scratch_rm(d);
+    ais_open(&A, d);
+    id = ais_put(&A, "shop", "aisc:AAAA");
+    /* a document, written by hand, as a further link of the locked record */
+    snprintf(path, sizeof path, "%s/blobs", d);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/blobs/private.txt", d);
+    f = fopen(path, "w");
+    if (f != NULL) { fputs("private body text\n", f); fclose(f); }
+    CHECK(ais_add(&A, id, "blobs/private.txt") == 0,
+          "locked doc: the document is a link of the locked record");
+    ais_put(&A, "shop", "blobs/gone.txt");                      /* a document with no body */
+    ais_put(&A, "shop", "plain one");
+
+    scoped_text(&A, "shop", buf, sizeof buf, &recs, &locked);
+    CHECK(strstr(buf, "private body text") == NULL && !has_line(buf, "B|"),
+          "locked doc: the body of a locked record's document stays");
+    CHECK(strstr(buf, "aisc:") == NULL && !has_line(buf, "M|"),
+          "locked doc: and so do its lines");
+    CHECK(strstr(buf, "gone.txt") == NULL, "missing body: the record is not sent");
+    CHECK(recs == 1 && locked == 1, "locked doc: one record sent, one counted as locked");
+    ais_close(&A);
+    scratch_rm(d);
+}
+
+/* A scoped import leaves no file behind for a line it does not keep, and an
+ * arriving copy of text this index edited is read as the edited text. */
+static int test_take_calls, test_take_drops;
+static int test_take(void *ctx, const char *rel, char *outrel, size_t outsz)
+{
+    const char *dir = ctx;
+    char path[512];
+    FILE *f;
+
+    if (outrel == NULL) {                        /* taken back */
+        snprintf(path, sizeof path, "%s/%s", dir, rel);
+        unlink(path);
+        test_take_drops++;
+        return 0;
+    }
+    snprintf(path, sizeof path, "%s/blobs", dir);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/%s", dir, rel);
+    f = fopen(path, "w");
+    if (f == NULL) return -1;
+    fputs("body\n", f);
+    fclose(f);
+    snprintf(outrel, outsz, "%s", rel);
+    test_take_calls++;
+    return 0;
+}
+
+static void test_scoped_import_bodies_and_edits(void)
+{
+    const char *d = "/tmp/ais_ut_scopeb";
+    char h[17], path[512];
+    long made = -1, id;
+    struct stat st;
+    FILE *t;
+    ais B;
+
+    scratch_rm(d);
+    ais_open(&B, d);
+    ais_put_at(&B, "shop", "gone doc holder", "2000-01-01T00:00:00Z");
+    id = ais_put_at(&B, "x", "blobs/deleted.txt", "2000-01-01T00:00:00Z");
+    ais_del(&B, id);                                         /* deleted here, now */
+    id = ais_put_at(&B, "shop", "eggs", "2000-01-01T00:00:00Z");
+    sleep(1);
+    CHECK(ais_set_value(&B, id, "eggs", "eggs organic") == 0, "edits: the value is edited here");
+
+    test_take_calls = test_take_drops = 0;
+    t = tmpfile();
+    content_hash("no such record", h);
+    fprintf(t, "A|2001-01-01T00:00:00Z|shop|blobs/deleted.txt\n");    /* loses to the delete */
+    fprintf(t, "M|2001-01-01T00:00:00Z|%s|blobs/orphan.txt\n", h);    /* names no record */
+    fprintf(t, "A|2001-01-01T00:00:00Z|shop|blobs/kept.txt\n");       /* a new document */
+    fprintf(t, "A|2001-01-01T00:00:00Z|shop|eggs\n");                 /* the text edited away */
+    rewind(t);
+    feed_import_scoped(&B, t, "shop", test_take, (void *)d, &made, NULL);
+    fclose(t);
+
+    CHECK(test_take_calls == 3 && test_take_drops == 2, "bodies: two of three bodies are taken back");
+    snprintf(path, sizeof path, "%s/blobs/deleted.txt", d);
+    CHECK(stat(path, &st) != 0, "bodies: a line that lost to a delete leaves no file");
+    snprintf(path, sizeof path, "%s/blobs/orphan.txt", d);
+    CHECK(stat(path, &st) != 0, "bodies: an M| naming no record leaves no file");
+    snprintf(path, sizeof path, "%s/blobs/kept.txt", d);
+    CHECK(stat(path, &st) == 0 && value_present(&B, "blobs/kept.txt") == 1,
+          "bodies: the accepted document keeps its body");
+    CHECK(value_present(&B, "eggs") == 0 && value_present(&B, "eggs organic") == 1 && made == 1,
+          "edits: an older copy of edited text does not come back beside it");
+    ais_close(&B);
+    scratch_rm(d);
+}
+
+/* Two long tags that share their first 113 bytes derive different tokens (one
+ * call of the subkey function reads 128 bytes of label and context). */
+static void test_tag_token_long_tags(void)
+{
+    char t1[200], t2[200], k1[65], k2[65], k3[65];
+
+    memset(t1, 'a', 120); t1[120] = '\0';
+    memcpy(t2, t1, 121);  t2[119] = 'b';
+    CHECK(sync_tag_token("tok", t1, k1, sizeof k1) == 0 && sync_tag_token("tok", t2, k2, sizeof k2) == 0
+          && strcmp(k1, k2) != 0, "tag token: two long tags with a common start differ");
+    t1[64] = '\0';                                /* a tag that is a prefix of the other */
+    CHECK(sync_tag_token("tok", t1, k3, sizeof k3) == 0 && strcmp(k1, k3) != 0 && strcmp(k2, k3) != 0,
+          "tag token: a prefix at a piece boundary differs too");
+    CHECK(sync_tag_token("tok", "Shop", k1, sizeof k1) == 0 && sync_tag_token("tok", "shop", k2, sizeof k2) == 0
+          && strcmp(k1, k2) == 0, "tag token: one tag in two cases is one token");
+    CHECK(sync_tag_token("tok", "shop", k1, sizeof k1) == 0 && sync_tag_token("tok2", "shop", k2, sizeof k2) == 0
+          && strcmp(k1, k2) != 0 && sync_tag_token("tok", "due:2028", k1, sizeof k1) == -1,
+          "tag token: another pairing token differs; a refused tag is -1");
 }
 
 /* One tag sync over the socket. A hosts "shop". A whole-index joiner and a
@@ -7624,7 +7840,9 @@ static void test_sync_url_is_local(void)
         "http://203.0.113.5:8766", "8.8.8.8", "172.15.0.1", "172.32.0.1",
         "100.63.0.1", "100.128.0.1", "192.169.1.1", "example.com:8766",
         "local.example.com", "evil.local.example.org", "134744072", "0x08080808",
-        "010.0.0.1", "10.1", "10.0.0.256", "10.0.0.1.5", "1laptop", "[::1]" };
+        "010.0.0.1", "10.1", "10.0.0.256", "10.0.0.1.5", "1laptop", "[::1]",
+        "http://evil.com#.local", "http://evil.com?x=.local", "user@laptop.local",
+        "ai.", "http://com.:1" };
     size_t i;
 
     for (i = 0; i < sizeof local / sizeof local[0]; i++)
@@ -8881,6 +9099,11 @@ int main(void)
     test_merge_put_key();
     test_merge_put_key_tomb();
     test_tag_sync_no_flap();
+    test_tag_sync_keeps_family_delete();
+    test_tag_sync_multi_link_untouched();
+    test_scoped_export_locked_and_missing_body();
+    test_scoped_import_bodies_and_edits();
+    test_tag_token_long_tags();
     test_tag_sync_socket();
     test_embed_tag_sync();
     printf("sync transport (doc blob carry + dedup + version guard):\n");

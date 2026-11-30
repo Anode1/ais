@@ -80,7 +80,8 @@ int sync_pull(ais *a, const char *host, int port, const char *token, int timeout
 typedef struct { long sent, arrived, tagged; } sync_tag_stats;
 
 /* The token a tag sync runs under: 64 hex digits derived from the pairing TOKEN
- * and key_encode(TAG). Proof and seal key both follow from it, so a peer that
+ * and key_encode(TAG), the tag fed in 64-byte pieces and then its length
+ * (SYNC_PROTOCOL.md). Proof and seal key both follow from it, so a peer that
  * was not told the same tag (a whole-index sync included, in either role)
  * fails the handshake before a record leaves either device. OUT needs 65 bytes.
  * 0, or -1 for a TAG ais_scope_key_ok refuses. */
@@ -92,7 +93,8 @@ int sync_tag_count(ais *a, const char *tag, long *records, long *locked);
 
 /* sync_serve and sync_pull for one tag, always two-way. The joiner builds what
  * it sends before it merges what it received. Return values as sync_serve and
- * sync_pull; ST (may be NULL) gets the counts. */
+ * sync_pull; ST (may be NULL) gets the counts. A tag host gives up after three
+ * wrong proofs (-1). */
 int sync_serve_tag(ais *a, int port, const char *token, const char *tag, int timeout_s,
                    sync_tag_stats *st);
 int sync_pull_tag(ais *a, const char *host, int port, const char *token, const char *tag,
@@ -192,7 +194,9 @@ int sync_parse_url(const char *url, char *host, size_t hostsz, int *port);
  * "localhost", for a single-label name that starts with a letter (a router's
  * DHCP name, /etc/hosts) and for a name under .local, .lan or .home.arpa. 0 for
  * every other host, which includes each numeric form the resolver reads
- * differently from a dotted quad (one number, hex, a leading zero). -1 when
+ * differently from a dotted quad (one number, hex, a leading zero), a rooted
+ * single label ("ai.") and any name holding a byte other than a letter, a
+ * digit, '.', '-' or '_'. -1 when
  * sync_parse_url refuses URL. Pure string logic: it resolves nothing, so a
  * local-looking name that a hostile resolver points elsewhere still answers 1. */
 int sync_url_is_local(const char *url);

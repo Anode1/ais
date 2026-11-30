@@ -41,7 +41,7 @@ in place; splitting the dispatch out is welcome. No other function in the tree m
 - When the heap is truly unavoidable, the allocation is bounded, documented, and freed on every path.
 - **The only heap the core sanctions today.** Every other `malloc` is a defect to justify in review
   or remove. The record path itself (get, find, set, merge, compact) is strictly stack-and-stream and
-  allocates nothing. Twelve exceptions follow; (1) to (6) and (9) to (12) are bounded by something
+  allocates nothing. Thirteen exceptions follow; (1) to (6) and (9) to (13) are bounded by something
 other than the corpus, (7) and (8) are not:
   1. *FFI return strings and the handle* (`embed.c`): a variable-length result handed across the seam
      to a GUI or binding, owned by the caller and released with `ais_embed_free`. Bounded by one
@@ -79,6 +79,8 @@ other than the corpus, (7) and (8) are not:
       record with a pre-0.3.20 blob name, a set no new index adds to. Used by `--dedupe-docs` only.
   12. *One value copy* (`feed.c`, `import_run`): a line moved off its buffer while a batch flushes.
       Bounded by `AIS_LINE_MAX`.
+  13. *A tag payload's bodies* (`sync.c`, `struct tagblobs`): one small entry per document body a tag
+      sync's payload carries, and the name a placed one got. Bounded by `AIS_TAG_MAX_BODIES` (4096).
 
   Both (5) and (6) hold one document for one operation and are refused past a fixed cap. Neither may be
   imitated to hold *records*: the record path stays stack-and-stream and allocates nothing.

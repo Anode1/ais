@@ -1773,7 +1773,6 @@ static void sync_host(ais *a, int fd, const char *tag)
         memcpy(sync_args.token, token, sizeof sync_args.token);
         sync_args.port = port;
         snprintf(sync_args.tag, sizeof sync_args.tag, "%s", tag ? tag : "");
-        sync_tagstat[0] = sync_tagstat[1] = sync_tagstat[2] = 0;
         th = _beginthreadex(NULL, 0, sync_host_run, NULL, 0, NULL);
         started = th != 0;
         if (started)
@@ -1782,8 +1781,6 @@ static void sync_host(ais *a, int fd, const char *tag)
 #else
     {
     pid_t pid;
-    if (sync_statfd >= 0) { close(sync_statfd); sync_statfd = -1; }
-    sync_tagstat[0] = sync_tagstat[1] = sync_tagstat[2] = 0;
     if (tag != NULL && pipe(statpipe) != 0)
         statpipe[0] = statpipe[1] = -1;        /* no counts then; the sync still runs */
     pid = fork();
@@ -1820,6 +1817,9 @@ static void sync_host(ais *a, int fd, const char *tag)
     started = pid > 0;
     if (statpipe[1] >= 0) close(statpipe[1]);
     if (started) {
+        /* only now: a Host that failed to start leaves the last one's outcome,
+         * tag and counts describing each other */
+        if (sync_statfd >= 0) close(sync_statfd);
         sync_child = pid;
         sync_statfd = statpipe[0];
     } else if (statpipe[0] >= 0) {
@@ -1834,6 +1834,7 @@ static void sync_host(ais *a, int fd, const char *tag)
         return;
     }
     sync_last = -1;                            /* -1 = still waiting */
+    sync_tagstat[0] = sync_tagstat[1] = sync_tagstat[2] = 0;
     snprintf(sync_tagname, sizeof sync_tagname, "%s", tag ? tag : "");
     m = snprintf(reply, sizeof reply, "http://%s:%d\n%s\n", ip, port, token);
     send_head(fd, "text/plain");

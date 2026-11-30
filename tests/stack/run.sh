@@ -119,8 +119,9 @@ check tags      "tag completions (a keystroke)" 208   # shard readdir + tomb set
 
 # Sync one tag, joining. It needs a live host, so it is set up here and not in
 # check(): a CLI host on the seeded index (40 records under alpha), and a joiner
-# index that takes every branch of ais_merge_put_key: a value it already has
-# under the tag, one it has under another tag, one it deleted, and the rest new.
+# index that takes these branches of ais_merge_put_key: a value it already has
+# under the tag, one it has under another tag, one it deleted (the host's copy
+# is older, so it stays deleted), and the rest new.
 tagsync() {                     # tagsync <limit-KB> ; 0 = fits
     limit=$1; idx="$work/idx.tagsync"; port=$((18900 + $$ % 500))
     rm -rf "$idx"

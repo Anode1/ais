@@ -242,9 +242,12 @@ host, `ais --sync <url> --token T --just TAG` on the joiner, and "Sync one tag"
 in the apps. Always two-way. What the stream holds and how it merges is in
 `MERGE.md`, "A tag sync"; this is the transport.
 
-- **The token both sides run under is derived from the tag**:
-  `hex(BLAKE2b-keyed(token, "ais-sync-tag-v1" || key_encode(TAG)))`
-  (`sync_tag_token`). The proof and the seal key both follow from it. A peer that
+- **The token both sides run under is derived from the tag** (`sync_tag_token`):
+  `k = subkey(token, "ais-sync-tag-v1")`, then for each 64 bytes of
+  `key_encode(TAG)` `k = subkey(k, "ais-sync-tag-part", piece)`, then
+  `k = subkey(k, "ais-sync-tag-len", length)`, in hex. In pieces because
+  `aisc_subkey` reads 128 bytes of label and context: fed whole, two tags
+  sharing their first 113 bytes derived one token. The proof and the seal key both follow from it. A peer that
   was not told the same tag cannot complete the handshake: a whole-index joiner
   against a tag host, a tag joiner against a whole-index host, a joiner naming
   another tag, and every ais released before the feature all stop at the proof,
@@ -256,8 +259,16 @@ in the apps. Always two-way. What the stream holds and how it merges is in
 - **The joiner builds what it sends before it merges what it received.** The
   count the user agreed to stays true, and a host cannot file a value it guessed
   under the tag on the joiner and get that record sent back.
-- A document body is written only when a record accepted from the same payload
-  names it, so a peer cannot leave unreferenced files behind.
+- A document body is placed when a line names it and removed again unless a
+  live record holds that value once the line is merged, so a peer cannot leave
+  unreferenced files behind. A payload may carry at most 4096 bodies and is
+  refused whole beyond that.
+- **A tag host stops after three wrong proofs.** The whole-index host retries
+  for free because its only secret is 128 random bits. A tag host has a second
+  one, the tag, which is a word: each wrong proof is a guess at it by someone
+  who already holds the token.
+- The CLI prints how many items go before it connects, on both commands, and
+  the join command it prints quotes the tag for a shell.
 - A tag sync does not mark the index as synced with a peer (`sync_mark_peered`):
   it is no backup of anything.
 

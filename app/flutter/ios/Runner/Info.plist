@@ -89,7 +89,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>AIS syncs your index directly between your own devices over the local network. Nothing leaves your network.</string>
+	<string>AIS syncs directly with another device on the local network, when you start a sync: your own device, or a device of someone you give one tag's items to.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AIS uses the microphone only while you tap the mic to dictate a search. Audio is not recorded or sent anywhere.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

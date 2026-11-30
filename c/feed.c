@@ -1196,33 +1196,35 @@ struct scoped_ctx {
     FILE *out;                 /* NULL: count only */
     const char *key, *enc;
     int hasktomb;
+    int err;                   /* out of memory while listing bodies */
     long records, locked;
     struct blobrefs *refs;     /* pass 1 only */
 };
 
-static int scoped_qualifies(struct scoped_ctx *S, long id, const char *keys)
+/* Is the document VALUE names ("blobs/NAME") on disk here? A record whose body
+ * is gone is not sent: the other side would refuse it, and "N sent" would lie. */
+static int scoped_body_there(const ais *a, const char *value)
 {
-    return tomb_contains(S->a, id) == 0
-        && scoped_has_key(S->a, id, keys, S->enc, S->hasktomb);
-}
+    char path[AIS_PATH_MAX];
+    struct stat st;
 
-static int scoped_refs_line(long id, const char *ts, const char *keys,
-                            const char *value, void *vp)
-{
-    struct scoped_ctx *S = vp;
-
-    (void)ts;
-    if (strncmp(value, "blobs/", 6) != 0 || !scoped_qualifies(S, id, keys))
+    if (snprintf(path, sizeof path, "%s/%s", a->dir, value) >= (int)sizeof path)
         return 0;
-    return (blobrefs_add(S->refs, value + 6) != 0) ? -1 : 0;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
-static int scoped_live(long id, const char *ts, const char *keys,
-                       const char *value, void *vp)
+/* What one store line contributes to the tag's stream. BOTH export passes ask
+ * this, so a body is listed exactly when its line is written: a second,
+ * looser test in the body pass once sent the document of a record the line
+ * pass was holding back as locked.
+ *   0  nothing            1  an A| line (the record)
+ *   2  an M| line, *H the hash of the record's first value
+ *   3  nothing, and the record counts as locked */
+static int scoped_line(struct scoped_ctx *S, long id, const char *keys,
+                       const char *value, char h[17])
 {
-    struct scoped_ctx *S = vp;
-
-    if (!scoped_qualifies(S, id, keys))
+    if (tomb_contains(S->a, id) != 0 ||
+        !scoped_has_key(S->a, id, keys, S->enc, S->hasktomb))
         return 0;
     if (multi_contains(S->a, id) == 1) {
         struct first_val F;
@@ -1230,22 +1232,65 @@ static int scoped_live(long id, const char *ts, const char *keys,
         F.v[0] = '\0';
         ais_record(S->a, id, first_val_cb, &F);
         if (F.got && strcmp(F.v, value) != 0) {      /* a further link of the record */
-            char h[17];
             if (scoped_locked(F.v) || scoped_locked(value))
                 return 0;                            /* counted once, on the first value */
+            if (strncmp(F.v, "blobs/", 6) == 0 && !scoped_body_there(S->a, F.v))
+                return 0;                            /* its record is not going */
+            if (strncmp(value, "blobs/", 6) == 0 && !scoped_body_there(S->a, value))
+                return 0;
             content_hash(F.v, h);
-            if (S->out != NULL)
-                fprintf(S->out, "M|%s|%s|%s\n", ts, h, value);
-            return 0;
+            return 2;
         }
     }
-    if (scoped_locked(value)) {
-        S->locked++;
+    if (scoped_locked(value))
+        return 3;
+    if (strncmp(value, "blobs/", 6) == 0 && !scoped_body_there(S->a, value))
         return 0;
+    return 1;
+}
+
+static int scoped_refs_line(long id, const char *ts, const char *keys,
+                            const char *value, void *vp)
+{
+    struct scoped_ctx *S = vp;
+    char h[17];
+    int kind;
+
+    (void)ts;
+    if (strncmp(value, "blobs/", 6) != 0)
+        return 0;
+    kind = scoped_line(S, id, keys, value, h);
+    if (kind != 1 && kind != 2)
+        return 0;
+    if (blobrefs_add(S->refs, value + 6) != 0) {
+        S->err = 1;
+        return -1;
     }
-    S->records++;
-    if (S->out != NULL)
-        fprintf(S->out, "A|%s|%s|%s\n", ts, S->key, value);
+    return 0;
+}
+
+static int scoped_live(long id, const char *ts, const char *keys,
+                       const char *value, void *vp)
+{
+    struct scoped_ctx *S = vp;
+    char h[17];
+
+    switch (scoped_line(S, id, keys, value, h)) {
+    case 1:
+        S->records++;
+        if (S->out != NULL)
+            fprintf(S->out, "A|%s|%s|%s\n", ts, S->key, value);
+        break;
+    case 2:
+        if (S->out != NULL)
+            fprintf(S->out, "M|%s|%s|%s\n", ts, h, value);
+        break;
+    case 3:
+        S->locked++;
+        break;
+    default:
+        break;
+    }
     return 0;
 }
 
@@ -1262,41 +1307,55 @@ int feed_export_scoped(ais *a, FILE *out, size_t blob_cap, const char *key,
     S.key = key;
     S.enc = enc;
     S.hasktomb = (ktomb_active(a) > 0);
+    S.err = 0;
     S.records = S.locked = 0;
     S.refs = NULL;
     if (out != NULL) {          /* the bodies the tag's own documents point at */
         struct blobrefs refs = { NULL, 0, 0 };
-        int brc = -1;
+        int brc = 0;
         S.refs = &refs;
-        if (store_each_record(a, scoped_refs_line, &S) >= -1)
-            brc = (refs.n > 0) ? export_blobs_stream(out, a->dir, blob_cap, &refs) : 0;
+        store_each_record(a, scoped_refs_line, &S);
+        if (!S.err && refs.n > 0)
+            brc = export_blobs_stream(out, a->dir, blob_cap, &refs);
         free(refs.name);
         S.refs = NULL;
-        if (brc != 0)
+        if (S.err || brc != 0)
             return -1;
     }
-    if (store_each_record(a, scoped_live, &S) < -1)
-        return -1;
+    store_each_record(a, scoped_live, &S);
     if (records != NULL) *records = S.records;
     if (locked != NULL)  *locked = S.locked;
     return 0;
+}
+
+/* Does a LIVE record here hold VALUE? Asked after a document line is merged,
+ * to decide whether the body placed for it stays. */
+static int scoped_held(ais *a, const char *value)
+{
+    long id = 0;
+
+    return store_find_value(a, value, &id) == 1 && tomb_contains(a, id) == 0;
 }
 
 int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
                        void *take_ctx, long *created, long *tagged)
 {
     char line[AIS_LINE_MAX];
+    char vbuf[AIS_LINE_MAX];              /* a value read as what an edit here made of it */
     char rel[AIS_PATH_MAX];
     char enc[AIS_KEY_MAX];
+    int  hasedits, edstate = 0;           /* the edit log: 0 not loaded, 1 loaded, -1 failed */
+    struct edits_mem edmem;
     long made = 0, gained = 0;
 
     if (a == NULL || in == NULL || !ais_scope_key_ok(key) ||
         key_encode(key, enc, sizeof enc) != 0)
         return -1;
+    hasedits = (edits_active(a) > 0);
     for (;;) {
         char *ts, *f2, *v;
         int rl = store_read_line(line, sizeof line, in);
-        int isadd;
+        int isadd, isdoc = 0;
 
         if (rl == 0)
             break;
@@ -1327,6 +1386,21 @@ int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
             if (take == NULL || take(take_ctx, v, rel, sizeof rel) != 0)
                 continue;
             v = rel;
+            isdoc = 1;
+        } else if (hasedits) {
+            /* A copy stamped before an edit THIS index made is the old text:
+             * read it as what it became, as the whole-index import does. Taken
+             * as written it comes back beside the edited record, on this device
+             * only, and its other devices refuse it for ever after. */
+            char h[17];
+            content_hash(v, h);
+            if (edstate == 0)
+                edstate = (edits_mem_load(a, &edmem) == 0) ? 1 : -1;
+            if (edstate == 1 && edits_mem_lookup(&edmem, h, ts, vbuf, sizeof vbuf) == 1) {
+                if (scoped_locked(vbuf))
+                    continue;
+                v = vbuf;
+            }
         }
         if (isadd) {
             int r = ais_merge_put_key(a, key, v, ts);
@@ -1335,7 +1409,14 @@ int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
         } else {
             ais_merge_addval_key(a, f2, v, ts, key);
         }
+        /* The body was placed before the line was judged. Kept only if a live
+         * record now holds the value: a line refused, or one that lost to a
+         * delete made here, must not leave its file behind. */
+        if (isdoc && !scoped_held(a, v))
+            take(take_ctx, v, NULL, 0);
     }
+    if (edstate == 1)
+        edits_mem_free(&edmem);
     if (created != NULL) *created = made;
     if (tagged != NULL)  *tagged = gained;
     return 0;

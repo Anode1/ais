@@ -90,7 +90,7 @@ mkdir -p "$W/a" "$W/b"
 "$AIS" -f "$W/b" -v 'bread' shop mine         >/dev/null 2>&1
 "$AIS" -f "$W/b" -v 'milk' kitchen            >/dev/null 2>&1
 "$AIS" -f "$W/b" -v 'b bank line' bank        >/dev/null 2>&1
-"$AIS" -f "$W/b" -v 'a removed one' keepme    >/dev/null 2>&1
+"$AIS" -f "$W/b" -v 'a removed one' keepme shop >/dev/null 2>&1
 # a delete and a removed tag on A: neither may reach B
 rid=$("$AIS" -f "$W/a" shop 2>/dev/null | grep 'a removed one' | cut -d'|' -f1)
 "$AIS" -f "$W/a" --del "$rid" -y >/dev/null 2>&1 || "$AIS" -f "$W/a" --del "$rid" >/dev/null 2>&1
@@ -113,9 +113,11 @@ okeq "mismatch: the diary stayed on A" "" "$("$AIS" -f "$W/b" diary 2>/dev/null)
 # The same host, the right tag: converges. The joiner spells it "Shop", which
 # is the same tag, and that spelling is the one its new records are filed under.
 out=$("$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOK" --just Shop 2>&1)
-ok "join: reports what moved" "1 sent, 1 arrived, 1 already here gained the tag" "$out"
+ok "join: says what goes before it connects" "Tag Shop: 2 items here go to the other device" "$out"
+ok "join: reports what moved" "2 sent, 1 arrived, 1 already here gained the tag" "$out"
 ok "join: says nothing was deleted" "Nothing was deleted" "$out"
 host_done
+ok "host: says what goes before anyone joins" "Tag shop: 2 items here go to the other device" "$(cat "$W/host.log")"
 ok "host: reports what moved" "2 sent, 1 arrived" "$(cat "$W/host.log")"
 
 da=$("$AIS" -f "$W/a" --dump 2>/dev/null); db=$("$AIS" -f "$W/b" --dump 2>/dev/null)
@@ -126,7 +128,9 @@ no "A's other tag did not cross"             "home"                     "$db"
 no "B's other tag did not cross"             "mine"                     "$da"
 no "A's diary did not cross"                 "diary"                    "$db"
 no "B's bank line did not cross"             "bank"                     "$da"
-ok "A's delete did not reach B"              "keepme -v a removed one"  "$db"
+# B holds the value A deleted, under the tag, so B SENDS it: A's delete is
+# newer than B's copy and must hold, and B must keep its own.
+ok "A's delete did not reach B"              "keepme shop -v a removed one" "$db"
 no "the record A deleted did not come back to A" "a removed one"        "$da"
 
 # A second round adds nothing.
@@ -153,8 +157,35 @@ else
     fail=$((fail+1)); echo "  FAIL mismatch: the whole-index host did not start: $(cat "$W/host.log")"
 fi
 
+# The printed join command survives a paste whatever the tag holds.
+mkdir -p "$W/q"; "$AIS" -f "$W/q" -v 'quoted' "it's&b" >/dev/null 2>&1
+TOKQ=$(host "$AIS" "$W/q" --just "it's&b")
+if [ -z "$TOKQ" ]; then
+    fail=$((fail+1)); echo "  FAIL quoting: the host did not start: $(cat "$W/host.log")"
+else
+    cmd=$(grep -- '--just' "$W/host.log" | head -1 | sed 's/^ *ais //')
+    mkdir -p "$W/r"
+    oq=$(eval "\"\$AIS\" -f \"\$W/r\" $cmd" 2>&1)
+    ok "quoting: the pasted command joins a tag holding ' and &" "1 arrived" "$oq"
+    host_done
+fi
+
+# Three wrong answers end a tag host: each is a guess at the tag.
+TOKG=$(host "$AIS" "$W/a" --just shop)
+if [ -z "$TOKG" ]; then
+    fail=$((fail+1)); echo "  FAIL guessing: the host did not start: $(cat "$W/host.log")"
+else
+    for g in one two three; do
+        "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOKG" --just "$g" >/dev/null 2>&1
+    done
+    host_done
+    ok "guessing: the host stops after three wrong answers" "this code is spent" "$(cat "$W/host.log")"
+    "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOKG" --just shop >/dev/null 2>&1; grc=$?
+    okeq "guessing: and the right tag no longer connects" "1" "$grc"
+fi
+
 # Scopes the CLI refuses, before any socket is opened.
-for bad in 'two words' 'a,b' '-x' 'due:2028-11'; do
+for bad in 'two words' 'a,b' 'a|b' '-x' 'due:2028-11'; do
     "$AIS" -f "$W/a" --sync --serve "$PORT" --just "$bad" >/dev/null 2>&1; brc=$?
     okeq "refused scope: '$bad' exits 2" "2" "$brc"
 done

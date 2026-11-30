@@ -177,11 +177,16 @@ has under that tag.
 Each device says how many of its items go before anything is sent. What it does
 and does not do:
 
-- **It only adds.** Nothing is deleted on either device, and an item you
-  deleted earlier stays deleted unless the other person saved it after that.
+- **It only adds.** Nothing is deleted on either device. An item you deleted
+  earlier stays deleted, and a tag you took off an item stays off, unless the
+  other person saved that item after you did so.
+- **Removals do not cross.** Crossing an item off here does not remove it
+  there: a list kept level this way only grows.
 - **Only that tag crosses.** An item arrives under the one tag; its other tags
   stay on the device they were on.
 - **Locked items stay.** A password or other locked note is not sent.
+- **An item with several links stays as it is.** If you both saved the same
+  link and yours has more links attached, yours does not join the tag.
 - **It is one round.** A later change stays where it was made until you sync
   the tag again. An item edited on one device then arrives beside the old text
   on the other, as a second item.

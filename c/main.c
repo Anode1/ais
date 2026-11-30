@@ -717,8 +717,8 @@ int main(int argc, char **argv)
         return 2;
     }
     if (just_arg != NULL && !ais_scope_key_ok(just_arg)) {
-        fprintf(stderr, "ais: --just takes one tag: no blank or comma, no leading '-',"
-                        " and not a due: tag\n");
+        fprintf(stderr, "ais: --just takes one tag of at most 255 bytes: no blank, comma or '|',\n"
+                        "     no leading '-', and not a due: tag\n");
         return 2;
     }
 
@@ -860,7 +860,7 @@ int main(int argc, char **argv)
                 if ((just_arg ? sync_pull_url_tag(&a, argv[optind], token_arg, 120, just_arg)
                               : sync_pull_url(&a, argv[optind], token_arg, 120, 1)) != 0) { ais_close(&a); return 1; }
             } else {
-                die("usage: ais --sync --serve [PORT]  |  ais --sync <url> --token TOKEN");
+                die("usage: ais --sync --serve [PORT]  |  ais --sync <url> --token TOKEN  (either with --just TAG)");
             }
             break;
         case CMD_SYNCFOLDER:                      /* one export+import pass over a shared folder */

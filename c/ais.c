@@ -91,6 +91,7 @@ static int  key_fold_stored(const char *tok, char *out, size_t sz);
 static int  store_set_keys(ais *a, long id, const char *keys);
 AIS_NOINLINE static int resurrect_keys(ais *a, long id, const char *want);
 static int  keys_contains(const char *keys, const char *tok);
+static int  att_apply(ais *a, long id, const char *hash, const char *key, const char *ts);
 static int  store_restamp(ais *a, long id, const char *ts);
 struct tomb_ids;
 static const struct tomb_ids *tomb_ids_load(const ais *a, struct tomb_ids *t);
@@ -628,12 +629,23 @@ int ais_merge_put_key(ais *a, const char *key, const char *value, const char *ts
     found = store_find_value(a, value, &id);
     if (found < 0)
         goto done;
+    /* A record with several links is left exactly as it is, live or deleted.
+     * The peer named ONE of its values; filing the record under KEY would send
+     * the others at the next round, to someone who never had them. */
+    if (found && multi_contains(a, id) == 1) {
+        int has = (tomb_contains(a, id) == 1) ? 0 : record_has_key(a, id, enc);
+        out = (has < 0) ? -1 : 0;
+        goto done;
+    }
     if (found && tomb_contains(a, id) != 1) {
-        /* Live here. Already under KEY: nothing is touched, edit time included.
-         * Otherwise the key goes on as a LOCAL attach (NULL times): it is noted
-         * in katt and travels to this index's other devices as T|. Attached at
-         * the sender's line time it would lose there to a detach made in
-         * between, and the tag would come and go at every round. */
+        /* Live here. Already under KEY: nothing is touched. Otherwise the key
+         * is attached as a T| fact is (att_apply): at the sender's line time,
+         * so a detach made here after that time stands, and noted in katt, so
+         * the attach reaches this index's other devices and the tag does not
+         * come and go between them. The record's edit time is not stamped: a
+         * tag arriving from a peer must not outrank a delete of the record
+         * made on another of the owner's devices. */
+        char h[17];
         int has = record_has_key(a, id, enc);
         if (has < 0)
             goto done;
@@ -641,8 +653,11 @@ int ais_merge_put_key(ais *a, const char *key, const char *value, const char *ts
             out = 0;
             goto done;
         }
-        rc = ais_put_at_k_resolved(a, key, value, NULL, NULL, id);
-        out = (rc > 0) ? 1 : -1;
+        content_hash(value, h);
+        if (att_apply(a, id, h, key, ts) != 0)
+            goto done;
+        has = record_has_key(a, id, enc);
+        out = (has < 0) ? -1 : has;
         goto done;
     }
     /* Absent, or deleted here: the ordinary merge rule, a copy stamped after
@@ -1669,10 +1684,16 @@ int ais_merge_addval(ais *a, const char *hash, const char *value, const char *ts
 int ais_merge_addval_key(ais *a, const char *hash, const char *value, const char *ts,
                          const char *key)
 {
-    char enc[AIS_KEY_MAX];
+    char enc[AIS_KEY_MAX], now[AIS_TS_MAX];
 
-    if (!ais_scope_key_ok(key) || key_encode(key, enc, sizeof enc) != 0)
+    if (ts == NULL || !store_looks_like_ts(ts) ||
+        !ais_scope_key_ok(key) || key_encode(key, enc, sizeof enc) != 0)
         return -1;
+    /* as ais_merge_put_key: a link stamped ahead of this clock would outrank
+     * every later edit of it, here and on the owner's other devices */
+    store_now(now, sizeof now);
+    if (now[0] != '\0' && strcmp(ts, now) > 0)
+        ts = now;
     return merge_addval(a, hash, value, ts, enc);
 }
 

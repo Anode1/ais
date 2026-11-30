@@ -132,10 +132,19 @@ int sync_url_is_local(const char *url)
             || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
             || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
     hl = strlen(host);
-    if (hl > 0 && host[hl - 1] == '.')
-        hl--;                            /* a rooted name: "laptop.local." */
-    if (strchr(host, '.') == NULL || strchr(host, '.') == host + hl)
+    /* A name is letters, digits, '.', '-' and '_'. Anything else ("evil.com#.local",
+     * "user@host") is a string the resolver and a URL parser may read differently. */
+    for (p = host; *p != '\0'; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+              (*p >= '0' && *p <= '9') || *p == '.' || *p == '-' || *p == '_'))
+            return 0;
+    if (strchr(host, '.') == NULL)       /* one label: a DHCP name, /etc/hosts */
         return (host[0] >= 'a' && host[0] <= 'z') || (host[0] >= 'A' && host[0] <= 'Z');
+    if (hl > 0 && host[hl - 1] == '.') {
+        if (strchr(host, '.') == host + hl - 1)
+            return 0;                    /* "ai.": rooted, so a top-level domain */
+        hl--;                            /* a rooted name: "laptop.local." */
+    }
     return url_ends(host, hl, ".local") || url_ends(host, hl, ".lan")
         || url_ends(host, hl, ".home.arpa");
 }
@@ -427,8 +436,24 @@ int sync_tag_token(const char *token, const char *tag, char *out, size_t outsz)
     if (token == NULL || out == NULL || outsz < 65 || !ais_scope_key_ok(tag) ||
         key_encode(tag, enc, sizeof enc) != 0)
         return -1;
-    aisc_subkey((const uint8_t *)token, strlen(token), "ais-sync-tag-v1",
-                (const uint8_t *)enc, strlen(enc), k);
+    /* The tag goes in 64 bytes at a time, each piece keyed by the result of the
+     * one before, then its length: aisc_subkey reads at most 128 bytes of label
+     * and context, and in one call two long tags with a common beginning
+     * derived the same token. */
+    {
+        size_t el = strlen(enc), off = 0;
+        uint8_t lenb[2];
+
+        aisc_subkey((const uint8_t *)token, strlen(token), "ais-sync-tag-v1", NULL, 0, k);
+        while (off < el) {
+            size_t n = (el - off > 64) ? 64 : el - off;
+            aisc_subkey(k, sizeof k, "ais-sync-tag-part", (const uint8_t *)enc + off, n, k);
+            off += n;
+        }
+        lenb[0] = (uint8_t)(el >> 8);
+        lenb[1] = (uint8_t)el;
+        aisc_subkey(k, sizeof k, "ais-sync-tag-len", lenb, sizeof lenb, k);
+    }
     for (i = 0; i < 32; i++) {
         out[2 * i]     = hex[k[i] >> 4];
         out[2 * i + 1] = hex[k[i] & 15];
@@ -472,9 +497,13 @@ static int export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_
     return 0;
 }
 
-/* The bodies a tag payload carried, located and NOT yet written: one is placed
- * only when a record the import accepts points at it, so a peer cannot leave
- * files here that nothing refers to. */
+/* The bodies a tag payload carried, located and NOT yet written. One is placed
+ * when a line the import reads points at it, and removed again if no live
+ * record holds that value once the line is merged (feed_import_scoped), so a
+ * peer cannot leave files here that nothing refers to. At most
+ * AIS_TAG_MAX_BODIES of them: each costs a struct and a linear lookup, and a
+ * payload of ten million empty ones took half a gigabyte and hours. */
+#define AIS_TAG_MAX_BODIES 4096
 struct tagblob { const char *rel; size_t rellen; const uint8_t *data; size_t size; char *placed; };
 struct tagblobs { const char *dir; struct tagblob *b; int n, cap; };
 
@@ -484,6 +513,19 @@ static int tagblob_take(void *ctx, const char *rel, char *outrel, size_t outsz)
     size_t rl = strlen(rel);
     int i;
 
+    if (outrel == NULL) {                       /* REL here is a PLACED name: not wanted */
+        for (i = 0; i < T->n; i++) {
+            struct tagblob *b = &T->b[i];
+            char path[AIS_PATH_MAX];
+            if (b->placed == NULL || strcmp(b->placed, rel) != 0)
+                continue;
+            if (snprintf(path, sizeof path, "%s/%s", T->dir, b->placed) < (int)sizeof path)
+                unlink(path);
+            free(b->placed);
+            b->placed = NULL;
+        }
+        return 0;
+    }
     for (i = 0; i < T->n; i++) {
         struct tagblob *b = &T->b[i];
         if (b->rellen != rl || memcmp(b->rel, rel, rl) != 0)
@@ -534,6 +576,7 @@ static int import_plain_tag(ais *a, const char *tag, const uint8_t *data, size_t
         if (size < 0) goto done;
         off += linelen + 1;
         if ((size_t)size > len - off) goto done;
+        if (T.n == AIS_TAG_MAX_BODIES) goto done;   /* refused whole */
         if (T.n == T.cap) {
             int cap = T.cap ? T.cap * 2 : 16;
             void *p = realloc(T.b, (size_t)cap * sizeof *T.b);
@@ -744,7 +787,7 @@ static int serve_core(ais *a, int port, const char *token, int timeout_s, int bi
      * guessable secret whose safety rests on one attempt. */
     {
         time_t deadline = time(NULL) + (timeout_s > 0 ? timeout_s : 0);
-        int warned = 0;
+        int warned = 0, wrong = 0;
 
         for (;;) {
             struct pollfd pfd;
@@ -774,8 +817,17 @@ static int serve_core(ais *a, int port, const char *token, int timeout_s, int bi
                 if (aisc_verify(proof_got, proof_want))
                     break;                      /* authenticated: serve this peer */
                 if (!warned) {                  /* once, however many attempts follow */
-                    fprintf(stderr, "sync: a device answered with the wrong token; still waiting.\n");
+                    fprintf(stderr, "sync: a device answered with the wrong token%s; still waiting.\n",
+                            tag ? " or tag" : "");
                     warned = 1;
+                }
+                /* A tag sync ends after three. The retry above is free for the
+                 * whole index, whose only secret is 128 random bits. Here the
+                 * tag is a second one, a word, and each wrong proof is a guess
+                 * at it by someone who already holds the token. */
+                if (tag != NULL && ++wrong >= 3) {
+                    fprintf(stderr, "sync: three wrong answers; this code is spent.\n");
+                    goto done;
                 }
             }
             SOCK_CLOSE(cli);                    /* wrong token or a dropped connection */
@@ -1019,12 +1071,58 @@ static int port_free(int port) {
     return ok;
 }
 
+/* TAG as one shell word: bare when it is plain, else in single quotes, so the
+ * printed join command survives a paste whatever the tag holds. */
+static void shell_word(const char *s, char *out, size_t outsz)
+{
+    size_t o = 0;
+    const char *p;
+    int plain = (*s != '\0');
+
+    for (p = s; *p != '\0'; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
+              *p == '_' || *p == '.' || *p == ':' || *p == '@' || *p == '%' || *p == '+' ||
+              *p == '=' || *p == '/' || *p == '-' || (unsigned char)*p >= 0x80))
+            plain = 0;
+    if (plain) {
+        snprintf(out, outsz, "%s", s);
+        return;
+    }
+    if (outsz < 3) { if (outsz) out[0] = '\0'; return; }
+    out[o++] = '\'';
+    for (p = s; *p != '\0' && o + 6 < outsz; p++) {
+        if (*p == '\'') { memcpy(out + o, "'\\''", 4); o += 4; }
+        else out[o++] = *p;
+    }
+    out[o++] = '\'';
+    out[o] = '\0';
+}
+
+static const char TAG_REFUSED[] =
+    "sync: --just takes one tag of at most 255 bytes: no blank, comma or '|',\n"
+    "      no leading '-', and not a due: tag\n";
+
+/* What a tag sync is about to send from here, said BEFORE anything connects. */
+static void tag_announce(ais *a, const char *tag)
+{
+    long n = 0, locked = 0;
+
+    if (sync_tag_count(a, tag, &n, &locked) != 0)
+        return;
+    printf("Tag %s: %ld item%s here %s to the other device, and its items under the tag come here.\n"
+           "Nothing is deleted on either device.",
+           tag, n, n == 1 ? "" : "s", n == 1 ? "goes" : "go");
+    if (locked > 0)
+        printf(" %ld locked item%s here.", locked, locked == 1 ? " stays" : "s stay");
+    printf("\n\n");
+}
+
 static int serve_lan_core(ais *a, int port, int timeout_s, int bidir, const char *tag) {
     char token[33], ip[64];
     sync_tag_stats st = { 0, 0, 0 };
 
     if (tag != NULL && !ais_scope_key_ok(tag)) {
-        fprintf(stderr, "sync: --just takes one tag (no blank or comma, not a due: tag)\n");
+        fputs(TAG_REFUSED, stderr);
         return -1;
     }
 
@@ -1046,9 +1144,12 @@ static int serve_lan_core(ais *a, int port, int timeout_s, int bidir, const char
     }
 
     printf("AIS LAN sync: serving one peer for up to %ds. On the other device run:\n\n", timeout_s);
-    if (tag != NULL)
-        printf("    ais --sync http://%s:%d --token %s --just %s\n\n", ip, port, token, tag);
-    else
+    if (tag != NULL) {
+        char word[2 * AIS_KEY_NAME_MAX + 16];
+        shell_word(tag, word, sizeof word);
+        printf("    ais --sync http://%s:%d --token %s --just %s\n\n", ip, port, token, word);
+        tag_announce(a, tag);
+    } else
         printf("    ais %s http://%s:%d --token %s\n\n",
                bidir ? "--sync" : "--import", ip, port, token);
     fflush(stdout);
@@ -1103,7 +1204,7 @@ static int pull_url_core(ais *a, const char *url, const char *token, int timeout
     sync_tag_stats st = { 0, 0, 0 };
 
     if (tag != NULL && !ais_scope_key_ok(tag)) {
-        fprintf(stderr, "sync: --just takes one tag (no blank or comma, not a due: tag)\n");
+        fputs(TAG_REFUSED, stderr);
         return -1;
     }
 
@@ -1117,6 +1218,10 @@ static int pull_url_core(ais *a, const char *url, const char *token, int timeout
     if (sync_parse_url(url, host, sizeof host, &port) != 0) {
         fprintf(stderr, "sync: bad url '%s'\n", url);
         return -1;
+    }
+    if (tag != NULL) {
+        tag_announce(a, tag);
+        fflush(stdout);
     }
     {
         int rc = (tag != NULL) ? sync_pull_tag(a, host, port, token, tag, timeout_s, &st)

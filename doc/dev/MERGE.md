@@ -438,9 +438,9 @@ against the ciphertext at leisure.
 
 | Line | Sent | On receipt |
 |---|---|---|
-| `B|` | the bodies the tag's records point at | written only when an accepted record names it |
+| `B|` | the bodies of the documents whose lines are sent | placed when a line names it, removed again unless a live record holds that value once the line is merged; at most 4096 in one payload |
 | `A|` | line time, keys = TAG | taken if its keys hold TAG; filed under TAG alone (`ais_merge_put_key`) |
-| `M|` | the tag's records' further links | attached only to a record that carries TAG here |
+| `M|` | the tag's records' further links | attached only to a record that carries TAG here, at the line's time lowered to this clock |
 | `E|` `C|` `D|` `K|` `T|` | never | dropped |
 | a plain line, an unknown verb | never | dropped |
 
@@ -449,19 +449,40 @@ against the ciphertext at leisure.
 - absent here: a new record under TAG, at the sender's line time, lowered to this
   clock when it is ahead of it (a future stamp would outrank every later delete);
 - live and already under TAG: nothing is written, the edit time included;
-- live without TAG: TAG goes on as a LOCAL attach, noted in `katt`. Attached at
-  the sender's line time it loses, on this index's other devices, to a detach
-  made in between, and the tag then comes and goes at every round between them;
+- live without TAG: TAG is attached as a `T|` fact is (`att_apply`), at the
+  sender's line time. A detach of TAG made here at or after that time stands,
+  so a tag the owner took off stays off unless the other person saved the item
+  later. The attach is noted in `katt`, so it reaches this index's other
+  devices and the tag does not come and go between them. The record's edit time
+  is NOT stamped: stamped, a tag arriving at one device outranked a delete of
+  the record made on another of the owner's devices, and the record came back;
 - deleted here: the ordinary rule. A copy stamped after the delete brings the
-  record back, under TAG alone; an older copy leaves it deleted.
+  record back, under TAG alone; an older copy leaves it deleted;
+- a record with several links, live or deleted: left exactly as it is. The peer
+  named one of its values. Filed under TAG, the record would send its other
+  links at the next round, to someone who never had them.
+
+A value this index edited after the line's time is read as the edited text
+(the `edits` lookup the whole-index import does). Taken as written, the old
+text came back beside the edited record on the editing device only, and its
+other devices refused it at every later sync.
+
+A document is not sent when its body is missing on disk, when its record is
+locked, or when it is a further link of a locked record: one predicate
+(`scoped_line`) decides both the line and the body.
 
 What a tag sync cannot do, each pinned by a test: delete a record, detach a key,
-edit a value, attach any key but TAG, or add a link to a record outside TAG.
+edit a value, attach any key but TAG, add a link to a record outside TAG, put
+TAG on a record with several links, bring back a record another of the owner's
+devices deleted, or leave a file no record names.
 
 Known and accepted:
 
 - an edit does not cross. A value edited on one side arrives on the other as a
-  second record beside the old text;
+  second record beside the old text. The other side's old text does not come
+  back to the device that made the edit;
+- a removal does not cross either. An item deleted or untagged on one side
+  stays on the other, so a list kept level this way only grows;
 - a key is matched by `key_encode`, so `Shop` and `shop` are one tag and
   `Рецепт` and `рецепт` are two;
 - a `due:` key is refused as a scope: Done is a detach, and none crosses;

@@ -192,7 +192,8 @@ int  ais_merge_addval(ais *a, const char *hash, const char *value, const char *t
 
 /* ais_merge_addval for a tag sync: the link is attached only when the record
  * it names carries KEY here (undetached). A peer could otherwise add a link to
- * any record whose first value it can name. 0, or -1 on bad arguments. */
+ * any record whose first value it can name. TS is lowered to this clock when it
+ * is ahead of it. 0, or -1 on bad arguments. */
 int  ais_merge_addval_key(ais *a, const char *hash, const char *value, const char *ts,
                           const char *key);
 
@@ -206,9 +207,13 @@ int  ais_scope_key_ok(const char *key);
  * is ahead of it.
  *   VALUE absent        a new record under KEY, stamped TS
  *   live, under KEY     nothing is written
- *   live, without KEY   KEY is attached as a local attach, noted in katt
+ *   live, without KEY   KEY is attached as a T| fact is: unless a detach of
+ *                       KEY made here is at least as new as TS, and noted in
+ *                       katt. The record's edit time is not stamped
  *   deleted here        ais_put_at's rule: TS after the delete brings it back
  *                       under KEY alone, otherwise it stays deleted
+ *   a record with       left as it is, live or deleted: the peer named one
+ *   several links       value, and KEY would send the others next round
  * No other key, no delete and no detach can result. Returns 2 for a new record,
  * 1 for a record that gained KEY or came back, 0 when nothing changed, -1 on
  * error or a KEY ais_scope_key_ok refuses. */

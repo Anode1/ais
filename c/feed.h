@@ -57,20 +57,27 @@ int  feed_export_capped(ais *a, FILE *out, size_t blob_cap);
  * further links as M|, and before them the B| bodies of the documents among
  * them. No E|, D|, K|, T| or C| line, and no locked value (`aisc:`). OUT NULL
  * counts without writing. *RECORDS gets the records written and *LOCKED those
- * held back as locked; either may be NULL. BLOB_CAP as in feed_export_capped.
- * 0, or -1 on an I/O error or a KEY ais_scope_key_ok refuses. */
+ * held back as locked; either may be NULL. A document whose body is not on
+ * disk is neither written nor counted. BLOB_CAP as in feed_export_capped.
+ * 0, or -1 when out of memory or for a KEY ais_scope_key_ok refuses; a store
+ * that cannot be read counts as empty, as it does for feed_export. */
 int  feed_export_scoped(ais *a, FILE *out, size_t blob_cap, const char *key,
                         long *records, long *locked);
 
 /* Hands feed_import_scoped the body of an arriving document: place the one the
  * payload carried as REL ("blobs/NAME") and write the name it now has here to
- * OUTREL. Non-zero when the payload held no such body. */
+ * OUTREL. Non-zero when the payload held no such body. Called with OUTREL NULL
+ * it takes a body back: REL is then the name a call gave, and that file is
+ * removed. */
 typedef int (*feed_blob_take)(void *ctx, const char *rel, char *outrel, size_t outsz);
 
 /* Merge a tag sync's stream: an A| line whose keys hold KEY is filed under KEY
  * alone (ais_merge_put_key), an M| line goes to a record that carries KEY here
  * (ais_merge_addval_key), and every other line is dropped, as is a locked value
  * and a document whose body TAKE cannot supply (TAKE NULL: every document).
+ * A value this index edited after the line's time is read as the edited text.
+ * A body is taken back when no live record holds its value once its line is
+ * merged, so a refused line leaves no file.
  * *CREATED gets the new records and *TAGGED the existing ones that gained KEY or
  * came back; either may be NULL. 0, or -1 on bad arguments. */
 int  feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,

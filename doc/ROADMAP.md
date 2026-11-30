@@ -233,9 +233,9 @@ iOS build to TestFlight. Reaching the stores is manual:
   the same pair on 2026-10-14 and 2026-10-15; admin@opensuse.org was mailed
   on 2026-10-15. `osc api /person/Anode1` is the check.
 
-### 2. Five things are barely verified
+### 2. Six things are barely verified
 
-One has been run twice, by hand; the other four have never been run at all.
+One has been run twice, by hand; the other five have never been run at all.
 Each needs hardware or time rather than code:
 
 - **A real arm64 phone on a real Wi-Fi network.** One pass exists: on 2026-08-24
@@ -259,6 +259,12 @@ Each needs hardware or time rather than code:
   a cold-start scan, the second join after the local-network alert, and the
   2026-10-09 speech fixes (one phrase per session, the Search tab brought
   forward).
+- **Sync one tag between two real devices.** The engine, the CLI against the
+  previous release, the web routes and the app's dialogs are tested; the
+  exchange itself has run only over loopback on one machine. Never run: a
+  camera scanning the code and the `ais://tag` link opening the app (warm and
+  cold start, Android and iPhone), the app hosting or joining over Wi-Fi, and
+  the Windows build's host thread reporting its counts.
 - **A multi-day soak.** Everything converges in seconds here. Nothing has tested
   a week of use, clock skew between two machines, or an index that grew.
 - **Backgrounding mid-sync, and doze during the 300-second host wait.** The
