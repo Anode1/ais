@@ -379,7 +379,7 @@ void main() {
         .widgetList<PopupMenuItem<String>>(find.byType(PopupMenuItem<String>))
         .map((i) => i.value)
         .toList();
-    expect(items, ['project', 'tag-sync']);
+    expect(items, ['project', 'tag-sync', 'untag']);
     await tester.tap(find.text('Sync this tag'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));

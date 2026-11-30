@@ -111,6 +111,13 @@ int ais_embed_del(void *handle, long id)
     return ais_del((ais *)handle, id);
 }
 
+int ais_embed_untag(void *handle, const char *tag)
+{
+    if (handle == NULL || tag == NULL || tag[0] == '\0')
+        return -1;
+    return ais_untag_key((ais *)handle, tag);
+}
+
 int ais_embed_update(void *handle, long id, const char *keys)
 {
     if (handle == NULL || keys == NULL)

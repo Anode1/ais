@@ -98,7 +98,8 @@ would take before asking and points at the safe one. On the web pages the pair
 sits on each tag row (`/api/untag`, `/api/del-under`); the destructive path also
 requires the tag name to be typed, because it destroys records that are not on
 screen, while the safe one runs a 5s undo window instead of a modal (nothing
-reaches the engine until it lapses).
+reaches the engine until it lapses). The app's Tags row has the safe one only
+(`ais_embed_untag`), with the same 5s window; the app has no delete-under.
 
 ## Reference shots
 

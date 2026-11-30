@@ -82,6 +82,13 @@ char *ais_embed_reveal(const char *marked_value, const char *passphrase);
  * Returns 0 on success, -1 on error. */
 int   ais_embed_del(void *handle, long id);
 
+/* Remove TAG from every record filed under it and keep the records: the
+ * engine's ais_untag_key, the app's "Remove tag". Returns how many records lost
+ * the tag (0 for a tag none carries), or -1 on error or an empty TAG. The cost
+ * is quadratic in the records under TAG (about 2 s for 5,000), so the app
+ * calls it off the UI isolate. */
+int   ais_embed_untag(void *handle, const char *tag);
+
 /* Edit record ID's keys: each bare token in KEYS attaches, each "-key" detaches.
  * The id and value are unchanged. Returns 0, or -1 if id is unknown/deleted. */
 int   ais_embed_update(void *handle, long id, const char *keys);

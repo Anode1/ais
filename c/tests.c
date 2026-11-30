@@ -7336,6 +7336,41 @@ static void test_tag_sync_socket(void)
     scratch_rm(db);
 }
 
+/* The app's Remove tag: the records stay with their other tags, the count
+ * comes back, and an empty or unknown tag changes nothing. */
+static void test_embed_untag(void)
+{
+    const char *dir = "/tmp/ais_ut_euntag";
+    void *h;
+    char *r;
+
+    scratch_rm(dir);
+    h = ais_embed_open(dir);
+    CHECK(h != NULL, "embed untag: open");
+    if (h == NULL) { scratch_rm(dir); return; }
+    ais_embed_store(h, "trip italy", "venice");
+    ais_embed_store(h, "trip", "rome");
+    ais_embed_store(h, "home", "keys");
+
+    CHECK(ais_embed_untag(h, "") == -1 && ais_embed_untag(h, NULL) == -1 &&
+          ais_embed_untag(NULL, "trip") == -1, "embed untag: no tag or no handle -> -1");
+    CHECK(ais_embed_untag(h, "nosuch") == 0, "embed untag: a tag none carries -> 0");
+    CHECK(ais_embed_untag(h, "trip") == 2, "embed untag: two records lose the tag");
+    r = ais_embed_recall(h, "trip", 0);
+    CHECK(r != NULL && r[0] == '\0', "embed untag: nothing is under the tag");
+    ais_embed_free(r);
+    r = ais_embed_recall(h, "italy", 0);
+    CHECK(r != NULL && strcmp(r, "1|venice\n") == 0, "embed untag: the other tag still finds its record");
+    ais_embed_free(r);
+    r = ais_embed_timeline(h, 0, 10, NULL, NULL);
+    CHECK(r != NULL && strstr(r, "rome") != NULL && strstr(r, "venice") != NULL &&
+          strstr(r, "keys") != NULL, "embed untag: all three records remain");
+    ais_embed_free(r);
+    CHECK(ais_embed_untag(h, "trip") == 0, "embed untag: a second call finds nothing");
+    ais_embed_close(h);
+    scratch_rm(dir);
+}
+
 /* The app's seam for a tag sync: the count, and one host/join round whose
  * results come back as text. */
 static void test_embed_tag_sync(void)
@@ -9255,6 +9290,7 @@ int main(void)
     test_tag_sync_without_multi_file();
     test_tag_sync_socket();
     test_embed_tag_sync();
+    test_embed_untag();
     printf("sync transport (doc blob carry + dedup + version guard):\n");
     test_sync_blob();
     printf("embed sync (FFI bidir, one-tap converge):\n");

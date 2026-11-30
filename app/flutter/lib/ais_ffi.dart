@@ -45,6 +45,8 @@ typedef _PullC = Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _PullD = int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _ServeC = Int32 Function(Pointer<Void>, Int32, Pointer<Utf8>);
 typedef _ServeD = int Function(Pointer<Void>, int, Pointer<Utf8>);
+typedef _UntagC = Int32 Function(Pointer<Void>, Pointer<Utf8>); // (handle, tag)
+typedef _UntagD = int Function(Pointer<Void>, Pointer<Utf8>);
 typedef _TagCountC = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>); // (handle, tag)
 typedef _TagCountD = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
 typedef _ServeTagC = Pointer<Utf8> Function(Pointer<Void>, Int32, Pointer<Utf8>, Pointer<Utf8>);
@@ -245,6 +247,7 @@ class AisEngine {
   late final _KeysD _keysFn = _lib.lookupFunction<_KeysC, _KeysD>('ais_embed_keys');
   late final _DelD _del = _lib.lookupFunction<_DelC, _DelD>('ais_embed_del');
   late final _UpdateD _update = _lib.lookupFunction<_UpdateC, _UpdateD>('ais_embed_update');
+  late final _UntagD _untag = _lib.lookupFunction<_UntagC, _UntagD>('ais_embed_untag');
   late final _SetValTextD _setValueText =
       _lib.lookupFunction<_SetValTextC, _SetValTextD>('ais_embed_set_value_text');
   late final _DisplayD _docReadFn =
@@ -696,6 +699,34 @@ class AisEngine {
       } finally {
         calloc.free(p);
         calloc.free(m);
+      }
+    });
+  }
+
+  /// Remove [tag] from every record under it; the records stay. Returns how
+  /// many lost the tag, -1 on error. On the calling isolate: for the moments
+  /// that cannot wait (the app leaving, a sync about to start).
+  int untag(String tag) {
+    final t = tag.toNativeUtf8();
+    try {
+      return _untag(_h, t);
+    } finally {
+      calloc.free(t);
+    }
+  }
+
+  /// [untag] off the UI isolate: the engine's cost is quadratic in the records
+  /// under the tag, about 2 s for 5,000 on a desktop.
+  Future<int> untagAsync(String tag) {
+    final addr = _h.address;
+    return Isolate.run(() {
+      final lib = _load();
+      final fn = lib.lookupFunction<_UntagC, _UntagD>('ais_embed_untag');
+      final t = tag.toNativeUtf8();
+      try {
+        return fn(Pointer<Void>.fromAddress(addr), t);
+      } finally {
+        calloc.free(t);
       }
     });
   }

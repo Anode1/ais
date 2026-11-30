@@ -446,6 +446,9 @@ class RecallPage extends StatefulWidget {
   // the engine's syncTagAsync. With it set the sync routes run engine-less.
   final Future<TagSyncResult> Function(String tag, String token,
       {String? url, int port})? syncTag;
+  // Same seam for Remove tag: how many items lost the tag, -1 on error. Null =
+  // the engine's ais_embed_untag.
+  final int Function(String tag)? untagHook;
   // Same seam for the off-network test of an address. Null = AisIndex.urlIsFar.
   final bool Function(String url)? urlIsFar;
   const RecallPage(
@@ -461,6 +464,7 @@ class RecallPage extends StatefulWidget {
       this.survival,
       this.tagCount,
       this.syncTag,
+      this.untagHook,
       this.urlIsFar});
   @override
   State<RecallPage> createState() => _RecallPageState();
@@ -523,6 +527,11 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   // Done on a due row: the same deferred commit as a delete. The pending edit
   // is the "-due:X" tokens to send when the Undo window lapses.
   final Map<int, String> _pendingDone = {};
+  // Remove tag inside its Undo window: the tag whose row is hidden and whose
+  // detach has not reached the engine yet.
+  String? _pendingUntag;
+  Timer? _untagTimer;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _untagSnack;
   final Map<int, Timer> _doneTimers = {};
   final Map<int, ScaffoldFeatureController<SnackBar, SnackBarClosedReason>>
       _doneSnack = {};
@@ -3331,12 +3340,93 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   // Called before a new delete and before any view re-query, so a "deleted" row
   // cannot resurrect on refresh.
   void _flushPendingDeletes() {
+    if (_pendingUntag != null) _commitUntag(wait: true);
     for (final id in _pendingDelete.toList()) {
       _commitDelete(id);
     }
     for (final id in _pendingDone.keys.toList()) {
       _commitDone(id); // an armed Done has the same window and the same exits
     }
+  }
+
+  // Remove tag from the Tags row menu: the items stay. The row hides NOW and
+  // Undo has 5 s; the engine is touched only when that window closes, as the
+  // pages do it.
+  void _deferUntag(String key) {
+    if (_syncBlocks()) return;
+    _flushPendingDeletes();
+    final messenger = ScaffoldMessenger.of(context);
+    _pendingUntag = key;
+    _untagTimer = Timer(const Duration(milliseconds: 5500), _commitUntag);
+    setState(() {});
+    final ctl = messenger.showSnackBar(SnackBar(
+      content: Text("Removed tag '$key'"),
+      duration: const Duration(seconds: 5),
+      action: SnackBarAction(
+        label: 'UNDO',
+        onPressed: () {
+          if (_pendingUntag != key) return; // already committed
+          _untagTimer?.cancel();
+          _untagTimer = null;
+          _pendingUntag = null;
+          if (mounted) setState(() {});
+        },
+      ),
+    ));
+    _untagSnack = ctl;
+    ctl.closed.then((_) {
+      if (_untagSnack == ctl) _untagSnack = null;
+      if (_pendingUntag == key) _commitUntag();
+    });
+  }
+
+  // Send a pending Remove tag to the engine. The detach costs seconds on a tag
+  // with thousands of items, so it runs off the UI isolate with writes held
+  // back, as a sync holds them. WAIT is for the callers that cannot return
+  // first (the app leaving, a sync about to start): the same call, in place.
+  Future<void> _commitUntag({bool wait = false}) async {
+    final key = _pendingUntag;
+    _untagTimer?.cancel();
+    _untagTimer = null;
+    if (key == null) return;
+    _pendingUntag = null;
+    _untagSnack?.close();
+    _untagSnack = null;
+    int n;
+    if (widget.untagHook != null) {
+      n = widget.untagHook!(key);
+    } else if (_ais == null) {
+      return;
+    } else if (wait) {
+      n = _ais!.untag(key);
+    } else {
+      _syncBusy = true;
+      try {
+        n = await _ais!.untagAsync(key);
+      } finally {
+        _syncBusy = false;
+      }
+    }
+    _backupDirty = true;
+    if (n >= 0) {
+      _tagsAll = _tagsAll.where((t) => t.key != key).toList();
+      _tagFilter = null;
+      _tags = _tags.where((t) => t.key != key).toList();
+      if (key == _project) {
+        _project = '';
+        _storeProject('');
+      }
+    }
+    // WAIT may be the page's own dispose: no widget work there. The row is
+    // already out of the lists, and the caller re-queries or is leaving.
+    if (wait || !mounted) return;
+    if (n < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't remove that tag")));
+    }
+    _setView(_view);
+    _runFolderSync(silent: true); // the removal settled: push it to peers
+    _refreshBackupCopy();
   }
 
   // A key edit through the seam the tests inject, else the engine.
@@ -4394,6 +4484,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   Widget _tagsBody(ColorScheme cs) {
     final filtering = _tagsTyped.trim().isNotEmpty;
     var tags = filtering ? _filteredTags(_tagsTyped) : _tags;
+    if (_pendingUntag != null) {
+      tags = tags.where((t) => t.key != _pendingUntag).toList();
+    }
     final more = !filtering && _tagsMore;
     // The active project's row comes first, tinted; this is where projects are
     // switched, so the list stays whole. A project beyond the shown rows is
@@ -4456,6 +4549,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                     }
                   } else if (a == 'tag-sync') {
                     _tagSyncPane(t.key);
+                  } else if (a == 'untag') {
+                    _deferUntag(t.key);
                   }
                 },
                 itemBuilder: (_) => [
@@ -4464,6 +4559,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                       child: Text(isProject ? 'Leave project' : 'Make it the project')),
                   const PopupMenuItem(
                       value: 'tag-sync', child: Text('Sync this tag')),
+                  const PopupMenuItem(
+                      value: 'untag', child: Text('Remove tag')),
                 ],
               ),
             ]),
