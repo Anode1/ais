@@ -190,6 +190,30 @@ int  ais_merge_attach_many(ais *a, const ais_att_fact *facts, int n);
  * and the edited-away text came back. */
 int  ais_merge_addval(ais *a, const char *hash, const char *value, const char *ts);
 
+/* ais_merge_addval for a tag sync: the link is attached only when the record
+ * it names carries KEY here (undetached). A peer could otherwise add a link to
+ * any record whose first value it can name. 0, or -1 on bad arguments. */
+int  ais_merge_addval_key(ais *a, const char *hash, const char *value, const char *ts,
+                          const char *key);
+
+/* May a tag sync be scoped to KEY? 1 for one key: not empty, at most
+ * AIS_KEY_NAME_MAX bytes, no blank, comma or '|', no leading '-', and not a
+ * due:DATE key (Done is a detach, and a tag sync carries none). 0 otherwise. */
+int  ais_scope_key_ok(const char *key);
+
+/* The merge primitive of a tag sync (MERGE.md, "A tag sync"): file VALUE under
+ * the ONE key KEY. TS is the sender's line time, lowered to this clock when it
+ * is ahead of it.
+ *   VALUE absent        a new record under KEY, stamped TS
+ *   live, under KEY     nothing is written
+ *   live, without KEY   KEY is attached as a local attach, noted in katt
+ *   deleted here        ais_put_at's rule: TS after the delete brings it back
+ *                       under KEY alone, otherwise it stays deleted
+ * No other key, no delete and no detach can result. Returns 2 for a new record,
+ * 1 for a record that gained KEY or came back, 0 when nothing changed, -1 on
+ * error or a KEY ais_scope_key_ok refuses. */
+int  ais_merge_put_key(ais *a, const char *key, const char *value, const char *ts);
+
 /* Attach another value/link to an existing record (the multi-link case).
  * Returns 0, -1 if `id` is unknown or deleted, -2 if ANOTHER record already holds
  * VALUE -- refused to keep "a value is identity" true, which put, the merge stream

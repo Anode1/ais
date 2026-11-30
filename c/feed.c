@@ -17,6 +17,7 @@
 #include "sync.h"      /* AIS_SYNC_PROTO -- an app bundle is these lines behind one byte */
 #include "doc.h"
 #include "feed.h"
+#include "key.h"         /* key_encode: a tag sync matches its key as the index files it */
 #include "win.h"        /* mkdir() shim on native Windows */
 #include "log.h"
 #include "secret.h"
@@ -1147,6 +1148,196 @@ int feed_export_capped(ais *a, FILE *out, size_t blob_cap)
      * side before a key can be attached to it. Only keys put on an already
      * existing record are in katt, so a never-re-tagged index emits none. */
     katt_each(a, exp_kborn, &E);
+    return 0;
+}
+
+/* ---- a tag sync's stream (MERGE.md, "A tag sync") -------------------------
+ * The records under ONE key, each carrying that key alone, and nothing that
+ * deletes, detaches or edits. Apart from the whole-index writer and reader
+ * above on purpose: those carry every verb, and a filter threaded through them
+ * is one missed branch away from sending the index. */
+
+/* Is the key whose key_encode form is ENC among KEYS, with no detach masking it
+ * on record ID (ID 0: a line off the wire, nothing to mask)? */
+static int scoped_has_key(ais *a, long id, const char *keys, const char *enc, int hasktomb)
+{
+    const char *p = keys;
+
+    while (*p != '\0') {
+        char tok[AIS_KEY_MAX], e[AIS_KEY_MAX];
+        size_t n;
+
+        while (*p == ' ' || *p == '\t') p++;
+        for (n = 0; p[n] != '\0' && p[n] != ' ' && p[n] != '\t'; n++)
+            ;
+        if (n == 0)
+            break;
+        if (n < sizeof tok) {
+            memcpy(tok, p, n);
+            tok[n] = '\0';
+            if (key_encode(tok, e, sizeof e) == 0 && strcmp(e, enc) == 0)
+                return !(id > 0 && hasktomb && ktomb_contains(a, id, tok) == 1);
+        }
+        p += n;
+    }
+    return 0;
+}
+
+/* A locked value: an inline secret or an encrypted document. It stays on the
+ * device that holds it: the other person could try passphrases against the
+ * ciphertext at leisure. */
+static int scoped_locked(const char *value)
+{
+    return strncmp(value, "aisc:", 5) == 0;
+}
+
+struct scoped_ctx {
+    ais *a;
+    FILE *out;                 /* NULL: count only */
+    const char *key, *enc;
+    int hasktomb;
+    long records, locked;
+    struct blobrefs *refs;     /* pass 1 only */
+};
+
+static int scoped_qualifies(struct scoped_ctx *S, long id, const char *keys)
+{
+    return tomb_contains(S->a, id) == 0
+        && scoped_has_key(S->a, id, keys, S->enc, S->hasktomb);
+}
+
+static int scoped_refs_line(long id, const char *ts, const char *keys,
+                            const char *value, void *vp)
+{
+    struct scoped_ctx *S = vp;
+
+    (void)ts;
+    if (strncmp(value, "blobs/", 6) != 0 || !scoped_qualifies(S, id, keys))
+        return 0;
+    return (blobrefs_add(S->refs, value + 6) != 0) ? -1 : 0;
+}
+
+static int scoped_live(long id, const char *ts, const char *keys,
+                       const char *value, void *vp)
+{
+    struct scoped_ctx *S = vp;
+
+    if (!scoped_qualifies(S, id, keys))
+        return 0;
+    if (multi_contains(S->a, id) == 1) {
+        struct first_val F;
+        F.got = 0;
+        F.v[0] = '\0';
+        ais_record(S->a, id, first_val_cb, &F);
+        if (F.got && strcmp(F.v, value) != 0) {      /* a further link of the record */
+            char h[17];
+            if (scoped_locked(F.v) || scoped_locked(value))
+                return 0;                            /* counted once, on the first value */
+            content_hash(F.v, h);
+            if (S->out != NULL)
+                fprintf(S->out, "M|%s|%s|%s\n", ts, h, value);
+            return 0;
+        }
+    }
+    if (scoped_locked(value)) {
+        S->locked++;
+        return 0;
+    }
+    S->records++;
+    if (S->out != NULL)
+        fprintf(S->out, "A|%s|%s|%s\n", ts, S->key, value);
+    return 0;
+}
+
+int feed_export_scoped(ais *a, FILE *out, size_t blob_cap, const char *key,
+                       long *records, long *locked)
+{
+    struct scoped_ctx S;
+    char enc[AIS_KEY_MAX];
+
+    if (a == NULL || !ais_scope_key_ok(key) || key_encode(key, enc, sizeof enc) != 0)
+        return -1;
+    S.a = a;
+    S.out = out;
+    S.key = key;
+    S.enc = enc;
+    S.hasktomb = (ktomb_active(a) > 0);
+    S.records = S.locked = 0;
+    S.refs = NULL;
+    if (out != NULL) {          /* the bodies the tag's own documents point at */
+        struct blobrefs refs = { NULL, 0, 0 };
+        int brc = -1;
+        S.refs = &refs;
+        if (store_each_record(a, scoped_refs_line, &S) >= -1)
+            brc = (refs.n > 0) ? export_blobs_stream(out, a->dir, blob_cap, &refs) : 0;
+        free(refs.name);
+        S.refs = NULL;
+        if (brc != 0)
+            return -1;
+    }
+    if (store_each_record(a, scoped_live, &S) < -1)
+        return -1;
+    if (records != NULL) *records = S.records;
+    if (locked != NULL)  *locked = S.locked;
+    return 0;
+}
+
+int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
+                       void *take_ctx, long *created, long *tagged)
+{
+    char line[AIS_LINE_MAX];
+    char rel[AIS_PATH_MAX];
+    char enc[AIS_KEY_MAX];
+    long made = 0, gained = 0;
+
+    if (a == NULL || in == NULL || !ais_scope_key_ok(key) ||
+        key_encode(key, enc, sizeof enc) != 0)
+        return -1;
+    for (;;) {
+        char *ts, *f2, *v;
+        int rl = store_read_line(line, sizeof line, in);
+        int isadd;
+
+        if (rl == 0)
+            break;
+        if (rl < 0)
+            continue;                         /* over-long: refused whole */
+        chomp(line);
+        /* A| and M| only. D| K| E| C| T|, a plain line and any verb not known
+         * here are dropped: each of them can delete, detach, rewrite or re-key
+         * a record the tag does not cover. */
+        isadd = (line[0] == 'A');
+        if ((!isadd && line[0] != 'M') || line[1] != '|')
+            continue;
+        ts = line + 2;
+        f2 = strchr(ts, '|');
+        v = (f2 != NULL) ? strchr(f2 + 1, '|') : NULL;
+        if (v == NULL)
+            continue;
+        *f2++ = '\0';
+        *v++ = '\0';
+        if (!store_looks_like_ts(ts) || v[0] == '\0' || scoped_locked(v))
+            continue;
+        if (isadd && !scoped_has_key(a, 0, f2, enc, 0))
+            continue;                         /* the line is not under the tag */
+        if (strncmp(v, "blobs/", 6) == 0) {
+            /* A document: only with its body in this same payload, placed now.
+             * A bare name would file a document this device already holds,
+             * which the next round then sends to the other one. */
+            if (take == NULL || take(take_ctx, v, rel, sizeof rel) != 0)
+                continue;
+            v = rel;
+        }
+        if (isadd) {
+            int r = ais_merge_put_key(a, key, v, ts);
+            if (r == 2) made++;
+            else if (r == 1) gained++;
+        } else {
+            ais_merge_addval_key(a, f2, v, ts, key);
+        }
+    }
+    if (created != NULL) *created = made;
+    if (tagged != NULL)  *tagged = gained;
     return 0;
 }
 

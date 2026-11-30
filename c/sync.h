@@ -70,6 +70,41 @@ int sync_serve(ais *a, int port, const char *token, int timeout_s, int bidir);
  * -1 on error/timeout/auth failure. */
 int sync_pull(ais *a, const char *host, int port, const char *token, int timeout_s, int bidir);
 
+/* ----- tag sync: the same exchange over the records under ONE key -----
+ * (SYNC_PROTOCOL.md, "Tag sync"; MERGE.md, "A tag sync"). Two-way, and it only
+ * adds: no delete, detach or edit is sent or applied, a record crosses with the
+ * tag as its only key, and a locked value stays where it is. */
+
+/* What one tag sync moved: records sent, records that arrived as new, and
+ * records already here that gained the tag or came back. */
+typedef struct { long sent, arrived, tagged; } sync_tag_stats;
+
+/* The token a tag sync runs under: 64 hex digits derived from the pairing TOKEN
+ * and key_encode(TAG). Proof and seal key both follow from it, so a peer that
+ * was not told the same tag (a whole-index sync included, in either role)
+ * fails the handshake before a record leaves either device. OUT needs 65 bytes.
+ * 0, or -1 for a TAG ais_scope_key_ok refuses. */
+int sync_tag_token(const char *token, const char *tag, char *out, size_t outsz);
+
+/* How many records a tag sync would send from A, and how many locked ones it
+ * would hold back. Writes nothing. 0, or -1. */
+int sync_tag_count(ais *a, const char *tag, long *records, long *locked);
+
+/* sync_serve and sync_pull for one tag, always two-way. The joiner builds what
+ * it sends before it merges what it received. Return values as sync_serve and
+ * sync_pull; ST (may be NULL) gets the counts. */
+int sync_serve_tag(ais *a, int port, const char *token, const char *tag, int timeout_s,
+                   sync_tag_stats *st);
+int sync_pull_tag(ais *a, const char *host, int port, const char *token, const char *tag,
+                  int timeout_s, sync_tag_stats *st);
+
+/* The CLI forms, `ais --sync --serve --just TAG` and `ais --sync URL --token T
+ * --just TAG`: as sync_serve_lan and sync_pull_url with BIDIR, for one tag. They
+ * print what moved and do not mark the index as synced with a peer. */
+int sync_serve_lan_tag(ais *a, int port, int timeout_s, const char *tag);
+int sync_pull_url_tag(ais *a, const char *url, const char *token, int timeout_s,
+                      const char *tag);
+
 /* High-level CLI wrappers (these also generate the token and print the pairing line). */
 
 /* Generate a one-time token, print the pairing line (URL + token) for the peer, then serve

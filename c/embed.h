@@ -149,6 +149,25 @@ int   ais_embed_sync_pull(void *handle, const char *url, const char *token);
 int   ais_embed_url_is_local(const char *url);
 int   ais_embed_sync_serve(void *handle, int port, const char *token);
 
+/* ---- tag sync: the same exchange for the records under ONE tag ----------
+ * (sync.h, "tag sync"). Two-way and it only adds; a peer not told the same tag
+ * fails the handshake. Results come back as text so no integer width crosses
+ * the seam: free each with ais_embed_free. */
+
+/* "<records> <locked>": how many records a sync of TAG would send from here and
+ * how many locked ones it would hold back. NULL on a NULL handle or a TAG no
+ * tag sync takes (ais_scope_key_ok): blank, comma, leading '-', a due: tag. */
+char *ais_embed_tag_count(void *handle, const char *tag);
+
+/* Host or join one tag sync. Blocking, like ais_embed_sync_serve and
+ * ais_embed_sync_pull, and with their return codes, here as the first field of
+ * "<code> <sent> <arrived> <tagged>": records sent, records that arrived as
+ * new, and records already here that gained the tag or came back. NULL only
+ * when out of memory. */
+char *ais_embed_sync_serve_tag(void *handle, int port, const char *token, const char *tag);
+char *ais_embed_sync_pull_tag(void *handle, const char *url, const char *token,
+                              const char *tag);
+
 /* File bundle (offline sync): write the WHOLE index to PATH as a PLAINTEXT bundle
  * (no passphrase, no AEAD), to move by any channel (Drive / USB / email) and import
  * elsewhere -- covering PC<->PC and Windows, which live LAN sync can't. Encrypted

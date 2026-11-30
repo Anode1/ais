@@ -549,7 +549,7 @@ static int ais_index_present(const char *dir)
 
 /* At file scope (not in main) so hint_command_word can walk the same table the
  * parser uses: one list, never a stale copy. */
-enum { OPT_HELP = 1000, OPT_VERSION, OPT_TOKEN, OPT_PURGE,
+enum { OPT_HELP = 1000, OPT_VERSION, OPT_TOKEN, OPT_JUST, OPT_PURGE,
        CMD_FIND, CMD_ADD, CMD_DEL, CMD_DELKEY, CMD_DUMP, CMD_KEYS, CMD_STATS,
        CMD_COMPACT, CMD_INIT, CMD_IMPORT, CMD_IMPORTI, CMD_WHERE, CMD_SERVE, CMD_PROJECT,
        CMD_DOC, CMD_TIMELINE, CMD_TAGS, CMD_DEFAULT, CMD_UPDATE, CMD_SET, CMD_UNTAG,
@@ -600,6 +600,8 @@ static const struct option longopts[] = {
     { "serve",       no_argument,       NULL, CMD_SERVE },
     { "mcp",         no_argument,       NULL, CMD_MCP },
     { "token",       required_argument, NULL, OPT_TOKEN },
+    { "just",        required_argument, NULL, OPT_JUST },   /* --sync for one tag; a name no
+                                                               * existing abbreviation reaches */
     { "doc",         no_argument,       NULL, CMD_DOC },
     { NULL, 0, NULL, 0 }
 };
@@ -640,6 +642,7 @@ int main(int argc, char **argv)
     int purge_deletes = 0;             /* --forget-deleted, a modifier on --compact */
     int li = -1;
     const char *token_arg = NULL;
+    const char *just_arg = NULL;          /* --just TAG: --sync for the records under one tag */
     char project[AIS_KEY_MAX];
     char keys[AIS_LINE_MAX], full[AIS_LINE_MAX];
     ais a;
@@ -668,6 +671,7 @@ int main(int argc, char **argv)
         case OPT_HELP:    usage_long(stdout);  return 0;
         case OPT_VERSION: printf("ais %s\n", AIS_VERSION); return 0;
         case OPT_TOKEN:   token_arg = optarg; break;
+        case OPT_JUST:    just_arg = optarg; break;
         case CMD_SERVE:   serve_flag = 1; break;
         case CMD_FIND: case CMD_ADD: case CMD_DEL: case CMD_DELKEY:
         case CMD_DUMP: case CMD_KEYS: case CMD_STATS: case CMD_COMPACT:
@@ -706,6 +710,17 @@ int main(int argc, char **argv)
     }
     if (token_arg != NULL && !((cmd == CMD_IMPORT || cmd == CMD_SYNC) && optind < argc))
         die("--token is used with: ais --import <url> --token T  (or ais --sync <url> --token T)");
+    /* exit 2, as a refused ID is: a bad argument, nothing was attempted */
+    if (just_arg != NULL && cmd != CMD_SYNC) {
+        fprintf(stderr, "ais: --just is used with --sync: ais --sync --serve --just TAG"
+                        "  (or ais --sync <url> --token T --just TAG)\n");
+        return 2;
+    }
+    if (just_arg != NULL && !ais_scope_key_ok(just_arg)) {
+        fprintf(stderr, "ais: --just takes one tag: no blank or comma, no leading '-',"
+                        " and not a due: tag\n");
+        return 2;
+    }
 
     /* nothing asked for at all */
     if (cmd == 0 && nval == 0 && !interactive && !encrypt &&
@@ -839,9 +854,11 @@ int main(int argc, char **argv)
             if (serve_flag) {                     /* ais --sync --serve [PORT] : host */
                 int port = serve_port((optind < argc) ? argv[optind] : NULL, AIS_SYNC_PORT);
                 if (port < 0) { ais_close(&a); return 2; }
-                if (sync_serve_lan(&a, port, 120, 1) != 0) { ais_close(&a); return 1; }
+                if ((just_arg ? sync_serve_lan_tag(&a, port, 120, just_arg)
+                              : sync_serve_lan(&a, port, 120, 1)) != 0) { ais_close(&a); return 1; }
             } else if (optind < argc) {           /* ais --sync <url> --token T : join */
-                if (sync_pull_url(&a, argv[optind], token_arg, 120, 1) != 0) { ais_close(&a); return 1; }
+                if ((just_arg ? sync_pull_url_tag(&a, argv[optind], token_arg, 120, just_arg)
+                              : sync_pull_url(&a, argv[optind], token_arg, 120, 1)) != 0) { ais_close(&a); return 1; }
             } else {
                 die("usage: ais --sync --serve [PORT]  |  ais --sync <url> --token TOKEN");
             }

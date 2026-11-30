@@ -424,6 +424,50 @@ wire already emits the detaches in their own run after the deletes. `M|` cannot:
 what the rest of that pass finds. `T|` can, and does (`ais_merge_attach_many`, up to `AIS_ATT_BATCH` = 32 facts per store
 pass): an attach rewrites the record's lines, but only after the pass that resolved the hashes.
 
+## A tag sync
+
+`ais --sync ... --just TAG` and the apps' "Sync one tag" exchange the records
+under one key and nothing else (`feed_export_scoped`, `feed_import_scoped`).
+It is the same merge with most of the stream left out, and it only adds.
+
+The stream holds `B|` bodies of the tag's documents, then one
+`A|<line ts>|TAG|value` per live record that carries TAG undetached, and `M|` for
+its further links. The line names TAG alone: a record's other keys stay home. A
+locked value (`aisc:`) is not sent: the other person could try passphrases
+against the ciphertext at leisure.
+
+| Line | Sent | On receipt |
+|---|---|---|
+| `B|` | the bodies the tag's records point at | written only when an accepted record names it |
+| `A|` | line time, keys = TAG | taken if its keys hold TAG; filed under TAG alone (`ais_merge_put_key`) |
+| `M|` | the tag's records' further links | attached only to a record that carries TAG here |
+| `E|` `C|` `D|` `K|` `T|` | never | dropped |
+| a plain line, an unknown verb | never | dropped |
+
+`ais_merge_put_key` decides one arriving value:
+
+- absent here: a new record under TAG, at the sender's line time, lowered to this
+  clock when it is ahead of it (a future stamp would outrank every later delete);
+- live and already under TAG: nothing is written, the edit time included;
+- live without TAG: TAG goes on as a LOCAL attach, noted in `katt`. Attached at
+  the sender's line time it loses, on this index's other devices, to a detach
+  made in between, and the tag then comes and goes at every round between them;
+- deleted here: the ordinary rule. A copy stamped after the delete brings the
+  record back, under TAG alone; an older copy leaves it deleted.
+
+What a tag sync cannot do, each pinned by a test: delete a record, detach a key,
+edit a value, attach any key but TAG, or add a link to a record outside TAG.
+
+Known and accepted:
+
+- an edit does not cross. A value edited on one side arrives on the other as a
+  second record beside the old text;
+- a key is matched by `key_encode`, so `Shop` and `shop` are one tag and
+  `Рецепт` and `рецепт` are two;
+- a `due:` key is refused as a scope: Done is a detach, and none crosses;
+- after `--compact --forget-deleted` a record deleted here returns at the next
+  tag sync with a peer that still holds it.
+
 ## Migration
 None. v1 (`id`) and v2 (`ts|hash`) tombstones coexist until the next `--compact`, which drops
 the v1 lines (local-only, never exportable), so old indexes keep working without a

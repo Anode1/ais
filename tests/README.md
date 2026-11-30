@@ -15,6 +15,7 @@
 | upgrade from a release | an index a PREVIOUS release made, opened, written and compacted by this build, plus the mixed old/new mesh a staggered rollout creates | `tests/upgrade.sh` (set `AIS_OLD`; SKIPs without it) |
 | cli (cliut) | the real binary: streaming stdin (`-v -`), pipelines, argv, index discovery | `tests/cli.sh` (`make cliut`) |
 | two-way sync (loopback) | two CLI peers on 127.0.0.1: the transport, and a wrong `--token` refused | `tests/sync.sh` |
+| tag sync (loopback) | `--sync --just TAG` between two CLI peers: only the tag's records cross, nothing is deleted, a peer not told the tag fails the handshake, the previous release included (built from its tag, cached under `$TMPDIR`) | `tests/tagsync.sh` |
 | mesh sync (four devices) | the merge across a four-device topology with saves, edits, deletes, detaches and re-attaches between legs | `tests/mesh.sh` |
 | encrypt over a pty | the CLI `-e` prompts end to end over a real pseudo-terminal | `tests/pty/encrypt.sh` |
 | due hint over a pty | the one-line `N due` hint a recall or `--timeline` prints only at a terminal | `tests/pty/due.sh` |

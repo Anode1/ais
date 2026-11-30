@@ -103,6 +103,10 @@ COMMANDS (--word; operands are bare args, values via -v; an ID is the number
   ais --import <url> --token T   pull + merge a peer's --export --serve over the LAN
   ais --sync --serve [PORT]      two-way sync: host one peer; both devices converge in one round
   ais --sync <url> --token T     two-way sync: join a host; both devices converge in one round
+  ais --sync ... --just TAG      the same exchange for the records under ONE tag, on both
+                                 commands: each device gets what the other has under TAG,
+                                 with TAG as its only tag. It only adds: no delete, removed
+                                 tag or edit crosses, and a locked (-e) value stays put
   ais --sync-folder DIR          two-way sync through a shared folder (Syncthing/cloud); no live peer needed
                                  DIR must exist, and a folder synced before must still hold
                                  a bundle: a typo or an unplugged drive fails loudly rather

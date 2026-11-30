@@ -188,6 +188,67 @@ int ais_embed_sync_pull(void *handle, const char *url, const char *token)
 int ais_embed_url_is_local(const char *url)
 { return url == NULL ? -1 : sync_url_is_local(url); }
 
+/* ---- tag sync (embed.h) ---- */
+
+static char *tag_text(int code, const sync_tag_stats *st)
+{
+    char buf[96];
+
+    snprintf(buf, sizeof buf, "%d %ld %ld %ld", code, st->sent, st->arrived, st->tagged);
+    return strdup(buf);
+}
+
+char *ais_embed_tag_count(void *handle, const char *tag)
+{
+    char buf[64];
+    long records = 0, locked = 0;
+
+    if (handle == NULL || tag == NULL || sync_tag_count(handle, tag, &records, &locked) != 0)
+        return NULL;
+    snprintf(buf, sizeof buf, "%ld %ld", records, locked);
+    return strdup(buf);
+}
+
+char *ais_embed_sync_serve_tag(void *handle, int port, const char *token, const char *tag)
+{
+    sync_tag_stats st = { 0, 0, 0 };
+    int r, code;
+
+    if (handle == NULL || token == NULL || tag == NULL || !ais_scope_key_ok(tag))
+        return tag_text(-1, &st);
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
+    r = sync_serve_tag(handle, port, token, tag, 300, &st);   /* 300 s, as embed_serve */
+    if (r == -2)                    code = -3;                /* the port is busy */
+    else if (r == AIS_SYNC_PARTIAL) code = 1;
+    else if (r == AIS_SYNC_AGAIN)   code = 2;
+    else if (r != 0)                code = -2;
+    else                            code = 0;
+    return tag_text(code, &st);
+}
+
+char *ais_embed_sync_pull_tag(void *handle, const char *url, const char *token,
+                              const char *tag)
+{
+    sync_tag_stats st = { 0, 0, 0 };
+    char host[128];
+    int port, r, code;
+
+    if (handle == NULL || url == NULL || token == NULL || tag == NULL ||
+        !ais_scope_key_ok(tag) || sync_parse_url(url, host, sizeof host, &port) != 0)
+        return tag_text(-1, &st);
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
+    r = sync_pull_tag(handle, host, port, token, tag, 10, &st);   /* 10 s, as embed_pull */
+    if (r == AIS_SYNC_PARTIAL)    code = 1;
+    else if (r == AIS_SYNC_AGAIN) code = 2;
+    else if (r != 0)              code = -2;
+    else                          code = 0;
+    return tag_text(code, &st);
+}
+
 static int embed_serve(void *handle, int port, const char *token, int bidir)
 {
     ais *a = handle;

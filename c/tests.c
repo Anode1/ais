@@ -6577,6 +6577,457 @@ static void test_embed_sync_portbusy(void)
 #endif /* AIS_UT_HAVE_CRYPTO */
 
 #ifdef AIS_UT_HAVE_CRYPTO
+/* ---- tag sync (MERGE.md, "A tag sync") ---------------------------------- */
+
+/* A's tag-scoped stream for KEY as text in BUF. */
+static void scoped_text(ais *a, const char *key, char *buf, size_t sz, long *recs, long *locked)
+{
+    FILE *t = tmpfile();
+    size_t n = 0;
+
+    buf[0] = '\0';
+    if (t == NULL)
+        return;
+    feed_export_scoped(a, t, 0, key, recs, locked);
+    rewind(t);
+    n = fread(buf, 1, sz - 1, t);
+    buf[n] = '\0';
+    fclose(t);
+}
+
+/* Does TEXT hold a line that starts with PREFIX? */
+static int has_line(const char *text, const char *prefix)
+{
+    size_t pl = strlen(prefix);
+    const char *p = text;
+
+    while (p != NULL && *p != '\0') {
+        if (strncmp(p, prefix, pl) == 0)
+            return 1;
+        p = strchr(p, '\n');
+        if (p != NULL) p++;
+    }
+    return 0;
+}
+
+/* FROM's whole-index stream merged into TO: one family sync leg. */
+static void ship_all(ais *from, ais *to)
+{
+    FILE *t = tmpfile();
+    if (t == NULL) return;
+    feed_export(from, t);
+    rewind(t);
+    feed_import_from(to, t);
+    fclose(t);
+}
+
+/* Which keys a tag sync may be scoped to. */
+static void test_scope_key_ok(void)
+{
+    CHECK(ais_scope_key_ok("travel") == 1 && ais_scope_key_ok("Рецепт") == 1
+          && ais_scope_key_ok("a:b") == 1, "scope: a plain, a Cyrillic and a colon key pass");
+    CHECK(ais_scope_key_ok("") == 0 && ais_scope_key_ok(NULL) == 0, "scope: empty refused");
+    CHECK(ais_scope_key_ok("two words") == 0 && ais_scope_key_ok("a,b") == 0
+          && ais_scope_key_ok("a|b") == 0 && ais_scope_key_ok("a\tb") == 0,
+          "scope: a blank, comma, bar or tab refused");
+    CHECK(ais_scope_key_ok("-travel") == 0, "scope: a leading '-' refused");
+    CHECK(ais_scope_key_ok("due:2028-11") == 0 && ais_scope_key_ok("DUE:2028") == 0,
+          "scope: a due key refused, in either case");
+}
+
+/* The scoped stream holds the tag's live, undetached, unlocked records with the
+ * tag as their only key, and no verb that deletes, detaches or edits. */
+static void test_scoped_export(void)
+{
+    const char *d = "/tmp/ais_ut_scopex";
+    char buf[8192];
+    long recs = -1, locked = -1;
+    ais A;
+
+    scratch_rm(d);
+    ais_open(&A, d);
+    ais_put(&A, "Shop home", "milk");              /* 1: under the tag, with another key */
+    ais_put(&A, "home", "sofa");                   /* 2: outside it */
+    ais_put(&A, "shop", "detached one");           /* 3: the tag taken off below */
+    ais_update(&A, 3, "-shop other");
+    ais_put(&A, "shop", "aisc:AAAA");              /* 4: locked */
+    ais_put(&A, "shop", "gone");                   /* 5: deleted below */
+    ais_del(&A, 5);
+    ais_put(&A, "shop", "first link");             /* 6: two links */
+    ais_add(&A, 6, "second link");
+    ais_put(&A, "shop extra", "retagged");         /* 7: gains a key later (a T| in a full export) */
+    ais_update(&A, 7, "later");
+
+    scoped_text(&A, "shop", buf, sizeof buf, &recs, &locked);
+    CHECK(recs == 3 && locked == 1, "scoped export: three records, one locked held back");
+    CHECK(strstr(buf, "|shop|milk\n") != NULL, "scoped export: the record, the tag its only key");
+    CHECK(strstr(buf, "home") == NULL && strstr(buf, "extra") == NULL
+          && strstr(buf, "later") == NULL, "scoped export: no other key crosses");
+    CHECK(strstr(buf, "sofa") == NULL, "scoped export: a record outside the tag stays");
+    CHECK(strstr(buf, "detached one") == NULL, "scoped export: a detached tag sends nothing");
+    CHECK(strstr(buf, "aisc:") == NULL, "scoped export: a locked value stays");
+    CHECK(strstr(buf, "gone") == NULL, "scoped export: a deleted record stays");
+    CHECK(has_line(buf, "M|") && strstr(buf, "|second link\n") != NULL,
+          "scoped export: a further link travels as M|");
+    CHECK(!has_line(buf, "D|") && !has_line(buf, "K|") && !has_line(buf, "T|")
+          && !has_line(buf, "E|") && !has_line(buf, "C|"),
+          "scoped export: no delete, detach, attach, edit or raise line");
+    {
+        long n2 = -1;
+        CHECK(sync_tag_count(&A, "SHOP", &n2, NULL) == 0 && n2 == 3,
+              "scoped export: the count matches, the key in any case");
+        CHECK(feed_export_scoped(&A, NULL, 0, "due:2028", NULL, NULL) == -1,
+              "scoped export: a refused scope is -1");
+    }
+    ais_close(&A);
+    scratch_rm(d);
+}
+
+/* Only the documents under the tag send their bodies. */
+static void test_scoped_export_docs(void)
+{
+    const char *d = "/tmp/ais_ut_scoped";
+    char buf[8192];
+    const char *p;
+    int n = 0;
+    ais A;
+
+    scratch_rm(d);
+    ais_open(&A, d);
+    ais_doc_put(&A, "shop", "list one\nlist two\n", 18);
+    ais_doc_put(&A, "diary", "private text\n", 13);
+    scoped_text(&A, "shop", buf, sizeof buf, NULL, NULL);
+    for (p = buf; (p = strstr(p, "B|blobs/")) != NULL; p++)
+        n++;
+    CHECK(n == 1, "scoped export: one body, the tag's own");
+    CHECK(strstr(buf, "list two") != NULL && strstr(buf, "private text") == NULL,
+          "scoped export: the other document's text stays");
+    ais_close(&A);
+    scratch_rm(d);
+}
+
+/* A scoped import takes A| lines under the tag and M| lines to a record under
+ * it, and nothing else: no delete, detach, edit or foreign key gets through. */
+static void test_scoped_import_refuses(void)
+{
+    const char *d = "/tmp/ais_ut_scopei";
+    char hk[17], hp[17];
+    long made = -1, gained = -1, idk, idp;
+    FILE *t;
+    ais B;
+
+    scratch_rm(d);
+    ais_open(&B, d);
+    idk = ais_put_at(&B, "family", "keep me", "2020-01-01T00:00:00Z");
+    idp = ais_put_at(&B, "bank", "pin 1234", "2020-01-01T00:00:00Z");
+    content_hash("keep me", hk);
+    content_hash("pin 1234", hp);
+
+    t = tmpfile();
+    fprintf(t, "D|2030-01-01T00:00:00Z|%s\n", hk);
+    fprintf(t, "K|2030-01-01T00:00:00Z|%s|family\n", hk);
+    fprintf(t, "E|2030-01-01T00:00:00Z|%s|pin 9999\n", hp);
+    fprintf(t, "T|2030-01-01T00:00:00Z|%s|evil\n", hk);
+    fprintf(t, "M|2021-01-01T00:00:00Z|%s|http://attached.example\n", hk);
+    fprintf(t, "A|2021-01-01T00:00:00Z|other|not under the tag\n");
+    fprintf(t, "plain -v a plain line\n");
+    fprintf(t, "A|2021-01-01T00:00:00Z|shop sneaky|ok value\n");
+    fprintf(t, "A|2021-01-01T00:00:00Z|shop|aisc:AAAA\n");
+    fprintf(t, "A|2021-01-01T00:00:00Z|shop|blobs/ghost.txt\n");
+    fprintf(t, "A|not-a-time|shop|bad stamp\n");
+    rewind(t);
+    CHECK(feed_import_scoped(&B, t, "shop", NULL, NULL, &made, &gained) == 0,
+          "scoped import: runs");
+    fclose(t);
+
+    CHECK(made == 1 && gained == 0, "scoped import: one record made");
+    CHECK(value_present(&B, "keep me") == 1, "scoped import: a D| deleted nothing");
+    CHECK(key_has_id(&B, "family", idk) == 1, "scoped import: a K| detached nothing");
+    CHECK(value_present(&B, "pin 1234") == 1 && value_present(&B, "pin 9999") == 0,
+          "scoped import: an E| edited nothing");
+    CHECK(key_has_id(&B, "evil", idk) == 0, "scoped import: a T| attached nothing");
+    CHECK(value_present(&B, "http://attached.example") == 0,
+          "scoped import: an M| to a record outside the tag is refused");
+    CHECK(value_present(&B, "not under the tag") == 0, "scoped import: an A| without the tag is dropped");
+    CHECK(value_present(&B, "a plain line") == 0, "scoped import: a plain line is dropped");
+    {
+        long idv = 0;
+        CHECK(store_find_value(&B, "ok value", &idv) == 1 && key_has_id(&B, "shop", idv) == 1
+              && key_has_id(&B, "sneaky", idv) == 0,
+              "scoped import: the record lands under the tag alone");
+    }
+    CHECK(value_present(&B, "aisc:AAAA") == 0, "scoped import: a locked value is refused");
+    CHECK(value_present(&B, "blobs/ghost.txt") == 0,
+          "scoped import: a document with no body in the payload is refused");
+    CHECK(value_present(&B, "bad stamp") == 0, "scoped import: a bad timestamp is refused");
+    CHECK(key_has_id(&B, "bank", idp) == 1, "scoped import: the other record is as it was");
+    ais_close(&B);
+    scratch_rm(d);
+}
+
+/* ais_merge_put_key on a value this index holds: it gains the tag and keeps
+ * everything else; a second call changes nothing; a time ahead of the clock is
+ * lowered to it. */
+static void test_merge_put_key(void)
+{
+    const char *d = "/tmp/ais_ut_putkey";
+    char all[8192];
+    long id, id2 = 0;
+    FILE *t;
+    size_t n;
+    ais B;
+
+    scratch_rm(d);
+    ais_open(&B, d);
+    id = ais_put_at(&B, "kitchen", "milk", "2020-01-01T00:00:00Z");
+    CHECK(ais_merge_put_key(&B, "shop", "milk", "2021-01-01T00:00:00Z") == 1,
+          "put_key: a held value gains the tag -> 1");
+    CHECK(store_find_value(&B, "milk", &id2) == 1 && id2 == id, "put_key: the same record");
+    CHECK(key_has_id(&B, "shop", id) == 1 && key_has_id(&B, "kitchen", id) == 1,
+          "put_key: it keeps its own key");
+    CHECK(ais_merge_put_key(&B, "SHOP", "milk", "2022-01-01T00:00:00Z") == 0,
+          "put_key: already under the tag -> 0");
+    CHECK(ais_merge_put_key(&B, "shop", "from the future", "2099-01-01T00:00:00Z") == 2,
+          "put_key: a new value -> 2");
+    CHECK(ais_merge_put_key(&B, "two words", "x", "2021-01-01T00:00:00Z") == -1
+          && ais_merge_put_key(&B, "shop", "x", "yesterday") == -1,
+          "put_key: a bad key or time is -1");
+
+    t = tmpfile();
+    feed_export(&B, t);
+    rewind(t);
+    n = fread(all, 1, sizeof all - 1, t);
+    all[n] = '\0';
+    fclose(t);
+    CHECK(strstr(all, "2099") == NULL, "put_key: a future time is lowered to the clock");
+    CHECK(has_line(all, "T|") && strstr(all, "|shop\n") != NULL,
+          "put_key: the attach is noted, so it travels as T|");
+    ais_close(&B);
+    scratch_rm(d);
+}
+
+/* A record deleted here: a copy stamped before the delete leaves it deleted, a
+ * copy stamped after brings it back under the tag alone. */
+static void test_merge_put_key_tomb(void)
+{
+    const char *d = "/tmp/ais_ut_putkeyt";
+    char h[17];
+    long id;
+    ais B;
+
+    scratch_rm(d);
+    ais_open(&B, d);
+    id = ais_put_at(&B, "old", "bread", "2000-01-01T00:00:00Z");
+    content_hash("bread", h);
+    ais_merge_del(&B, h, "2010-01-01T00:00:00Z");
+    CHECK(value_present(&B, "bread") == 0, "put_key tomb: deleted to start with");
+    CHECK(ais_merge_put_key(&B, "shop", "bread", "2005-01-01T00:00:00Z") == 0
+          && value_present(&B, "bread") == 0, "put_key tomb: an older copy leaves it deleted");
+    ais_compact(&B);
+    CHECK(ais_merge_put_key(&B, "shop", "bread", "2005-01-01T00:00:00Z") == 0
+          && value_present(&B, "bread") == 0, "put_key tomb: and after compaction too");
+    CHECK(ais_merge_put_key(&B, "shop", "bread", "2015-01-01T00:00:00Z") > 0
+          && value_present(&B, "bread") == 1, "put_key tomb: a later copy brings it back");
+    {
+        long now_id = 0;
+        store_find_value(&B, "bread", &now_id);
+        CHECK(key_has_id(&B, "shop", now_id) == 1 && key_has_id(&B, "old", now_id) == 0,
+              "put_key tomb: back under the tag alone");
+    }
+    (void)id;
+    ais_close(&B);
+    scratch_rm(d);
+}
+
+/* The tag must not come and go. A and B share a record; B takes the tag off
+ * and they sync. A friend's tag sync then puts the tag on at A. Two more
+ * family rounds: the tag is on at both, and stays. */
+static void test_tag_sync_no_flap(void)
+{
+    const char *da = "/tmp/ais_ut_flapA", *db = "/tmp/ais_ut_flapB";
+    long ida = 0, idb = 0;
+    ais A, B;
+
+    scratch_rm(da);
+    scratch_rm(db);
+    ais_open(&A, da);
+    ais_open(&B, db);
+    ais_put_at(&A, "shop home", "milk", "2020-01-01T00:00:00Z");
+    ship_all(&A, &B);
+    store_find_value(&A, "milk", &ida);
+    store_find_value(&B, "milk", &idb);
+    ais_update(&B, idb, "-shop");
+    ship_all(&B, &A);
+    CHECK(key_has_id(&A, "shop", ida) == 0, "no flap: the removal reached A");
+    sleep(1);                                    /* an attach must be strictly later than the detach */
+    CHECK(ais_merge_put_key(&A, "shop", "milk", "2021-01-01T00:00:00Z") == 1,
+          "no flap: the friend's copy puts the tag on at A");
+    ship_all(&A, &B);
+    ship_all(&B, &A);
+    CHECK(key_has_id(&A, "shop", ida) == 1 && key_has_id(&B, "shop", idb) == 1,
+          "no flap: after one family round the tag is on at both");
+    ship_all(&A, &B);
+    ship_all(&B, &A);
+    CHECK(key_has_id(&A, "shop", ida) == 1 && key_has_id(&B, "shop", idb) == 1,
+          "no flap: and after a second");
+    ais_close(&A);
+    ais_close(&B);
+    scratch_rm(da);
+    scratch_rm(db);
+}
+
+/* One tag sync over the socket. A hosts "shop". A whole-index joiner and a
+ * joiner naming another tag both fail the handshake and move nothing; the
+ * joiner naming "shop" converges: links, a document and counts included, other
+ * keys and other records staying where they were. A second round moves nothing. */
+static void test_tag_sync_socket(void)
+{
+    const char *da = "/tmp/ais_ut_tagA", *db = "/tmp/ais_ut_tagB";
+    const char *tok = "0123456789abcdef0123456789abcdef";
+    const int port = 47163;
+    sync_tag_stats st;
+    pid_t pid;
+    int round;
+
+    scratch_rm(da);
+    scratch_rm(db);
+    { ais A; ais_open(&A, da);
+      ais_put(&A, "shop home", "milk");
+      ais_put(&A, "shop", "first link");
+      ais_add(&A, 2, "second link");
+      ais_doc_put(&A, "shop", "list one\nlist two\n", 18);
+      ais_put(&A, "diary", "private to A");
+      ais_put(&A, "shop", "aisc:AAAA");
+      ais_close(&A); }
+    { ais B; ais_open(&B, db);
+      ais_put(&B, "shop mine", "bread");
+      ais_put(&B, "kitchen", "milk");
+      ais_put(&B, "bank", "private to B");
+      ais_close(&B); }
+
+    for (round = 0; round < 2; round++) {
+        pid = fork();
+        if (pid == 0) {
+            ais cA; ais_open(&cA, da);
+            sync_tag_stats hs;
+            int rc = sync_serve_tag(&cA, port + round, tok, "shop", 8, &hs);
+            ais_close(&cA);
+            _exit(rc == 0 ? (int)(hs.sent * 10 + hs.arrived) : 99);
+        }
+        { ais B; ais_open(&B, db);
+          if (round == 0) {
+              CHECK(sync_pull(&B, "127.0.0.1", port, tok, 5, 1) != 0,
+                    "tag sync: a whole-index joiner fails the handshake");
+              CHECK(value_present(&B, "first link") == 0, "tag sync: and received nothing");
+              CHECK(sync_pull_tag(&B, "127.0.0.1", port, tok, "diary", 5, &st) != 0,
+                    "tag sync: a joiner naming another tag fails too");
+          }
+          CHECK(sync_pull_tag(&B, "127.0.0.1", port + round, tok, "Shop", 5, &st) == 0,
+                "tag sync: the joiner naming the tag converges");
+          if (round == 0) {
+              long id = 0, idm = 0;
+              CHECK(st.sent == 1 && st.arrived == 2 && st.tagged == 1,
+                    "tag sync: joiner counts: 1 sent, 2 new, 1 gained the tag");
+              CHECK(store_find_value(&B, "first link", &id) == 1
+                    && store_find_value(&B, "second link", &idm) == 1 && id == idm,
+                    "tag sync: both links arrived on one record");
+              CHECK(store_find_value(&B, "milk", &id) == 1 && key_has_id(&B, "shop", id) == 1
+                    && key_has_id(&B, "kitchen", id) == 1 && key_has_id(&B, "home", id) == 0,
+                    "tag sync: a held value gained the tag, kept its key, got no other");
+              CHECK(value_present(&B, "private to A") == 0 && value_present(&B, "aisc:AAAA") == 0,
+                    "tag sync: A's other record and its locked one stayed");
+          } else {
+              CHECK(st.arrived == 0 && st.tagged == 0, "tag sync: a second round brings nothing new");
+          }
+          ais_close(&B); }
+        {
+            int status = 0;
+            waitpid(pid, &status, 0);
+            if (round == 0)
+                CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 31,
+                      "tag sync: host counts: 3 sent, 1 arrived");
+            else
+                CHECK(WIFEXITED(status) && WEXITSTATUS(status) != 99,
+                      "tag sync: the second round completes on the host");
+        }
+    }
+    { ais A; ais_open(&A, da);
+      long id = 0;
+      char buf[8192];
+      CHECK(store_find_value(&A, "bread", &id) == 1 && key_has_id(&A, "shop", id) == 1
+            && key_has_id(&A, "mine", id) == 0, "tag sync: B's record reached A under the tag alone");
+      CHECK(value_present(&A, "private to B") == 0, "tag sync: B's other record stayed");
+      scoped_text(&A, "shop", buf, sizeof buf, NULL, NULL);
+      CHECK(strstr(buf, "list two") != NULL, "tag sync: A still holds its document");
+      ais_close(&A); }
+    { ais B; ais_open(&B, db);
+      char buf[8192];
+      const char *p;
+      int n = 0;
+      scoped_text(&B, "shop", buf, sizeof buf, NULL, NULL);
+      for (p = buf; (p = strstr(p, "B|blobs/")) != NULL; p++)
+          n++;
+      CHECK(n == 1 && strstr(buf, "list two") != NULL,
+            "tag sync: the document's body is on B, once after two rounds");
+      ais_close(&B); }
+    scratch_rm(da);
+    scratch_rm(db);
+}
+
+/* The app's seam for a tag sync: the count, and one host/join round whose
+ * results come back as text. */
+static void test_embed_tag_sync(void)
+{
+    const char *da = "/tmp/ais_ut_etagA", *db = "/tmp/ais_ut_etagB";
+    const char *tok = "0123456789abcdef0123456789abcdef";
+    char url[64];
+    const int port = 47167;
+    pid_t pid;
+    void *h;
+    char *r;
+
+    scratch_rm(da);
+    scratch_rm(db);
+    { ais A; ais_open(&A, da);
+      ais_put(&A, "shop", "milk"); ais_put(&A, "shop", "aisc:AAAA"); ais_put(&A, "x", "other");
+      ais_close(&A); }
+    { ais B; ais_open(&B, db); ais_put(&B, "shop", "bread"); ais_close(&B); }
+
+    h = ais_embed_open(da);
+    r = ais_embed_tag_count(h, "shop");
+    CHECK(r != NULL && strcmp(r, "1 1") == 0, "embed tag: count is \"records locked\"");
+    ais_embed_free(r);
+    CHECK(ais_embed_tag_count(h, "due:2028") == NULL && ais_embed_tag_count(h, "a b") == NULL,
+          "embed tag: a refused tag counts as NULL");
+    r = ais_embed_sync_pull_tag(h, "http://", tok, "shop");
+    CHECK(r != NULL && strncmp(r, "-1 ", 3) == 0, "embed tag: a bad address is code -1");
+    ais_embed_free(r);
+    ais_embed_close(h);
+
+    pid = fork();
+    if (pid == 0) {
+        void *ha = ais_embed_open(da);
+        char *hr = ais_embed_sync_serve_tag(ha, port, tok, "shop");
+        int good = (hr != NULL && strcmp(hr, "0 1 1 0") == 0);
+        ais_embed_free(hr);
+        ais_embed_close(ha);
+        _exit(good ? 0 : 1);
+    }
+    h = ais_embed_open(db);
+    snprintf(url, sizeof url, "http://127.0.0.1:%d", port);
+    r = ais_embed_sync_pull_tag(h, url, tok, "shop");
+    CHECK(r != NULL && strcmp(r, "0 1 1 0") == 0, "embed tag: the joiner reports \"0 1 1 0\"");
+    ais_embed_free(r);
+    ais_embed_close(h);
+    {
+        int status = 0;
+        waitpid(pid, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "embed tag: and the host the same");
+    }
+    scratch_rm(da);
+    scratch_rm(db);
+}
+
 /* The symmetric exchange (sync_serve/sync_pull with bidir=1): after ONE
  * connection both sides hold the union, converging with no sender/receiver role.
  * A has X, B has Y; after the exchange each has both. */
@@ -8423,6 +8874,15 @@ int main(void)
     test_embed_sync();
     printf("sync exchange (symmetric bidir, both converge):\n");
     test_sync_exchange();
+    test_scope_key_ok();
+    test_scoped_export();
+    test_scoped_export_docs();
+    test_scoped_import_refuses();
+    test_merge_put_key();
+    test_merge_put_key_tomb();
+    test_tag_sync_no_flap();
+    test_tag_sync_socket();
+    test_embed_tag_sync();
     printf("sync transport (doc blob carry + dedup + version guard):\n");
     test_sync_blob();
     printf("embed sync (FFI bidir, one-tap converge):\n");

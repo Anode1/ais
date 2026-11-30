@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "feed.h"
+#include "key.h"           /* key_encode: the tag a tag sync is keyed to */
 #include "sync.h"
 #include "log.h"           /* debug(): the -d trace */
 
@@ -259,10 +260,10 @@ int sync_export_sealed(ais *a, const char *token, uint8_t **out, size_t *out_len
  * private copy that used to live here disagreed with feed.c's, and its renames
  * chained: a value rewritten X -> X-1 could be rewritten again by a later pair
  * into X-1-1, leaving a record pointing at a body it was never exported with. */
-static int import_one_blob(const char *dir, const char *relpath,
-                           const uint8_t *data, size_t dlen, ais_blobmap *m)
+static int place_blob(const char *dir, const char *relpath,
+                      const uint8_t *data, size_t dlen, char *outrel, size_t outsz)
 {
-    char blobsdir[AIS_PATH_MAX], tmp[AIS_PATH_MAX], outrel[AIS_PATH_MAX];
+    char blobsdir[AIS_PATH_MAX], tmp[AIS_PATH_MAX];
     FILE *f;
 
     if (snprintf(blobsdir, sizeof blobsdir, "%s/blobs", dir) >= (int)sizeof blobsdir)
@@ -281,10 +282,20 @@ static int import_one_blob(const char *dir, const char *relpath,
     }
     /* RELPATH is the peer's, so it is attacker data; ais_doc_blob_place refuses
      * anything ais_blob_rel_ok rejects, and TMP is named here, not by the peer. */
-    if (ais_doc_blob_place(dir, relpath, tmp, outrel, sizeof outrel) != 0) {
+    if (ais_doc_blob_place(dir, relpath, tmp, outrel, outsz) != 0) {
         unlink(tmp);
         return -1;
     }
+    return 0;
+}
+
+static int import_one_blob(const char *dir, const char *relpath,
+                           const uint8_t *data, size_t dlen, ais_blobmap *m)
+{
+    char outrel[AIS_PATH_MAX];
+
+    if (place_blob(dir, relpath, data, dlen, outrel, sizeof outrel) != 0)
+        return -1;
     if (strcmp(outrel, relpath) != 0)
         return ais_blobmap_add(m, relpath, outrel);
     return 0;
@@ -401,6 +412,204 @@ int sync_import_sealed(ais *a, const char *token, const uint8_t *sealed, size_t 
     return ret;
 }
 
+/* ----- a tag sync's payload (SYNC_PROTOCOL.md, "Tag sync") -----
+ * The same container as the whole-index bundle: the version byte, the B|
+ * bodies, the record lines. What differs is what goes in (feed_export_scoped)
+ * and what is taken out (feed_import_scoped), and the key it is sealed under. */
+
+int sync_tag_token(const char *token, const char *tag, char *out, size_t outsz)
+{
+    static const char hex[] = "0123456789abcdef";
+    char enc[AIS_KEY_MAX];
+    uint8_t k[32];
+    int i;
+
+    if (token == NULL || out == NULL || outsz < 65 || !ais_scope_key_ok(tag) ||
+        key_encode(tag, enc, sizeof enc) != 0)
+        return -1;
+    aisc_subkey((const uint8_t *)token, strlen(token), "ais-sync-tag-v1",
+                (const uint8_t *)enc, strlen(enc), k);
+    for (i = 0; i < 32; i++) {
+        out[2 * i]     = hex[k[i] >> 4];
+        out[2 * i + 1] = hex[k[i] & 15];
+    }
+    out[64] = '\0';
+    aisc_wipe(k, sizeof k);
+    return 0;
+}
+
+int sync_tag_count(ais *a, const char *tag, long *records, long *locked)
+{
+    return (a == NULL) ? -1 : feed_export_scoped(a, NULL, 0, tag, records, locked);
+}
+
+static int export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_len,
+                            long *records)
+{
+    char *buf = NULL;
+    size_t blen = 0;
+    FILE *ms;
+    uint8_t ver = AIS_SYNC_PROTO;
+
+    ms = bufstream_open(&buf, &blen);
+    if (ms == NULL)
+        return -1;
+    if (fwrite(&ver, 1, 1, ms) != 1 ||
+        feed_export_scoped(a, ms, AIS_SYNC_MAX_BLOB, tag, records, NULL) != 0) {
+        fclose(ms);
+        free(buf);
+        return -1;
+    }
+    if (bufstream_close(ms, &buf, &blen) != 0) { free(buf); return -1; }
+    if (blen > AIS_SYNC_MAX_BLOB) {
+        fprintf(stderr, "sync: the tag is too large (%zu bytes > %lu-byte cap)\n",
+                blen, (unsigned long)AIS_SYNC_MAX_BLOB);
+        free(buf);
+        return -1;
+    }
+    *out = (uint8_t *)buf;
+    *out_len = blen;
+    return 0;
+}
+
+/* The bodies a tag payload carried, located and NOT yet written: one is placed
+ * only when a record the import accepts points at it, so a peer cannot leave
+ * files here that nothing refers to. */
+struct tagblob { const char *rel; size_t rellen; const uint8_t *data; size_t size; char *placed; };
+struct tagblobs { const char *dir; struct tagblob *b; int n, cap; };
+
+static int tagblob_take(void *ctx, const char *rel, char *outrel, size_t outsz)
+{
+    struct tagblobs *T = ctx;
+    size_t rl = strlen(rel);
+    int i;
+
+    for (i = 0; i < T->n; i++) {
+        struct tagblob *b = &T->b[i];
+        if (b->rellen != rl || memcmp(b->rel, rel, rl) != 0)
+            continue;
+        if (b->placed == NULL) {
+            char now[AIS_PATH_MAX];
+            if (place_blob(T->dir, rel, b->data, b->size, now, sizeof now) != 0)
+                return -1;
+            b->placed = strdup(now);
+            if (b->placed == NULL)
+                return -1;
+        }
+        return (snprintf(outrel, outsz, "%s", b->placed) < (int)outsz) ? 0 : -1;
+    }
+    return -1;                                  /* the payload held no such body */
+}
+
+static int import_plain_tag(ais *a, const char *tag, const uint8_t *data, size_t len,
+                            long *created, long *tagged)
+{
+    struct tagblobs T = { NULL, NULL, 0, 0 };
+    size_t off = 1;
+    char *rectext = NULL;
+    FILE *mf;
+    int ret = -1, i;
+
+    if (len < 1 || data[0] != AIS_SYNC_PROTO)
+        return -2;
+    T.dir = a->dir;
+    while (off < len) {                         /* the B| section, as sync_import_plain reads it */
+        const uint8_t *line = data + off, *nl, *bar;
+        size_t linelen;
+        long size;
+        char num[24];
+
+        if (!(len - off >= 2 && line[0] == 'B' && line[1] == '|'))
+            break;
+        nl = memchr(line, '\n', len - off);
+        if (nl == NULL) goto done;
+        linelen = (size_t)(nl - line);
+        bar = memchr(line + 2, '|', linelen - 2);
+        if (bar == NULL || memchr(bar + 1, '|', (size_t)(nl - bar - 1)) != NULL) goto done;
+        if ((size_t)(nl - bar - 1) >= sizeof num || (size_t)(bar - (line + 2)) >= AIS_PATH_MAX)
+            goto done;
+        memcpy(num, bar + 1, (size_t)(nl - bar - 1));
+        num[nl - bar - 1] = '\0';
+        size = atol(num);
+        if (size < 0) goto done;
+        off += linelen + 1;
+        if ((size_t)size > len - off) goto done;
+        if (T.n == T.cap) {
+            int cap = T.cap ? T.cap * 2 : 16;
+            void *p = realloc(T.b, (size_t)cap * sizeof *T.b);
+            if (p == NULL) goto done;
+            T.b = p;
+            T.cap = cap;
+        }
+        T.b[T.n].rel = (const char *)line + 2;
+        T.b[T.n].rellen = (size_t)(bar - (line + 2));
+        T.b[T.n].data = data + off;
+        T.b[T.n].size = (size_t)size;
+        T.b[T.n].placed = NULL;
+        T.n++;
+        off += (size_t)size;
+    }
+    rectext = malloc(len - off + 1);
+    if (rectext == NULL) goto done;
+    memcpy(rectext, data + off, len - off);
+    rectext[len - off] = '\0';
+    mf = strstream_open(rectext, strlen(rectext));
+    if (mf == NULL) goto done;
+    ret = feed_import_scoped(a, mf, tag, tagblob_take, &T, created, tagged);
+    fclose(mf);
+
+done:
+    for (i = 0; i < T.n; i++)
+        free(T.b[i].placed);
+    free(T.b);
+    free(rectext);
+    return ret;
+}
+
+/* Seal and unseal for either scope: TAG NULL is the whole index. In a tag sync
+ * TOKEN is already the derived one (sync_tag_token). */
+static int export_sealed_x(ais *a, const char *token, const char *tag,
+                           uint8_t **out, size_t *out_len, long *records)
+{
+    uint8_t *buf = NULL;
+    size_t blen = 0;
+    uint8_t kseal[32];
+    int rc;
+
+    if (tag == NULL)
+        return sync_export_sealed(a, token, out, out_len);
+    if (export_plain_tag(a, tag, &buf, &blen, records) != 0)
+        return -1;
+    aisc_subkey((const uint8_t *)token, strlen(token), "ais-sync-seal-v1", NULL, 0, kseal);
+    rc = aisc_seal_key(kseal, buf, blen, out, out_len);
+    aisc_wipe(kseal, sizeof kseal);
+    if (blen)
+        aisc_wipe(buf, blen);
+    free(buf);
+    return (rc == AISC_OK) ? 0 : -1;
+}
+
+static int import_sealed_x(ais *a, const char *token, const char *tag,
+                           const uint8_t *sealed, size_t len, long *created, long *tagged)
+{
+    uint8_t *plain = NULL;
+    size_t plen = 0;
+    uint8_t kseal[32];
+    int rc, ret;
+
+    if (tag == NULL)
+        return sync_import_sealed(a, token, sealed, len);
+    aisc_subkey((const uint8_t *)token, strlen(token), "ais-sync-seal-v1", NULL, 0, kseal);
+    rc = aisc_unseal_key(kseal, sealed, len, &plain, &plen);
+    aisc_wipe(kseal, sizeof kseal);
+    if (rc != AISC_OK)
+        return -1;
+    ret = import_plain_tag(a, tag, plain, plen, created, tagged);
+    aisc_wipe(plain, plen);
+    free(plain);
+    return ret;
+}
+
 /* ----- the socket layer: move the sealed blob between two devices on the LAN ----- */
 
 static int write_all(int fd, const void *buf, size_t n) {
@@ -500,7 +709,10 @@ static int connect_bounded(int fd, const struct sockaddr *sa, socklen_t len, int
     return set_blocking(fd, 1);
 }
 
-int sync_serve(ais *a, int port, const char *token, int timeout_s, int bidir) {
+/* The host side for either scope. TAG NULL is the whole index; otherwise TOKEN
+ * is the derived one, only the tag's records go out and only they are taken in. */
+static int serve_core(ais *a, int port, const char *token, int timeout_s, int bidir,
+                      const char *tag, sync_tag_stats *st) {
     int srv, cli = -1, rc = -1, one = 1;
     long survivals0;
     struct sockaddr_in addr;
@@ -571,7 +783,7 @@ int sync_serve(ais *a, int port, const char *token, int timeout_s, int bidir) {
         }
     }
 
-    if (sync_export_sealed(a, token, &blob, &blen) != 0) goto done;
+    if (export_sealed_x(a, token, tag, &blob, &blen, st ? &st->sent : NULL) != 0) goto done;
     lenbuf[0] = (unsigned char)(blen >> 24);
     lenbuf[1] = (unsigned char)(blen >> 16);
     lenbuf[2] = (unsigned char)(blen >> 8);
@@ -595,7 +807,9 @@ int sync_serve(ais *a, int port, const char *token, int timeout_s, int bidir) {
                 if (rblen > 0 && rblen <= AIS_SYNC_MAX_BLOB) {
                     rblob = malloc(rblen);
                     if (rblob && read_all(cli, rblob, rblen) == 0
-                        && sync_import_sealed(a, token, rblob, rblen) == 0)
+                        && import_sealed_x(a, token, tag, rblob, rblen,
+                                           st ? &st->arrived : NULL,
+                                           st ? &st->tagged : NULL) == 0)
                         rc = 0;
                 }
             }
@@ -617,8 +831,28 @@ done:
     return rc;
 }
 
-int sync_pull(ais *a, const char *host, int port, const char *token, int timeout_s, int bidir) {
+int sync_serve(ais *a, int port, const char *token, int timeout_s, int bidir) {
+    return serve_core(a, port, token, timeout_s, bidir, NULL, NULL);
+}
+
+int sync_serve_tag(ais *a, int port, const char *token, const char *tag, int timeout_s,
+                   sync_tag_stats *st) {
+    char tt[65];
+    int rc;
+
+    if (st != NULL) st->sent = st->arrived = st->tagged = 0;
+    if (a == NULL || sync_tag_token(token, tag, tt, sizeof tt) != 0)
+        return -1;
+    rc = serve_core(a, port, tt, timeout_s, 1, tag, st);
+    aisc_wipe(tt, sizeof tt);
+    return rc;
+}
+
+static int pull_core(ais *a, const char *host, int port, const char *token, int timeout_s,
+                     int bidir, const char *tag, sync_tag_stats *st) {
     int fd, rc = -1, attempt;
+    uint8_t *mine = NULL;
+    size_t mlen = 0;
     struct sockaddr_in addr;
     unsigned char lenbuf[4];
     uint8_t challenge[24], proof[32];
@@ -687,7 +921,15 @@ int sync_pull(ais *a, const char *host, int port, const char *token, int timeout
     if (!blob) goto done;
     if (read_all(fd, blob, blen) != 0) goto done;
 
-    rc = sync_import_sealed(a, token, blob, blen);
+    /* A tag sync builds what it sends BEFORE it merges: the count the user
+     * agreed to stays true, and a host cannot file a value it guessed under
+     * the tag here and have this device send that record back. */
+    if (tag != NULL && bidir &&
+        export_sealed_x(a, token, tag, &mine, &mlen, st ? &st->sent : NULL) != 0)
+        goto done;
+
+    rc = import_sealed_x(a, token, tag, blob, blen,
+                         st ? &st->arrived : NULL, st ? &st->tagged : NULL);
 
     if (rc == 0 && bidir) {
         /* symmetric exchange: seal and send our own stream back so the peer
@@ -695,10 +937,8 @@ int sync_pull(ais *a, const char *host, int port, const char *token, int timeout
          * re-merges idempotently. The local merge above has ALREADY succeeded, so
          * a failure from here is partial, not total: this device has the peer's
          * records and keeps them. */
-        uint8_t *mine = NULL;
-        size_t mlen = 0;
         rc = AIS_SYNC_PARTIAL;
-        if (sync_export_sealed(a, token, &mine, &mlen) == 0 && mlen > 0) {
+        if ((mine != NULL || sync_export_sealed(a, token, &mine, &mlen) == 0) && mlen > 0) {
             unsigned char slen[4];
             slen[0] = (unsigned char)(mlen >> 24);
             slen[1] = (unsigned char)(mlen >> 16);
@@ -707,14 +947,31 @@ int sync_pull(ais *a, const char *host, int port, const char *token, int timeout
             if (write_all(fd, slen, 4) == 0 && write_all(fd, mine, mlen) == 0)
                 rc = 0;
         }
-        if (mine) { aisc_wipe(mine, mlen); free(mine); }
     }
 
 done:
     aisc_wipe(challenge, sizeof challenge);
     aisc_wipe(proof, sizeof proof);
+    if (mine) { aisc_wipe(mine, mlen); free(mine); }
     if (blob) free(blob);
     SOCK_CLOSE(fd);
+    return rc;
+}
+
+int sync_pull(ais *a, const char *host, int port, const char *token, int timeout_s, int bidir) {
+    return pull_core(a, host, port, token, timeout_s, bidir, NULL, NULL);
+}
+
+int sync_pull_tag(ais *a, const char *host, int port, const char *token, const char *tag,
+                  int timeout_s, sync_tag_stats *st) {
+    char tt[65];
+    int rc;
+
+    if (st != NULL) st->sent = st->arrived = st->tagged = 0;
+    if (a == NULL || host == NULL || sync_tag_token(token, tag, tt, sizeof tt) != 0)
+        return -1;
+    rc = pull_core(a, host, port, tt, timeout_s, 1, tag, st);
+    aisc_wipe(tt, sizeof tt);
     return rc;
 }
 
@@ -743,11 +1000,16 @@ static int sync_local_ip(char *buf, size_t n) {
  * leaves no TIME_WAIT behind, so the listener that follows binds the same port. */
 static int port_free(int port) {
     struct sockaddr_in addr;
-    int s, ok;
+    int s, ok, one = 1;
 
     net_init();
     s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return 0;
+    /* The listener's own option. Without it this probe is stricter than the
+     * bind it stands in for: a connection the last host closed (a mistyped
+     * token is closed from the host's end) lingers in TIME_WAIT, and hosting
+     * again within the minute was refused as "port in use" with nothing on it. */
+    setsockopt(s, SOL_SOCKET, AIS_SO_REUSE, (const char *)&one, sizeof one);
     memset(&addr, 0, sizeof addr);
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -757,8 +1019,14 @@ static int port_free(int port) {
     return ok;
 }
 
-int sync_serve_lan(ais *a, int port, int timeout_s, int bidir) {
+static int serve_lan_core(ais *a, int port, int timeout_s, int bidir, const char *tag) {
     char token[33], ip[64];
+    sync_tag_stats st = { 0, 0, 0 };
+
+    if (tag != NULL && !ais_scope_key_ok(tag)) {
+        fprintf(stderr, "sync: --just takes one tag (no blank or comma, not a due: tag)\n");
+        return -1;
+    }
 
 #ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);                  /* a peer that vanishes mid-write must not kill us */
@@ -778,12 +1046,16 @@ int sync_serve_lan(ais *a, int port, int timeout_s, int bidir) {
     }
 
     printf("AIS LAN sync: serving one peer for up to %ds. On the other device run:\n\n", timeout_s);
-    printf("    ais %s http://%s:%d --token %s\n\n",
-           bidir ? "--sync" : "--import", ip, port, token);
+    if (tag != NULL)
+        printf("    ais --sync http://%s:%d --token %s --just %s\n\n", ip, port, token, tag);
+    else
+        printf("    ais %s http://%s:%d --token %s\n\n",
+               bidir ? "--sync" : "--import", ip, port, token);
     fflush(stdout);
 
     {
-        int rc = sync_serve(a, port, token, timeout_s, bidir);
+        int rc = (tag != NULL) ? sync_serve_tag(a, port, token, tag, timeout_s, &st)
+                               : sync_serve(a, port, token, timeout_s, bidir);
         if (rc == AIS_SYNC_PARTIAL) {
             /* The peer HAS our records -- our stream went out and it merged --
              * we just never got its half back. */
@@ -805,15 +1077,35 @@ int sync_serve_lan(ais *a, int port, int timeout_s, int bidir) {
             return -1;
         }
     }
+    aisc_wipe(token, sizeof token);
+    if (tag != NULL) {
+        printf("sync: tag %s: %ld sent, %ld arrived, %ld already here gained the tag. Nothing was deleted.\n",
+               tag, st.sent, st.arrived, st.tagged);
+        return 0;
+    }
     sync_mark_peered(a);
     printf("sync: a peer pulled and merged successfully.\n");
-    aisc_wipe(token, sizeof token);
     return 0;
 }
 
-int sync_pull_url(ais *a, const char *url, const char *token, int timeout_s, int bidir) {
+int sync_serve_lan(ais *a, int port, int timeout_s, int bidir) {
+    return serve_lan_core(a, port, timeout_s, bidir, NULL);
+}
+
+int sync_serve_lan_tag(ais *a, int port, int timeout_s, const char *tag) {
+    return (tag == NULL) ? -1 : serve_lan_core(a, port, timeout_s, 1, tag);
+}
+
+static int pull_url_core(ais *a, const char *url, const char *token, int timeout_s,
+                         int bidir, const char *tag) {
     char host[128];
     int port;
+    sync_tag_stats st = { 0, 0, 0 };
+
+    if (tag != NULL && !ais_scope_key_ok(tag)) {
+        fprintf(stderr, "sync: --just takes one tag (no blank or comma, not a due: tag)\n");
+        return -1;
+    }
 
 #ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);
@@ -827,7 +1119,8 @@ int sync_pull_url(ais *a, const char *url, const char *token, int timeout_s, int
         return -1;
     }
     {
-        int rc = sync_pull(a, host, port, token, timeout_s, bidir);
+        int rc = (tag != NULL) ? sync_pull_tag(a, host, port, token, tag, timeout_s, &st)
+                               : sync_pull(a, host, port, token, timeout_s, bidir);
         if (rc == -2) {                        /* version byte mismatch: loud, actionable */
             fprintf(stderr, "sync: the other device runs a different AIS version -- update both.\n");
             return -1;
@@ -841,14 +1134,28 @@ int sync_pull_url(ais *a, const char *url, const char *token, int timeout_s, int
             return 1;
         }
         if (rc != 0) {
-            fprintf(stderr, "sync: exchange with %s:%d failed (wrong token, timeout, or no server there)\n",
-                    host, port);
+            fprintf(stderr, "sync: exchange with %s:%d failed (wrong token, timeout, or no server there%s)\n",
+                    host, port, tag ? ", or the host is not syncing this tag" : "");
             return -1;
         }
+    }
+    if (tag != NULL) {
+        printf("sync: tag %s: %ld sent, %ld arrived, %ld already here gained the tag. Nothing was deleted.\n",
+               tag, st.sent, st.arrived, st.tagged);
+        return 0;
     }
     sync_mark_peered(a);
     printf("sync: %s %s:%d\n", bidir ? "converged with" : "merged from", host, port);
     return 0;
+}
+
+int sync_pull_url(ais *a, const char *url, const char *token, int timeout_s, int bidir) {
+    return pull_url_core(a, url, token, timeout_s, bidir, NULL);
+}
+
+int sync_pull_url_tag(ais *a, const char *url, const char *token, int timeout_s,
+                      const char *tag) {
+    return (tag == NULL) ? -1 : pull_url_core(a, url, token, timeout_s, 1, tag);
 }
 
 /* ===== folder auto-sync: a framed plaintext bundle per device in a shared folder,
@@ -1308,6 +1615,28 @@ int sync_serve_lan(ais *a, int port, int timeout_s, int bidir)
 int sync_pull_url(ais *a, const char *url, const char *token, int timeout_s, int bidir)
 {
     (void)a; (void)url; (void)token; (void)timeout_s; (void)bidir;
+    fprintf(stderr, "sync: this build lacks LAN sync support (needs the crypto module)\n");
+    return -1;
+}
+int sync_tag_token(const char *token, const char *tag, char *out, size_t outsz)
+{ (void)token; (void)tag; (void)out; (void)outsz; return -1; }
+int sync_tag_count(ais *a, const char *tag, long *records, long *locked)
+{ (void)a; (void)tag; (void)records; (void)locked; return -1; }
+int sync_serve_tag(ais *a, int port, const char *token, const char *tag, int timeout_s,
+                   sync_tag_stats *st)
+{ (void)a; (void)port; (void)token; (void)tag; (void)timeout_s; (void)st; return -1; }
+int sync_pull_tag(ais *a, const char *host, int port, const char *token, const char *tag,
+                  int timeout_s, sync_tag_stats *st)
+{ (void)a; (void)host; (void)port; (void)token; (void)tag; (void)timeout_s; (void)st; return -1; }
+int sync_serve_lan_tag(ais *a, int port, int timeout_s, const char *tag)
+{
+    (void)a; (void)port; (void)timeout_s; (void)tag;
+    fprintf(stderr, "sync: this build lacks LAN sync support (needs the crypto module)\n");
+    return -1;
+}
+int sync_pull_url_tag(ais *a, const char *url, const char *token, int timeout_s, const char *tag)
+{
+    (void)a; (void)url; (void)token; (void)timeout_s; (void)tag;
     fprintf(stderr, "sync: this build lacks LAN sync support (needs the crypto module)\n");
     return -1;
 }

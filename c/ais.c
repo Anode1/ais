@@ -561,6 +561,107 @@ long ais_put(ais *a, const char *keys, const char *value)
     return ais_put_at(a, keys, value, NULL);
 }
 
+/* Does record ID carry the key whose key_encode form is ENC, with no detach
+ * masking it? A detached key stays in the store line until compaction, under
+ * ktomb. 1 yes, 0 no, -1 on error. */
+static int record_has_key(ais *a, long id, const char *enc)
+{
+    struct add_lookup L;
+    char *tok, *save;
+
+    L.id = id;
+    if (seek_record(a, &L) != 0)
+        return -1;
+    if (!L.found)
+        return 0;
+    for (tok = strtok_r(L.keys, " \t", &save); tok != NULL; tok = strtok_r(NULL, " \t", &save)) {
+        char e[AIS_KEY_MAX];
+        if (key_encode(tok, e, sizeof e) != 0 || strcmp(e, enc) != 0)
+            continue;
+        return (ktomb_contains(a, id, tok) == 1) ? 0 : 1;
+    }
+    return 0;
+}
+
+/* Is KEY one key a tag sync may be scoped to? See ais.h. */
+int ais_scope_key_ok(const char *key)
+{
+    char enc[AIS_KEY_MAX];
+    size_t n;
+
+    if (key == NULL || key[0] == '\0' || key[0] == '-')
+        return 0;
+    n = strlen(key);
+    if (n > AIS_KEY_NAME_MAX || strpbrk(key, " \t\r\n,|") != NULL)
+        return 0;
+    if (key_encode(key, enc, sizeof enc) != 0)
+        return 0;
+    return strncmp(enc, "due:", 4) != 0;
+}
+
+/* See ais.h. */
+int ais_merge_put_key(ais *a, const char *key, const char *value, const char *ts)
+{
+    char enc[AIS_KEY_MAX], now[AIS_TS_MAX];
+    long id = 0, rc;
+    int found, out = -1;
+
+    if (a == NULL || value == NULL || value[0] == '\0' || ts == NULL)
+        return -1;
+    if (!ais_scope_key_ok(key) || key_encode(key, enc, sizeof enc) != 0)
+        return -1;
+    if (!store_looks_like_ts(ts))
+        return -1;
+    /* A time ahead of this clock would outrank every later delete of the record,
+     * here and on each device this index syncs with. */
+    store_now(now, sizeof now);
+    if (now[0] != '\0' && strcmp(ts, now) > 0)
+        ts = now;
+
+    a->put_created = 0;
+    if (store_wlock(a) != 0)
+        return -1;
+    if (store_load_next_id(a) != 0) {
+        store_wunlock(a);
+        return -1;
+    }
+    found = store_find_value(a, value, &id);
+    if (found < 0)
+        goto done;
+    if (found && tomb_contains(a, id) != 1) {
+        /* Live here. Already under KEY: nothing is touched, edit time included.
+         * Otherwise the key goes on as a LOCAL attach (NULL times): it is noted
+         * in katt and travels to this index's other devices as T|. Attached at
+         * the sender's line time it would lose there to a detach made in
+         * between, and the tag would come and go at every round. */
+        int has = record_has_key(a, id, enc);
+        if (has < 0)
+            goto done;
+        if (has) {
+            out = 0;
+            goto done;
+        }
+        rc = ais_put_at_k_resolved(a, key, value, NULL, NULL, id);
+        out = (rc > 0) ? 1 : -1;
+        goto done;
+    }
+    /* Absent, or deleted here: the ordinary merge rule, a copy stamped after
+     * the delete brings the record back and an older one leaves it deleted. */
+    rc = ais_put_at_k_resolved(a, key, value, ts, ts, found ? id : 0);
+    if (rc <= 0)
+        goto done;
+    if (a->put_created)
+        out = 2;
+    else if (found)
+        out = (tomb_contains(a, id) == 1) ? 0 : 1;
+    else
+        out = 0;                         /* a compacted tombstone held */
+
+done:
+    store_wunlock(a);
+    return out;
+}
+
 /* Rewrite the keys field of every line belonging to one id (a multi-line record
  * repeats the same keys on each line). The keys field is authoritative: a key
  * posted only to idx/ is dropped when compaction rebuilds idx/ from the store, so
@@ -1531,7 +1632,8 @@ static int mdel_seek(long id, const char *ts, const char *keys, const char *valu
 /* The import side of the M| verb. Each value is its own store line, so without M|
  * a plain export emits each as its own A| and every restore SPLITS one record
  * into several. */
-int ais_merge_addval(ais *a, const char *hash, const char *value, const char *ts)
+static int merge_addval(ais *a, const char *hash, const char *value, const char *ts,
+                        const char *need_enc)
 {
     struct mdel_ctx M;
 
@@ -1546,6 +1648,8 @@ int ais_merge_addval(ais *a, const char *hash, const char *value, const char *ts
         return 0;                       /* no such record here: nothing to do */
     if (tomb_contains(a, M.id) == 1)
         return 0;                       /* deleted here: do not resurrect via a link */
+    if (need_enc != NULL && record_has_key(a, M.id, need_enc) != 1)
+        return 0;                       /* a tag sync: the record is outside the tag */
     {
         /* ais_add appends unconditionally, and folder sync re-imports the same
          * bundle every pass, so this guard is what makes a replay idempotent. */
@@ -1554,6 +1658,22 @@ int ais_merge_addval(ais *a, const char *hash, const char *value, const char *ts
             return 0;                   /* this index already holds that value */
     }
     return (add_link(a, M.id, value, 0, ts) == 0) ? 0 : -1;   /* an import does not stamp */
+}
+
+int ais_merge_addval(ais *a, const char *hash, const char *value, const char *ts)
+{
+    return merge_addval(a, hash, value, ts, NULL);
+}
+
+/* See ais.h. */
+int ais_merge_addval_key(ais *a, const char *hash, const char *value, const char *ts,
+                         const char *key)
+{
+    char enc[AIS_KEY_MAX];
+
+    if (!ais_scope_key_ok(key) || key_encode(key, enc, sizeof enc) != 0)
+        return -1;
+    return merge_addval(a, hash, value, ts, enc);
 }
 
 /* One delete fact against the local record it named: the last-write-wins decision,

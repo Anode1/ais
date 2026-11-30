@@ -95,6 +95,11 @@ Reuses the existing dump/import vocabulary. The only new verb is `--export`; the
     ais --import < file
         Local: stdin, unchanged surface, same merge path as the remote case.
 
+    ais --sync --serve [PORT] --just TAG
+    ais --sync <url> --token TOK --just TAG
+        The two-way exchange for the records under TAG only (see "Tag sync").
+        Prints `sync: tag TAG: N sent, M arrived, K already here gained the tag.`
+
 `--import` is merge-aware for both sources (stdin / URL); any operand is a peer address,
 `host[:port]` with or without `http(s)://` (`sync_parse_url`), never a file name. The only remote-only flag is `--token`
 (auth only). Phone GUI: scan the QR to fill url+token, one tap to import.
@@ -229,6 +234,35 @@ joining a host outside the private networks: `sync_url_is_local` (sync.h) answer
 `POST /api/sync/join` answers `not local` until the page resends with `?far=1`.
 The check reads the address as text and resolves nothing. The CLI does not ask:
 its address is typed by the person running it.
+
+## Tag sync
+
+`--sync` for the records under one key: `ais --sync --serve --just TAG` on the
+host, `ais --sync <url> --token T --just TAG` on the joiner, and "Sync one tag"
+in the apps. Always two-way. What the stream holds and how it merges is in
+`MERGE.md`, "A tag sync"; this is the transport.
+
+- **The token both sides run under is derived from the tag**:
+  `hex(BLAKE2b-keyed(token, "ais-sync-tag-v1" || key_encode(TAG)))`
+  (`sync_tag_token`). The proof and the seal key both follow from it. A peer that
+  was not told the same tag cannot complete the handshake: a whole-index joiner
+  against a tag host, a tag joiner against a whole-index host, a joiner naming
+  another tag, and every ais released before the feature all stop at the proof,
+  with only the challenge on the wire. This matters because each side sends its
+  stream unconditionally once the proof passes; a flag in the payload would
+  arrive after the whole index had left.
+- The wire, the container (version byte, `B|` section, record lines) and the
+  seal are those of `--sync`.
+- **The joiner builds what it sends before it merges what it received.** The
+  count the user agreed to stays true, and a host cannot file a value it guessed
+  under the tag on the joiner and get that record sent back.
+- A document body is written only when a record accepted from the same payload
+  names it, so a peer cannot leave unreferenced files behind.
+- A tag sync does not mark the index as synced with a peer (`sync_mark_peered`):
+  it is no backup of anything.
+
+`tests/tagsync.sh` runs the mismatches against the previous release, built from
+its tag, in both roles.
 
 ## Implementation notes (as built)
 - New file `sync.c` (+ `sync.h`), gated on the crypto module; a build without it gets inert

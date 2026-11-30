@@ -52,6 +52,30 @@ void feed_export(ais *a, FILE *out);
  * continues; returns 0. */
 int  feed_export_capped(ais *a, FILE *out, size_t blob_cap);
 
+/* A tag sync's stream (MERGE.md, "A tag sync"): the live records carrying KEY,
+ * undetached, each as `A|<line ts>|KEY|value` with KEY as its only key, their
+ * further links as M|, and before them the B| bodies of the documents among
+ * them. No E|, D|, K|, T| or C| line, and no locked value (`aisc:`). OUT NULL
+ * counts without writing. *RECORDS gets the records written and *LOCKED those
+ * held back as locked; either may be NULL. BLOB_CAP as in feed_export_capped.
+ * 0, or -1 on an I/O error or a KEY ais_scope_key_ok refuses. */
+int  feed_export_scoped(ais *a, FILE *out, size_t blob_cap, const char *key,
+                        long *records, long *locked);
+
+/* Hands feed_import_scoped the body of an arriving document: place the one the
+ * payload carried as REL ("blobs/NAME") and write the name it now has here to
+ * OUTREL. Non-zero when the payload held no such body. */
+typedef int (*feed_blob_take)(void *ctx, const char *rel, char *outrel, size_t outsz);
+
+/* Merge a tag sync's stream: an A| line whose keys hold KEY is filed under KEY
+ * alone (ais_merge_put_key), an M| line goes to a record that carries KEY here
+ * (ais_merge_addval_key), and every other line is dropped, as is a locked value
+ * and a document whose body TAKE cannot supply (TAKE NULL: every document).
+ * *CREATED gets the new records and *TAGGED the existing ones that gained KEY or
+ * came back; either may be NULL. 0, or -1 on bad arguments. */
+int  feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
+                        void *take_ctx, long *created, long *tagged);
+
 /* Like feed_import, but confirm each record first: show "keys | value" and read
  * a [y/N] answer from the terminal (/dev/tty, or $AIS_TTY for scripting/tests).
  * Only y/Y takes the record; N -- the default, including a bare Enter -- skips.

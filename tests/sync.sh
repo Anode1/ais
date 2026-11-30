@@ -107,6 +107,10 @@ if [ -n "$TOK" ]; then
         wait "$host_pid" 2>/dev/null; host_pid=
         after=$("$AIS" -f "$W/b" --dump 2>/dev/null | grep -c .)
         okeq "idempotent: a second round adds nothing" "$before" "$after"
+    else
+        # Not a skip: this branch went unrun for as long as a second host on the
+        # same port was refused, and nothing said so.
+        fail=$((fail+1)); echo "  FAIL idempotent: the second host did not start: $(cat "$W/host.log")"
     fi
 fi
 
@@ -129,6 +133,8 @@ if [ -n "$sid" ]; then
         ok  "set: the peer received the edited value"   "from-b-edited" "$got"
         no  "set: and dropped the old one"               "|http://from-b$" "$got"
         okeq "set: one record on the peer, not two"      "1" "$(printf '%s\n' "$got" | grep -c .)"
+    else
+        fail=$((fail+1)); echo "  FAIL set: the third host did not start: $(cat "$W/host.log")"
     fi
 fi
 

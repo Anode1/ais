@@ -446,6 +446,19 @@ with blobs included, unlike the one-shot
 .B \-\-export \-\-serve
 copy.
 .TP
+.BI \-\-just " TAG"
+With
+.BR \-\-sync ,
+on the host and on the joiner alike: exchange only the records under TAG. Each
+device receives what the other has under TAG, with TAG as its only tag. It only
+adds: no delete, removed tag or edit crosses, a record's other tags stay where
+they are, and a value locked with
+.B \-e
+is not sent. Both devices must name the same tag, or the exchange stops before
+anything is sent. A
+.B due:
+tag is refused.
+.TP
 .B \-\-sync-folder \fIFOLDER\fR
 Sync through a shared FOLDER instead of a live connection. One import+export pass: merge every
 peer bundle already in FOLDER, then (re)write this device's own bundle
