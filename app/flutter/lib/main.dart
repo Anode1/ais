@@ -5549,13 +5549,15 @@ class _SyncWaitDialogState extends State<_SyncWaitDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        scrollable: true, // a small screen or large text: the QR and code scroll
         title: Text(widget.title),
         // Bound the width: QrImageView is a CustomPaint with no intrinsic size,
         // so an unbounded-width AlertDialog content collapses it and the whole
-        // card never paints.
+        // card never paints. The scroll view (a small screen, large text) sits
+        // inside that width: AlertDialog's own scrollable asks the QR for an
+        // intrinsic size, which its LayoutBuilder refuses, and nothing paints.
         content: SizedBox(
           width: 260,
+          child: SingleChildScrollView(
           child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -5626,7 +5628,7 @@ class _SyncWaitDialogState extends State<_SyncWaitDialog> {
                       ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
             ],
           ],
-        )),
+        ))),
         actions: [
           // "Hide", not "Cancel": an in-flight network sync cannot be safely
           // aborted mid-merge, so this only dismisses the dialog; the sync keeps
@@ -5638,6 +5640,21 @@ class _SyncWaitDialogState extends State<_SyncWaitDialog> {
         ],
       );
 }
+
+/// The waiting dialog of a host, for a widget test: the class is private and
+/// only a sync that holds the engine opens it.
+@visibleForTesting
+Widget syncWaitDialogForTest({required String qrData, required String command}) =>
+    _SyncWaitDialog(
+        title: 'Show a code',
+        qrData: qrData,
+        commandLabel: 'Or type the address and code on the other device:',
+        command: command,
+        intro: 'On your OTHER device: point its camera at this code.',
+        lead: 'Only the items tagged trip. Nothing is deleted.',
+        waiting: 'Waiting for the other device...',
+        note: 'Keep AIS open until the other device has joined.',
+        done: Completer<int>().future);
 
 // One action on a whole set inside its Undo window: Remove tag, Rename tag,
 // Delete all these items.

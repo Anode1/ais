@@ -62,6 +62,7 @@ layer fail_gui  "windows installer"     sh "$root/tests/gui/windows-installer.sh
 layer fail_gui  "flutter app"           sh "$root/tests/gui/flutter.sh"
 layer fail_gui  "flutter sync ui"       sh "$root/tests/gui/flutter-sync.sh"
 layer fail_gui  "flutter add/edit/delete" sh "$root/tests/gui/flutter-crud-android.sh"
+layer fail_gui  "flutter sets (android)"  sh "$root/tests/gui/flutter-sets-android.sh"
 # Two more Gradle builds and a pass under ARM translation: run when asked
 # (AIS_UT_ANDROID32=1, which the release gate sets) or when the FFI seam differs
 # from the last tag. tests/ffi-abi.sh guards the binding on every run.

@@ -106,6 +106,28 @@ tap_text() {
     return 1
 }
 
+# tap_more_of NEEDLE [tries] -- the row menu of the row carrying NEEDLE: the
+# "More" node whose middle lies inside that row. The first "More" on screen
+# belongs to whatever heads the list, and on a device holding an elapsed due
+# record that is the Due group: this layer once edited and deleted that row.
+tap_more_of() {
+    needle=$1; tries=${2:-6}; i=0
+    while [ $i -lt "$tries" ]; do
+        xml=$(ui_dump)
+        row=$(node_bounds "$xml" "content-desc=\"$needle")
+        if [ -n "$row" ]; then
+            set -- $row
+            b=$(printf '%s' "$xml" | tr '<' '\n' | grep -F 'content-desc="More"' |
+                grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' |
+                sed 's/bounds="\[//; s/\]\[/ /; s/\]"//; s/,/ /g' |
+                awk -v y1="$2" -v y2="$4" '{ m = ($2 + $4) / 2; if (m > y1 && m < y2) { print; exit } }')
+            if [ -n "$b" ]; then tap_bounds "$b"; return 0; fi
+        fi
+        i=$((i + 1)); sleep 2
+    done
+    return 1
+}
+
 # tap_field N -- tap the Nth text field of whatever is on screen
 tap_field() {
     b=$(nth_field_bounds "$(ui_dump)" "$1" || true)
@@ -202,7 +224,7 @@ store | grep "$MARK" | grep -q "$TAG1" && ok "add: with the tag that was typed" 
 # --- UPDATE (tags) -----------------------------------------------------------
 ui_dump | grep -qF "$MARK" && ok "add: and the app shows it in the list" \
                            || bad "add: it is in the index but not on screen"
-tap_text 'More' 6 || { echo "  FAIL no row menu"; exit 1; }
+tap_more_of "$MARK" || { echo "  FAIL no row menu"; exit 1; }
 sleep 2
 tap_text 'Edit tags' 5 || { echo "  FAIL no 'Edit tags' action"; exit 1; }
 sleep 3
@@ -222,7 +244,7 @@ store | grep "$MARK" | grep -q "$TAG1" && ok "update: and the old tag survived i
 # told by the time the app is out of the foreground: a delete that waited for
 # something else to flush it came back on the next launch.
 tomb_before=$(tomb | grep -c . || true)
-tap_text 'More' 6 || { echo "  FAIL no row menu for delete"; exit 1; }
+tap_more_of "$MARK" || { echo "  FAIL no row menu for delete"; exit 1; }
 sleep 2
 tap_text 'Delete' 5 || { echo "  FAIL no Delete action"; exit 1; }
 sleep 1
@@ -246,6 +268,10 @@ ui_dump | grep -q "$MARK" && bad "delete: the record is back after a restart" \
 # key due:2020, seen after a relaunch, cleared with Done: the key is detached
 # when the Undo window lapses, and the group stays gone after a restart.
 DUE="DUE-$$"
+# A device that already holds an elapsed due record shows the group whatever
+# this run does, so the two checks that the group is GONE are not made there.
+other_due=
+ui_dump | grep -q 'content-desc="Due"' && { other_due=1; echo "  note: the device has a due record of its own; the group's leaving is not checked"; }
 tap_text 'Add something' 3 || tap_text 'Add' 5 || { echo "  FAIL no Add control for the due record"; exit 1; }
 sleep 3
 type_into 1 "$DUE" || { echo "  FAIL could not type the due record"; exit 1; }
@@ -269,24 +295,27 @@ done
                || bad "due: no Due group on screen"
 "$ADB" exec-out screencap -p > "${AIS_DUE_SHOT:-$work/due.png}" 2>/dev/null || true
 
-# The group is first in the list, so the first row menu on screen is its row's.
-tap_text 'More' 6 || { echo "  FAIL no row menu on the due row"; exit 1; }
+tap_more_of "$DUE" || { echo "  FAIL no row menu on the due row"; exit 1; }
 sleep 2
 tap_text 'Done' 5 || { echo "  FAIL no Done action"; exit 1; }
 sleep 1
-ui_dump | grep -q 'content-desc="Due"' && bad "due: the row did not leave the group at once" \
-                                || ok "due: Done took the row out of the group at once"
+if [ -z "$other_due" ]; then
+    ui_dump | grep -q 'content-desc="Due"' && bad "due: the row did not leave the group at once" \
+                                    || ok "due: Done took the row out of the group at once"
+fi
 sleep 6                                   # past the 4.5s Undo window: the detach is sent
 ktomb | grep -q "due:2020" && ok "due: the detach reached the index (ktomb)" \
                            || bad "due: nothing in ktomb (the armed Done was lost)"
 "$ADB" shell am force-stop "$PKG" >/dev/null 2>&1 || true
 "$ADB" shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 10
-ui_dump | grep -q 'content-desc="Due"' && bad "due: the group is back after a restart (the detach never reached the index)" \
-                                || ok "due: and it stays gone after a restart"
+if [ -z "$other_due" ]; then
+    ui_dump | grep -q 'content-desc="Due"' && bad "due: the group is back after a restart (the detach never reached the index)" \
+                                    || ok "due: and it stays gone after a restart"
+fi
 
 # Leave the device as found: the due record is this run's, delete it as above.
-tap_text 'More' 6 || { echo "  FAIL no row menu to delete the due record"; exit 1; }
+tap_more_of "$DUE" || { echo "  FAIL no row menu to delete the due record"; exit 1; }
 sleep 2
 tap_text 'Delete' 5 || { echo "  FAIL no Delete action for the due record"; exit 1; }
 sleep 1
