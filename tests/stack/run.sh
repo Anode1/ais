@@ -104,7 +104,7 @@ check() {                       # check <mode> <label> <limit-KB>
     fi
 }
 
-# Measured floors today: 224 / 288 / 352 / 340 / 340 / 160 / 144 KB (a CSV and an HTML
+# Measured floors today: 224 / 288 / 352 / 340 / 340 / 160 / 144 KB, and 320 for the tag sync below (a CSV and an HTML
 # alike, since each parser's frame is gone before the store pass runs). Each
 # limit is one 64 KB step above its floor, exactly one AIS_LINE_MAX buffer of
 # room, so re-adding a line-sized buffer to any of these paths trips it, which
@@ -116,5 +116,45 @@ check links     "import a links CSV"       404   # the app's Import bookmarks (f
 check linkshtml "import a bookmarks HTML"  404   # the same path, the HTML parser (floor 340)
 check due       "the due rows (Recent on open)" 224   # readdir + ais_get + a seek per row (floor 160)
 check tags      "tag completions (a keystroke)" 208   # shard readdir + tomb set + top-N (floor 144)
+
+# Sync one tag, joining. It needs a live host, so it is set up here and not in
+# check(): a CLI host on the seeded index (40 records under alpha), and a joiner
+# index that takes every branch of ais_merge_put_key: a value it already has
+# under the tag, one it has under another tag, one it deleted, and the rest new.
+tagsync() {                     # tagsync <limit-KB> ; 0 = fits
+    limit=$1; idx="$work/idx.tagsync"; port=$((18900 + $$ % 500))
+    rm -rf "$idx"
+    "$root/c/ais" -f "$idx" --init >/dev/null
+    "$root/c/ais" -f "$idx" -v "http://x/2" alpha >/dev/null
+    "$root/c/ais" -f "$idx" -v "http://x/3" elsewhere >/dev/null
+    "$root/c/ais" -f "$idx" -v "http://x/4" alpha >/dev/null
+    "$root/c/ais" -f "$idx" --del 3 -y >/dev/null
+    "$root/c/ais" -f "$idx" -v "mine only" alpha >/dev/null
+    : > "$work/host.log"
+    "$root/c/ais" -f "$src" --sync --serve "$port" --just alpha >"$work/host.log" 2>&1 &
+    hpid=$!
+    tok=; i=0
+    while [ $i -lt 40 ] && [ -z "$tok" ]; do
+        tok=$(grep -oE 'token [0-9a-f]{32}' "$work/host.log" 2>/dev/null | awk '{print $2}')
+        [ -n "$tok" ] || sleep 0.25
+        i=$((i + 1))
+    done
+    r=1
+    [ -n "$tok" ] && "$bin" "$limit" "$idx" "http://127.0.0.1:$port $tok" tagsync >/dev/null 2>&1 && r=0
+    kill "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null
+    return $r
+}
+if [ -n "${AIS_STACK_PROBE:-}" ]; then      # print the floor, for setting the limit below
+    for kb in 128 160 192 224 256 288 320 352 384 416; do
+        if tagsync $kb; then echo "  tagsync floor: ${kb}KB"; break; fi
+    done
+fi
+if tagsync 384; then                        # (floor 320)
+    echo "  ok   sync one tag (joining) fits 384KB (budget ${BUDGET_KB}KB)"
+else
+    echo "  FAIL sync one tag (joining) needs more than 384KB of stack"
+    echo "       or its host did not start: $(cat "$work/host.log" 2>/dev/null | head -2)"
+    rc=1
+fi
 
 exit $rc

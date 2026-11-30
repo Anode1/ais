@@ -57,6 +57,17 @@ static void *work(void *unused)
         /* the app's links import: a bookmarks HTML or a links CSV, parsed in
          * its own frame, then the batched store pass. */
         g_rc = (ais_embed_import_links(h, g_folder, NULL, 0) <= 0) ? 6 : 0;
+    } else if (strcmp(g_mode, "tagsync") == 0) {
+        /* the app's Sync one tag, joining: the scoped export of what this index
+         * holds under the tag, then the scoped import, record by record, through
+         * ais_merge_put_key. The argument is "URL TOKEN" of a host the script
+         * started on the tag "alpha". */
+        char url[128], token[80];
+        char *r = NULL;
+        if (sscanf(g_folder, "%127s %79s", url, token) == 2)
+            r = ais_embed_sync_pull_tag(h, url, token, "alpha");
+        g_rc = (r != NULL && r[0] == '0' && r[1] == ' ') ? 0 : 9;
+        ais_embed_free(r);
     } else {
         /* store: the primary save. "resurrect" is the same call against an index
          * whose record is tombstoned, which takes the longer branch. */
@@ -73,7 +84,7 @@ int main(int argc, char **argv)
     size_t kb;
 
     if (argc < 5) {
-        fprintf(stderr, "usage: %s KB INDEX FOLDER|LINKS store|resurrect|folder|links|due|tags\n", argv[0]);
+        fprintf(stderr, "usage: %s KB INDEX FOLDER|LINKS store|resurrect|folder|links|due|tags|tagsync\n", argv[0]);
         return 2;
     }
     kb = (size_t)atol(argv[1]);
