@@ -261,6 +261,14 @@ fi
 
 # Join: a malformed address is rejected as "bad url" (no network touched).
 ok "join (bad url)" "bad url" "$(printf 'notaurl' | curl -s -X POST --data-binary @- "$B/api/sync/join")"
+# Join: an address outside the private networks is answered "not local" with
+# nothing sent; ?far=1 (the page, after asking) goes on to connect.
+ok "join (public address) asks first" "not local" \
+   "$(printf 'http://203.0.113.5:8766\nt' | curl -s -X POST --data-binary @- "$B/api/sync/join")"
+ok "join (public name) asks first" "not local" \
+   "$(printf 'http://example.invalid:8766\nt' | curl -s -X POST --data-binary @- "$B/api/sync/join")"
+ok "join (far=1) goes on to connect" "could not connect" \
+   "$(printf 'http://example.invalid:8766\nt' | curl -s -X POST --data-binary @- "$B/api/sync/join?far=1")"
 
 # Host: fork a child that serves one peer; the route returns "http://ip:port" and
 # a 32-hex token at once, never blocking the single-threaded HTTP loop. Port 8766

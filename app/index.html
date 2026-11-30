@@ -1488,12 +1488,19 @@ function syncJoinPane() {
   $('syncpick').style.display = 'none'; $('syncfile').style.display = 'none';
   $('syncjoin').hidden = false; $('joinstatus').textContent = ''; $('jaddr').focus();
 }
-async function syncJoinGo() {
+// far === 1 is the second call, after the user agreed to an address outside the
+// private networks (the click passes an event, which is not 1)
+async function syncJoinGo(far) {
   var url = $('jaddr').value.trim(), tok = $('jtok').value.trim();
   if (!url || !tok) { $('joinstatus').textContent = 'Enter an address and a code.'; return; }
   $('joinstatus').textContent = 'Syncing...';
-  var r = await fetch('/api/sync/join', { method:'POST', body: url + '\n' + tok });
+  var r = await fetch('/api/sync/join' + (far === 1 ? '?far=1' : ''), { method:'POST', body: url + '\n' + tok });
   var s = (await r.text()).trim();
+  if (s == 'not local') {
+    $('joinstatus').textContent = '';
+    if (confirm(url + ' is not an address on a home or office network. Syncing sends everything you saved to that computer.\n\nSync anyway?')) return syncJoinGo(1);
+    return;
+  }
   if (s == 'merged') {
     $('joinstatus').textContent = 'Synced. Both devices now have the same items.';
     setView(view);

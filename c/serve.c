@@ -1020,10 +1020,14 @@ static const char PAGE[] =
 "var t=$('toast');t.firstChild.textContent=msg;$('toastundo').hidden=true;t.hidden=false;"
 "if(syncFldTimer)clearTimeout(syncFldTimer);"
 "syncFldTimer=setTimeout(function(){syncFldTimer=null;t.hidden=true;$('toastundo').hidden=false},6000)}"
-"async function syncJoinGo(){var url=$('jaddr').value.trim(),tok=$('jtok').value.trim();"
+/* far===1 is the second call, after the user agreed to an address outside the
+ * private networks (the click passes an event, which is not 1) */
+"async function syncJoinGo(far){var url=$('jaddr').value.trim(),tok=$('jtok').value.trim();"
 "if(!url||!tok){$('joinstatus').textContent='Enter an address and a code.';return}"
 "$('joinstatus').textContent='Syncing...';"
-"var r=await fetch('/api/sync/join',{method:'POST',body:url+'\\n'+tok});var s=(await r.text()).trim();"
+"var r=await fetch('/api/sync/join'+(far===1?'?far=1':''),{method:'POST',body:url+'\\n'+tok});var s=(await r.text()).trim();"
+"if(s=='not local'){$('joinstatus').textContent='';"
+"if(confirm(url+' is not an address on a home or office network. Syncing sends everything you saved to that computer.\\n\\nSync anyway?'))return syncJoinGo(1);return}"
 "if(s=='merged'){$('joinstatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
 "else if(s=='half'){$('joinstatus').textContent='Half done. Nothing was lost. Sync again to finish.';setView(view)}"
 "else if(s=='bad url')$('joinstatus').textContent='That address looks wrong. Use http://host:port.';"
@@ -1761,8 +1765,9 @@ static void sync_status(int fd)
 
 /* Join: pull + merge from a peer's URL with its token (bidir, so the host also
  * converges). Reply "merged" / "half" / "bad url" / "could not connect or wrong
- * token". */
-static void sync_join(ais *a, char *body, int fd)
+ * token", or "not local" with nothing sent when the host is outside the private
+ * networks and BEYOND is not set. */
+static void sync_join(ais *a, char *body, int fd, int beyond)
 {
     char host[128], *tok;
     int port, rc;
@@ -1782,6 +1787,13 @@ static void sync_join(ais *a, char *body, int fd)
     if (sync_parse_url(body, host, sizeof host, &port) != 0) {
         send_head(fd, "text/plain");
         write_all(fd, "bad url\n", 8);
+        return;
+    }
+    /* A join sends the whole index to the host named. One outside the private
+     * networks is refused until the page has asked and resends with ?far=1. */
+    if (!beyond && sync_url_is_local(body) == 0) {
+        send_head(fd, "text/plain");
+        write_all(fd, "not local\n", 10);
         return;
     }
     rc = sync_pull(a, host, port, tok, 10, SERVE_SYNC_BIDIR);   /* 10s LAN timeout */
@@ -1831,6 +1843,8 @@ static void handle(ais *a, int fd)
     int enc = 0;                          /* ?enc=1 -> encrypt the value before storing */
 #ifdef SERVE_HAVE_SYNC
     int force = 0;                        /* ?force=1 -> accept a remembered folder gone empty */
+    int beyond = 0;                       /* ?far=1 -> join a host outside the private networks
+                                           * (`far` is a macro in the Windows headers) */
 #endif
     int forget = 0;                       /* ?forget=1 -> compaction also drops the
                                            * tombstone hashes (see /api/compact)   */
@@ -2010,6 +2024,8 @@ static void handle(ais *a, int fd)
 #ifdef SERVE_HAVE_SYNC
         } else if (strncmp(query, "force=", 6) == 0) {
             force = (query[6] == '1');       /* sync a remembered folder that is now empty */
+        } else if (strncmp(query, "far=", 4) == 0) {
+            beyond = (query[4] == '1');      /* join a host outside the private networks */
 #endif
         } else if (strncmp(query, "id=", 3) == 0) {
             reqid = strtol(query + 3, NULL, 10);
@@ -2390,7 +2406,7 @@ static void handle(ais *a, int fd)
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/sync/status") == 0) {
         sync_status(fd);                       /* poll: waiting / synced / half / again / timeout */
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/sync/join") == 0) {
-        sync_join(a, body, fd);                /* pull + merge from a host's url+token */
+        sync_join(a, body, fd, beyond);        /* pull + merge from a host's url+token */
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/export-bundle") == 0) {
         /* Download the WHOLE index as one plaintext .aisb bundle (no passphrase):
          * carry it by Drive / USB / email and Import it elsewhere. Same format the

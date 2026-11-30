@@ -150,4 +150,16 @@ int sync_folder_once_force(ais *a, const char *folder, int force);
  * is outside 1..65535. */
 int sync_parse_url(const char *url, char *host, size_t hostsz, int *port);
 
+/* Does URL name a host on a private network? The front ends ask before a join,
+ * because a sync link can arrive from anywhere and a join sends the whole index
+ * to the host it names. 1 for a dotted quad in 10/8, 172.16/12, 192.168/16,
+ * 127/8, 169.254/16 or 100.64/10 (carrier NAT, which VPN meshes use), for
+ * "localhost", for a single-label name that starts with a letter (a router's
+ * DHCP name, /etc/hosts) and for a name under .local, .lan or .home.arpa. 0 for
+ * every other host, which includes each numeric form the resolver reads
+ * differently from a dotted quad (one number, hex, a leading zero). -1 when
+ * sync_parse_url refuses URL. Pure string logic: it resolves nothing, so a
+ * local-looking name that a hostile resolver points elsewhere still answers 1. */
+int sync_url_is_local(const char *url);
+
 #endif /* AIS_SYNC_H */

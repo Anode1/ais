@@ -185,6 +185,9 @@ int ais_embed_pull(void *handle, const char *url, const char *token)
 int ais_embed_sync_pull(void *handle, const char *url, const char *token)
 { return embed_pull(handle, url, token, 1); }
 
+int ais_embed_url_is_local(const char *url)
+{ return url == NULL ? -1 : sync_url_is_local(url); }
+
 static int embed_serve(void *handle, int port, const char *token, int bidir)
 {
     ais *a = handle;

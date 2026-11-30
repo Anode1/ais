@@ -117,6 +117,11 @@ may be a NAME as well as a number, so `http://mylaptop.local:8766` works whereve
 that name resolves (mDNS, your router's DHCP names, `/etc/hosts`). Android
 resolves no mDNS names, so from an Android phone type the number.
 
+An address that is not on a home or office network (a number outside the private
+ranges, or a name such as `example.com`) gets one more question, "Not on your
+network", before anything is sent: the app and the browser version both ask, and
+Cancel is the default. A sync with a device beside you never shows it.
+
 #### From Windows
 
 The Windows build hosts and joins exactly as Linux does: AIS from the Start menu (or

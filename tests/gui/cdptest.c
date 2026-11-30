@@ -983,6 +983,17 @@ int main(int argc, char **argv) {
     cdp_eval_bool(c, "(function(){setView('timeline');return true})()", &(int){0});
     ok("Recent is the whole library again", cdp_wait_bool(c, HIT "&&document.getElementById('out').innerText.indexOf('proj-item-2')>=0", 5000) == 0);
 
+    /* joining an address outside the private networks: the server answers
+     * "not local", the page asks, and a Cancel sends nothing further (confirm()
+     * is stubbed, since a real one would block the protocol) */
+    cdp_eval_bool(c, "(function(){window.__far='';window.confirm=function(m){window.__far=m;return false};"
+        "openSync();syncJoinPane();document.getElementById('jaddr').value='http://203.0.113.5:8766';"
+        "document.getElementById('jtok').value='abc';syncJoinGo();return true})()", &(int){0});
+    ok("a join outside the private networks asks first", cdp_wait_bool(c,
+        "window.__far.indexOf('203.0.113.5')>=0&&window.__far.indexOf('Sync anyway?')>0"
+        "&&document.getElementById('joinstatus').textContent===''", 5000) == 0);
+    cdp_eval_bool(c, "(function(){closeSync();return true})()", &(int){0});
+
     /* the first-run screen carries "Import bookmarks", and it opens the same
      * file picker as the Sync sheet's button (the seeded index never shows that
      * screen, so its markup is rendered aside and clicked) */

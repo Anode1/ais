@@ -276,21 +276,47 @@ Future<void> showUnlocked(BuildContext context, String clear) => showDialog(
 /// The Scan or type a code dialog: the address and code, typed or scanned
 /// (the prefill), or null on Cancel. Sync with no code says so and stays
 /// open. Top-level so a widget test can pump it without the page.
+///
+/// [isFar] says whether an address is outside the private networks. When it
+/// is, Sync first asks, with Cancel as the default: a link can carry any
+/// address, and a join sends everything saved to the host it names.
 Future<(String, String)?> askJoinCode(BuildContext context,
     {String? prefillUrl,
     String? prefillToken,
-    bool afterTimeout = false}) async {
+    bool afterTimeout = false,
+    bool Function(String url)? isFar}) async {
   final scanned = prefillUrl != null && prefillToken != null;
   final urlCtrl = TextEditingController(text: prefillUrl ?? 'http://');
   final tokCtrl = TextEditingController(text: prefillToken ?? '');
   final go = await showDialog<bool>(
     context: context,
     builder: (ctx) {
-      void sync() {
+      Future<void> sync() async {
         if (tokCtrl.text.trim().isEmpty) {
           ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
               content: Text('Type the code shown on the other device')));
           return;
+        }
+        final url = urlCtrl.text.trim();
+        if (isFar != null && isFar(url)) {
+          final anyway = await showDialog<bool>(
+            context: ctx,
+            builder: (c) => AlertDialog(
+              title: const Text('Not on your network'),
+              content: Text('$url is not an address on a home or office '
+                  'network. Syncing sends everything you saved to that computer.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(c, true),
+                    child: const Text('Sync anyway')),
+                FilledButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.pop(c, false),
+                    child: const Text('Cancel')),
+              ],
+            ),
+          );
+          if (anyway != true || !ctx.mounted) return;
         }
         Navigator.pop(ctx, true);
       }
@@ -2147,7 +2173,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final typed = await askJoinCode(context,
         prefillUrl: prefillUrl,
         prefillToken: prefillToken,
-        afterTimeout: afterTimeout);
+        afterTimeout: afterTimeout,
+        isFar: AisIndex.urlIsFar);
     if (typed == null || _ais == null) return;
     final (url, token) = typed;
     if (url.isEmpty || token.isEmpty) return;

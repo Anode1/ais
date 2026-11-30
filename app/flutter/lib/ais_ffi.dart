@@ -126,6 +126,21 @@ class AisIndex {
   static final _DefaultSetD _defaultSet =
       _lib.lookupFunction<_DefaultSetC, _DefaultSetD>('ais_embed_default_set');
 
+  /// Does [url] name a host outside the private networks (sync_url_is_local
+  /// answering 0)? A join asks first, because it sends everything to that host.
+  /// False for a local address and for one that does not parse: the join
+  /// reports a bad address itself.
+  static bool urlIsFar(String url) {
+    final fn = _lib.lookupFunction<Int32 Function(Pointer<Utf8>),
+        int Function(Pointer<Utf8>)>('ais_embed_url_is_local');
+    final u = url.toNativeUtf8();
+    try {
+      return fn(u) == 0;
+    } finally {
+      calloc.free(u);
+    }
+  }
+
   /// The index a bare run would use (nearest .ais/, ~/.ais/config, else ~/.ais),
   /// or null if it cannot be resolved.
   static String? locate() {

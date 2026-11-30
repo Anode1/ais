@@ -144,6 +144,9 @@ int   ais_embed_serve(void *handle, int port, const char *token);
  *       settles it. Only ais_embed_sync_serve returns it: the joiner sends
  *       last, so its stream already carries the news. */
 int   ais_embed_sync_pull(void *handle, const char *url, const char *token);
+/* sync_url_is_local (sync.h) for the app: 1 when URL names a host on a private
+ * network, 0 when it does not, -1 when URL does not parse. Takes no handle. */
+int   ais_embed_url_is_local(const char *url);
 int   ais_embed_sync_serve(void *handle, int port, const char *token);
 
 /* File bundle (offline sync): write the WHOLE index to PATH as a PLAINTEXT bundle

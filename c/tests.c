@@ -7159,6 +7159,32 @@ static void test_sync_url(void)
     CHECK(sync_parse_url("http://", host, sizeof host, &port) == -1, "url: empty host rejected");
 }
 
+/* A join asks whether its address is on a private network: the private ranges
+ * and local names answer 1, a public address or name 0, and so does every
+ * numeric form the resolver would read as some other address. */
+static void test_sync_url_is_local(void)
+{
+    static const char *const local[] = {
+        "http://192.168.1.5:8766", "10.0.0.2", "172.16.0.1", "172.31.255.254",
+        "127.0.0.1:8766", "169.254.10.1", "100.64.0.1", "100.127.9.9",
+        "localhost:8766", "http://mylaptop:8766", "mylaptop.local", "Laptop.LOCAL.",
+        "nas.lan", "printer.home.arpa" };
+    static const char *const outside[] = {
+        "http://203.0.113.5:8766", "8.8.8.8", "172.15.0.1", "172.32.0.1",
+        "100.63.0.1", "100.128.0.1", "192.169.1.1", "example.com:8766",
+        "local.example.com", "evil.local.example.org", "134744072", "0x08080808",
+        "010.0.0.1", "10.1", "10.0.0.256", "10.0.0.1.5", "1laptop", "[::1]" };
+    size_t i;
+
+    for (i = 0; i < sizeof local / sizeof local[0]; i++)
+        CHECK(sync_url_is_local(local[i]) == 1, local[i]);
+    for (i = 0; i < sizeof outside / sizeof outside[0]; i++)
+        CHECK(sync_url_is_local(outside[i]) == 0, outside[i]);
+    CHECK(sync_url_is_local("http://") == -1, "url local: an unparsable url is -1");
+    CHECK(ais_embed_url_is_local("8.8.8.8") == 0 && ais_embed_url_is_local("10.0.0.2") == 1
+          && ais_embed_url_is_local(NULL) == -1, "url local: the embed seam agrees");
+}
+
 /* ==== recall id resolution: the forward cursor (store_value_seq) ============
  * Added with the near-linear recall fix. With "off" absent (a key attach drops
  * it; only compact rebuilds it), ais_record full-scanned the store PER ID, so a
@@ -8204,6 +8230,7 @@ int main(void)
     test_record_too_long();
     printf("sync url:\n");
     test_sync_url();
+    test_sync_url_is_local();
     printf("key:\n");
     test_key_encode();
     test_key_fsname();

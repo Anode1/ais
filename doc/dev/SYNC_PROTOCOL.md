@@ -221,6 +221,15 @@ Covered: a passive snoop AND an active MITM on a hostile LAN get only ciphertext
 the token, which is infeasible to brute-force. Still out of scope: cross-internet reach
 (no relay), which remains Syncthing's job.
 
+The token authenticates the two ends to each other and says nothing about who the
+host is: a link (`ais://sync?host=...&token=...`) can arrive in a message, and a
+join sends the whole index to the host it names. So the front ends ask before
+joining a host outside the private networks: `sync_url_is_local` (sync.h) answers
+0 for it, the app shows "Not on your network" with Cancel as the default, and
+`POST /api/sync/join` answers `not local` until the page resends with `?far=1`.
+The check reads the address as text and resolves nothing. The CLI does not ask:
+its address is typed by the person running it.
+
 ## Implementation notes (as built)
 - New file `sync.c` (+ `sync.h`), gated on the crypto module; a build without it gets inert
   stubs that return -1. BSD sockets on POSIX, Winsock on native Windows through `win.h`. It does NOT reuse `serve.c` (that loop is HTTP-on-127.0.0.1 for the

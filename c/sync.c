@@ -77,6 +77,68 @@ int sync_parse_url(const char *url, char *host, size_t hostsz, int *port)
     return (host[0] == '\0') ? -1 : 0;
 }
 
+/* One strict decimal octet at *P (no leading zero, 0..255), or -1. Advances *P. */
+static int url_octet(const char **p)
+{
+    const char *q = *p;
+    int v = 0, n = 0;
+
+    if (q[0] == '0' && q[1] >= '0' && q[1] <= '9')
+        return -1;                       /* the resolver reads a leading zero as octal */
+    while (*q >= '0' && *q <= '9' && n < 3) { v = v * 10 + (*q - '0'); q++; n++; }
+    if (n == 0 || v > 255 || (*q >= '0' && *q <= '9'))
+        return -1;
+    *p = q;
+    return v;
+}
+
+static int url_ends(const char *host, size_t hl, const char *suffix)
+{
+    size_t sl = strlen(suffix), i;
+
+    if (hl <= sl)
+        return 0;
+    for (i = 0; i < sl; i++) {
+        char c = host[hl - sl + i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != suffix[i])
+            return 0;
+    }
+    return 1;
+}
+
+/* See sync.h. */
+int sync_url_is_local(const char *url)
+{
+    char host[128];
+    const char *p;
+    int port, b[4], i;
+    size_t hl;
+
+    if (sync_parse_url(url, host, sizeof host, &port) != 0)
+        return -1;
+    p = host;
+    for (i = 0; i < 4; i++) {
+        b[i] = url_octet(&p);
+        if (b[i] < 0 || *p != (i < 3 ? '.' : '\0'))
+            break;
+        p++;
+    }
+    if (i == 4)
+        return b[0] == 10 || b[0] == 127
+            || (b[0] == 192 && b[1] == 168)
+            || (b[0] == 169 && b[1] == 254)
+            || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+            || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
+    hl = strlen(host);
+    if (hl > 0 && host[hl - 1] == '.')
+        hl--;                            /* a rooted name: "laptop.local." */
+    if (strchr(host, '.') == NULL || strchr(host, '.') == host + hl)
+        return (host[0] >= 'a' && host[0] <= 'z') || (host[0] >= 'A' && host[0] <= 'Z');
+    return url_ends(host, hl, ".local") || url_ends(host, hl, ".lan")
+        || url_ends(host, hl, ".home.arpa");
+}
+
 #ifdef SYNC_HAVE
 
 /* A FILE that collects what is written into a malloc'd buffer, and a FILE that

@@ -112,6 +112,11 @@ The host, status, join, export-bundle, import-bundle and `POST /api/sync-folder`
 routes exist only in a build with the crypto module (`SERVE_HAVE_SYNC`) and are
 a 404 without it; `GET /api/sync-folder` and `/api/store` always exist.
 
+`POST /api/sync/join` takes `url\ntoken` as the body and answers `merged`, `half`,
+`bad url` or `could not connect or wrong token`. For a host outside the private
+networks (`sync_url_is_local` in `sync.h`) it answers `not local` and connects to
+nothing; the page asks, then resends with `?far=1`.
+
 `GET /api/sync-folder` answers the folder this index syncs with (kept in
 `<index>/syncfolder`), or an empty body when none is set.
 
