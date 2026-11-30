@@ -270,7 +270,7 @@ static const char PAGE[] =
 /* Sync sheet: mirrors the mobile Sync (Host / Join). One device Hosts and waits;
  * the other Joins with its address + token. Both converge (bidirectional). */
 "<div id=syncsheet hidden><div class=card>"
-"<h2>Sync &amp; backup</h2>"
+"<h2 id=synctitle>Sync &amp; backup</h2>"
 "<p class=muted style='margin:.2rem 0 1rem;font-size:.9rem'>Both devices end up with the same items. One shows a code, the other scans or types it. Same Wi-Fi.</p>"
 "<div id=syncpick class=actions style='justify-content:center'>"
 "<button id=syncjoinbtn class=ghost>Scan or type a code</button><button id=synchostbtn class=primary>Show a code</button></div>"
@@ -302,7 +302,7 @@ static const char PAGE[] =
 "<input id=filelinks type=file accept='.csv,.html,.htm,text/csv,text/html' multiple hidden>"
 /* Host pane: address + token to read off, a QR to scan, and a live status line. */
 "<div id=synchost hidden>"
-"<p style='margin:.2rem 0 .6rem;font-size:.9rem'>Scan with the phone's camera, or on the other device choose Scan or type a code and enter:</p>"
+"<p id=hostintro style='margin:.2rem 0 .6rem;font-size:.9rem'>Scan with the phone's camera, or on the other device choose Scan or type a code and enter:</p>"
 "<p id=hosttagline hidden style='margin:.2rem 0 .6rem;font-size:.9rem;font-weight:600'></p>"
 "<div id=qr style='display:flex;justify-content:center;margin:.4rem 0 .8rem'></div>"
 "<div style='font-family:monospace;font-size:.85rem;word-break:break-all;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.6rem'>"
@@ -313,7 +313,7 @@ static const char PAGE[] =
 "<p id=jointagline hidden style='margin:.2rem 0 .6rem;font-size:.9rem;font-weight:600'></p>"
 "<input id=jaddr placeholder='Address' value='http://' style='margin-bottom:.6rem'>"
 "<input id=jtok placeholder='Code' style='margin-bottom:.6rem'>"
-"<p class=muted style='margin:0 0 .6rem;font-size:.85rem'>On the other device, choose Show a code. Type its address and code here.</p>"
+"<p id=joinhelp class=muted style='margin:0 0 .6rem;font-size:.85rem'>On the other device, choose Show a code. Type its address and code here.</p>"
 "<div class=actions><button id=jgo class=primary>Sync</button></div>"
 "<p id=joinstatus class=muted style='margin:.6rem 0 0;font-size:.9rem'></p></div>"
 "<div class=actions style='margin-top:1rem'><button id=synccancel class=ghost>Close</button></div>"
@@ -960,22 +960,32 @@ static const char PAGE[] =
  * buttons can never run a tag sync and the tag pane never a whole one. */
 "var syncPoll=null,hostUrl='',hostTok='',hostTag='',syncTag='';"
 "function pickShow(on){$('syncpick').style.display=on?'flex':'none';$('syncfile').style.display=on?'block':'none';$('synctagpick').style.display=on?'block':'none'}"
+"var HOSTINTRO='Scan with the phone\\'s camera, or on the other device choose Scan or type a code and enter:',"
+"JOINHELP='On the other device, choose Show a code. Type its address and code here.';"
 "function openSync(){syncTag='';pickShow(true);$('synctag').hidden=true;$('synchost').hidden=true;$('syncjoin').hidden=true;"
-"$('hosttagline').hidden=true;$('jointagline').hidden=true;$('syncsheet').hidden=false}"
+"$('hosttagline').hidden=true;$('jointagline').hidden=true;$('synctitle').textContent='Sync & backup';"
+"$('hostintro').textContent=HOSTINTRO;$('joinhelp').textContent=JOINHELP;$('syncsheet').hidden=false}"
 /* the engine's rule (ais_scope_key_ok), for the message under the field; the
  * server refuses the same tags whatever the page thinks */
 "function tagOk(t){return !!t&&!/[\\s,|]/.test(t)&&t.charAt(0)!='-'&&!/^due:/i.test(t)}"
 "function nItems(n){return n==1?'1 item':n+' items'}"
 "function lockedLine(l){return l>0?'\\n\\n'+(l==1?'1 locked item stays here.':l+' locked items stay here.'):''}"
-"function tagHostText(t,c){return 'Sync '+t+'?\\n\\n'+(c[0]>0?nItems(c[0])+' tagged '+t+(c[0]==1?' goes':' go')+' to the other device, and its items tagged '+t+' come here. Only this tag goes with them. Nothing is deleted on either device. This is one round: later changes stay where they are made.'"
-":'You have no items tagged '+t+', so nothing goes from here. The other device\\'s items tagged '+t+' come here. Nothing is deleted on either device.')+lockedLine(c[1])}"
-"function tagJoinText(t,c,url){return 'Sync one tag?\\n\\nThe other device ('+url.replace(/^https?:\\/\\//,'')+') offers the tag '+t+'. Its items tagged '+t+' come here'"
-"+(c[0]>0?', and your '+nItems(c[0])+' tagged '+t+(c[0]==1?' goes':' go')+' there.':'. You have no items tagged '+t+', so nothing goes from here.')+' Nothing is deleted on either device.'+lockedLine(c[1])}"
-"function tagDone(t,p){return 'Synced '+t+'. '+((+p[2]||0)+(+p[3]||0))+' arrived, '+(+p[1]||0)+' sent. Nothing was deleted.'}"
+"var TAGONLY=' They arrive tagged ',TAGREST=' only; other tags stay where they are. Nothing is deleted on either device.';"
+"function tagHostText(t,c){return 'Sync '+t+'?\\n\\n'+(c[0]>0?nItems(c[0])+' tagged '+t+(c[0]==1?' goes':' go')+' to the other device, and its items tagged '+t+' come here.'+TAGONLY+t+TAGREST+' This is one round: an item crossed off here later is not removed there.'"
+":'You have no items tagged '+t+', so nothing goes from here. The other device\\'s items tagged '+t+' come here, tagged '+t+' only. Nothing is deleted on either device.')+lockedLine(c[1])}"
+/* the pages join by typing only, so the sentence is the typed one: the tag is
+ * what THIS person typed, and the other device has to be showing the same */
+"function tagJoinText(t,c,url){return 'Sync one tag?\\n\\nYou typed the tag '+t+'; the other device ('+url.replace(/^https?:\\/\\//,'')+') must show the same tag. Its items tagged '+t+' come here'"
+"+(c[0]>0?', and your '+nItems(c[0])+' tagged '+t+(c[0]==1?' goes':' go')+' there.'+TAGONLY+t+TAGREST:', tagged '+t+' only. You have no items tagged '+t+', so nothing goes from here. Nothing is deleted on either device.')+lockedLine(c[1])}"
+"function tagDone(t,p){var g=+p[3]||0;return 'Synced '+t+'. '+(+p[2]||0)+' arrived, '+(g?g+' of yours gained the tag, ':'')+(+p[1]||0)+' sent. Nothing was deleted.'}"
+"function farText(url,t){return url+' is not an address on a home or office network. Syncing sends '+(t?'your items tagged '+t:'everything you saved')+' to that computer.\\n\\nSync anyway?'}"
 "async function tagCount(t){var r=await fetch('/api/tag-count?tag='+encodeURIComponent(t));if(!r.ok)return null;var p=(await r.text()).trim().split(' ');return [+p[0]||0,+p[1]||0]}"
-"function openTagSync(t){openSync();pickShow(false);$('synctag').hidden=false;$('stag').value=t||proj||'';$('stagmsg').textContent='';$('stag').focus()}"
-"async function tagGo(host){var t=$('stag').value.trim(),c=tagOk(t)?await tagCount(t):null;"
-"if(!c){$('stagmsg').textContent='One tag: no space or comma, and not a due: tag.';return}"
+/* filled in only when it came from a tag's row: the project is not offered, a
+ * work tag one tap from someone else's device */
+"function openTagSync(t){openSync();pickShow(false);$('synctag').hidden=false;$('stag').value=t||'';$('stagmsg').textContent='';$('stag').focus()}"
+"async function tagGo(host){var t=$('stag').value.trim();if(!t){$('stagmsg').textContent='';return}"
+"var c=tagOk(t)?await tagCount(t):null;"
+"if(!c){$('stagmsg').textContent='One tag of at most 255 bytes: no space, comma or |, no leading -, and not a due: tag.';return}"
 "$('stagmsg').textContent='';if(host&&!confirm(tagHostText(t,c)))return;"
 "syncTag=t;$('synctag').hidden=true;if(host)syncHost();else syncJoinPane()}"
 "function closeSync(){$('syncsheet').hidden=true;if(syncPoll){clearInterval(syncPoll);syncPoll=null}}"
@@ -983,7 +993,9 @@ static const char PAGE[] =
  * works: drawn when a host starts, wiped the moment that host is spent. */
 "function hostLink(url,tok,tag){return 'ais://'+(tag?'tag':'sync')+'?host='+encodeURIComponent(url.split('://')[1])+'&token='+tok+(tag?'&tag='+encodeURIComponent(tag):'')}"
 "function hostShow(url,tok,tag){hostUrl=url;hostTok=tok;hostTag=tag||'';$('hostaddr').textContent=url;$('hosttok').textContent='code: '+tok;"
-"$('hosttag').textContent=hostTag?'Tag: '+hostTag:'';$('hosttagline').hidden=!hostTag;"
+"$('hosttag').textContent=hostTag?'tag: '+hostTag:'';$('hosttagline').hidden=!hostTag;"
+"if(hostTag){$('synctitle').textContent='Sync '+hostTag;"
+"$('hostintro').textContent='Scan with the phone\\'s camera, or on the other device choose Sync one tag, type '+hostTag+', then Type the code, and enter:'}"
 "$('hosttagline').textContent=hostTag?'Only the items tagged '+hostTag+'. Nothing is deleted.':'';"
 "qrDraw($('qr'),hostLink(url,tok,hostTag))}"
 "function hostClear(){hostUrl='';hostTok='';hostTag='';$('hostaddr').textContent='';$('hosttok').textContent='';$('hosttag').textContent='';$('hosttagline').hidden=true;$('qr').innerHTML=''}"
@@ -1008,7 +1020,10 @@ static const char PAGE[] =
 "else if(s=='again'){$('hoststatus').textContent='Almost done. Sync once more to finish.';setView(view)}"
 "else{$('hoststatus').textContent='That code expired before anyone joined. Press Show a code again for a fresh one.'}},1500)}"
 "function syncJoinPane(){pickShow(false);$('syncjoin').hidden=false;$('joinstatus').textContent='';"
-"$('jointagline').hidden=!syncTag;$('jointagline').textContent=syncTag?'Type the code for '+syncTag:'';$('jaddr').focus()}"
+"$('jointagline').hidden=!syncTag;$('jointagline').textContent=syncTag?'Type the code for '+syncTag:'';"
+"if(syncTag){$('synctitle').textContent='Sync '+syncTag;"
+"$('joinhelp').textContent='On the other device, choose Sync one tag, type '+syncTag+' and Show a code. Type its address and code here.'}"
+"$('jaddr').focus()}"
 /* file export/import: no network -- carry the whole index as one .aisb file */
 "function fileExport(){var a=document.createElement('a');a.href='/api/export-bundle';a.download='ais-export.aisb';document.body.appendChild(a);a.click();a.remove()}"
 "async function fileImport(f){var b=await f.arrayBuffer();var r=await fetch('/api/import-bundle',{method:'POST',body:b});"
@@ -1065,13 +1080,17 @@ static const char PAGE[] =
 "async function syncJoinGo(far){var url=$('jaddr').value.trim(),tok=$('jtok').value.trim();"
 "if(!url||!tok){$('joinstatus').textContent='Enter an address and a code.';return}"
 /* a tag sync: say what leaves this device, once, before anything connects */
-"var jt=syncTag;if(jt&&far!==1){var jc=await tagCount(jt);if(!jc){$('joinstatus').textContent='One tag: no space or comma, and not a due: tag.';return}"
+/* the off-network question first, then the tag's own (the same order as the app) */
+"var jt=syncTag;if(jt&&far!==1){var loc=(await(await fetch('/api/sync/local?url='+encodeURIComponent(url))).text()).trim();"
+"if(loc=='bad url'){$('joinstatus').textContent='That address looks wrong. Use http://host:port.';return}"
+"if(loc=='far'){if(!confirm(farText(url,jt)))return;far=1}"
+"var jc=await tagCount(jt);if(!jc){$('joinstatus').textContent='One tag of at most 255 bytes: no space, comma or |, no leading -, and not a due: tag.';return}"
 "if(!confirm(tagJoinText(jt,jc,url)))return}"
 "$('joinstatus').textContent='Syncing...';"
 "var jq=[];if(jt)jq.push('tag='+encodeURIComponent(jt));if(far===1)jq.push('far=1');"
 "var r=await fetch('/api/sync/join'+(jq.length?'?'+jq.join('&'):''),{method:'POST',body:url+'\\n'+tok});var s=(await r.text()).trim();"
 "if(s=='not local'){$('joinstatus').textContent='';"
-"if(confirm(url+' is not an address on a home or office network. Syncing sends '+(jt?'your items tagged '+jt:'everything you saved')+' to that computer.\\n\\nSync anyway?'))return syncJoinGo(1);return}"
+"if(confirm(farText(url,jt)))return syncJoinGo(1);return}"
 "if(jt&&s.indexOf('merged')==0){$('joinstatus').textContent=tagDone(jt,s.split(' '));setView(view)}"
 "else if(jt&&s!='half'&&s!='bad url'){$('joinstatus').textContent='Couldn\\'t connect. Check the address, the code and the tag: all three are shown on the other device.'}"
 "else if(s=='merged'){$('joinstatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
@@ -1971,6 +1990,7 @@ static void handle(ais *a, int fd)
 #ifdef SERVE_HAVE_SYNC
     int force = 0;                        /* ?force=1 -> accept a remembered folder gone empty */
     char *synctag = NULL;                 /* ?tag=X -> a tag sync (host, join, tag-count) */
+    char *syncurl = NULL;                 /* ?url=X -> /api/sync/local */
     int beyond = 0;                       /* ?far=1 -> join a host outside the private networks
                                            * (`far` is a macro in the Windows headers) */
 #endif
@@ -2157,6 +2177,9 @@ static void handle(ais *a, int fd)
         } else if (strncmp(query, "tag=", 4) == 0) {
             synctag = query + 4;             /* a tag sync: host, join, tag-count */
             url_decode(synctag);
+        } else if (strncmp(query, "url=", 4) == 0) {
+            syncurl = query + 4;
+            url_decode(syncurl);
 #endif
         } else if (strncmp(query, "id=", 3) == 0) {
             reqid = strtol(query + 3, NULL, 10);
@@ -2538,6 +2561,14 @@ static void handle(ais *a, int fd)
         sync_status(fd);                       /* poll: waiting / synced / half / again / timeout */
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/sync/join") == 0) {
         sync_join(a, body, fd, beyond, synctag); /* pull + merge from a host's url+token */
+    } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/sync/local") == 0) {
+        /* Is ?url= on a private network (sync_url_is_local)? "local", "far" or
+         * "bad url". Connects to nothing: the page asks this before a tag join,
+         * so the off-network question can come before the tag's own. */
+        int loc = (syncurl == NULL) ? -1 : sync_url_is_local(syncurl);
+        const char *t = (loc == 1) ? "local\n" : (loc == 0) ? "far\n" : "bad url\n";
+        send_head(fd, "text/plain");
+        write_all(fd, t, strlen(t));
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/tag-count") == 0) {
         /* "<records> <locked>": what a sync of ?tag= would send from here, and
          * the locked records it would hold back. 400 for a tag no sync takes. */

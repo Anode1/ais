@@ -1009,7 +1009,7 @@ int main(int argc, char **argv) {
     cdp_eval_bool(c, "(function(){document.getElementById('synctagbtn').click();"
         "document.getElementById('stag').value='two words';document.getElementById('staghost').click();return true})()", &(int){0});
     ok("a tag no sync takes is refused with its sentence", cdp_wait_bool(c,
-        "document.getElementById('stagmsg').textContent==='One tag: no space or comma, and not a due: tag.'"
+        "document.getElementById('stagmsg').textContent==='One tag of at most 255 bytes: no space, comma or |, no leading -, and not a due: tag.'"
         "&&document.getElementById('synchost').hidden&&window.__ask.length===0", 3000) == 0);
     cdp_eval_bool(c, "(function(){document.getElementById('stag').value='due:2028-11';"
         "document.getElementById('stagjoin').click();return true})()", &(int){0});
@@ -1021,9 +1021,13 @@ int main(int argc, char **argv) {
     ok("the host says what leaves this device before it shows a code", cdp_wait_bool(c,
         "window.__ask.length===1&&window.__ask[0].indexOf('Sync venice?')===0"
         "&&window.__ask[0].indexOf('items tagged venice go to the other device')>0"
-        "&&window.__ask[0].indexOf('Nothing is deleted on either device.')>0", 5000) == 0);
+        "&&window.__ask[0].indexOf('They arrive tagged venice only; other tags stay where they are.')>0"
+        "&&window.__ask[0].indexOf('Nothing is deleted on either device.')>0"
+        "&&window.__ask[0].indexOf('an item crossed off here later is not removed there')>0", 5000) == 0);
     ok("the code names the tag and its link is ais://tag", cdp_wait_bool(c,
-        "document.getElementById('hosttag').textContent==='Tag: venice'"
+        "document.getElementById('hosttag').textContent==='tag: venice'"
+        "&&document.getElementById('synctitle').textContent==='Sync venice'"
+        "&&document.getElementById('hostintro').textContent.indexOf('choose Sync one tag, type venice, then Type the code')>0"
         "&&document.getElementById('hosttagline').textContent==='Only the items tagged venice. Nothing is deleted.'"
         "&&hostUrl!==''&&hostLink(hostUrl,hostTok,hostTag).indexOf('ais://tag?host=')===0"
         "&&hostLink(hostUrl,hostTok,hostTag).indexOf('&tag=venice')>0"
@@ -1038,18 +1042,31 @@ int main(int argc, char **argv) {
         "openTagSync('venice');document.getElementById('stagjoin').click();return true})()", &(int){0});
     ok("the join pane is titled for the tag", cdp_wait_bool(c,
         "document.getElementById('jointagline').textContent==='Type the code for venice'"
+        "&&document.getElementById('joinhelp').textContent.indexOf('choose Sync one tag, type venice and Show a code')>0"
         "&&!document.getElementById('syncjoin').hidden", 5000) == 0);
     cdp_eval_bool(c, "(function(){document.getElementById('jaddr').value='http://192.168.1.5:8766';"
         "document.getElementById('jtok').value='abc';syncJoinGo();return true})()", &(int){0});
     ok("the joiner is told what goes, and a Cancel connects to nothing", cdp_wait_bool(c,
         "window.__ask.length===1&&window.__ask[0].indexOf('Sync one tag?')===0"
-        "&&window.__ask[0].indexOf('The other device (192.168.1.5:8766) offers the tag venice')>0"
+        "&&window.__ask[0].indexOf('You typed the tag venice; the other device (192.168.1.5:8766) must show the same tag.')>0"
         "&&window.__ask[0].indexOf('tagged venice go there')>0"
         "&&document.getElementById('joinstatus').textContent===''", 5000) == 0);
+    /* an address off the network: that question comes first, and a Cancel
+     * there means the tag question is never asked */
+    cdp_eval_bool(c, "(function(){window.__ask=[];document.getElementById('jaddr').value='http://203.0.113.5:8766';"
+        "syncJoinGo();return true})()", &(int){0});
+    ok("off the network, that question comes before the tag's", cdp_wait_bool(c,
+        "window.__ask.length===1&&window.__ask[0].indexOf('203.0.113.5')>=0"
+        "&&window.__ask[0].indexOf('Syncing sends your items tagged venice to that computer')>0", 5000) == 0);
     /* opening Sync the ordinary way is the whole index again */
     cdp_eval_bool(c, "(function(){closeSync();openSync();return true})()", &(int){0});
     ok("the ordinary Sync sheet carries no tag over", cdp_wait_bool(c,
-        "syncTag===''&&document.getElementById('synctag').hidden&&document.getElementById('hosttagline').hidden", 3000) == 0);
+        "syncTag===''&&document.getElementById('synctag').hidden&&document.getElementById('hosttagline').hidden"
+        "&&document.getElementById('synctitle').textContent==='Sync & backup'"
+        "&&document.getElementById('hostintro').textContent.indexOf('choose Scan or type a code')>0", 3000) == 0);
+    cdp_eval_bool(c, "(function(){document.getElementById('synctagbtn').click();return true})()", &(int){0});
+    ok("from the sheet the tag field starts empty", cdp_wait_bool(c,
+        "!document.getElementById('synctag').hidden&&document.getElementById('stag').value===''", 3000) == 0);
     cdp_eval_bool(c, "(function(){closeSync();location.hash='#tags';setView('tags');return true})()", &(int){0});
     ok("a tag's menu offers Sync this tag, and it opens the pane with the tag", cdp_wait_bool(c,
         "(function(){var b=[].filter.call(document.querySelectorAll('.tagrow .pop button'),function(x){return x.textContent==='Sync this tag'});"

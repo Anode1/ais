@@ -121,6 +121,7 @@ Tag sync (`sync.h`, "tag sync") adds one parameter and one route:
 
 | Method | Path | Does |
 | --- | --- | --- |
+| GET | `/api/sync/local?url=U` | `local`, `far` or `bad url`: whether U is on a private network (`sync_url_is_local`). Connects to nothing; the page asks before a tag join so the off-network question comes first |
 | GET | `/api/tag-count?tag=X` | `<records> <locked>`: what a sync of X would send from here and the locked records it would hold back; 400 `bad tag` for a tag no sync takes (a blank, a comma, a leading `-`, a `due:` tag) |
 | POST | `/api/sync/host?tag=X` | hosts a sync of X only; the reply is the same `http://ip:port` and token |
 | GET | `/api/sync/status` | for a finished tag host, `synced <sent> <arrived> <tagged>` |

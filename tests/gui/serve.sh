@@ -305,6 +305,9 @@ esac
 # --- tag sync: one tag's records, over the same Host / Join ------------------
 printf 'tag item one' | curl -s -X POST --data-binary @- "$B/api/put?keys=tsync" >/dev/null
 printf 'tag item two' | curl -s -X POST --data-binary @- "$B/api/put?keys=tsync%20other" >/dev/null
+ok "sync/local: a private address"  "local"   "$(curl -s "$B/api/sync/local?url=http://192.168.1.5:8766")"
+ok "sync/local: a public address"   "far"     "$(curl -s "$B/api/sync/local?url=http://203.0.113.5:8766")"
+ok "sync/local: no address"         "bad url" "$(curl -s "$B/api/sync/local?url=http://")"
 ok "tag-count: records and locked"            "2 0" "$(curl -s "$B/api/tag-count?tag=tsync")"
 ok "tag-count: an unused tag counts nothing"  "0 0" "$(curl -s "$B/api/tag-count?tag=nosuchtag")"
 ok "tag-count: a due tag is 400"              "400" \
