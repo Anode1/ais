@@ -7072,6 +7072,152 @@ static void test_scoped_import_bodies_and_edits(void)
     scratch_rm(d);
 }
 
+/* A tag payload with its real body handling (sync_import_plain_tag): a body
+ * for a line that is refused leaves no file; a file that was ALREADY here, with
+ * the same name and bytes, is never removed, whatever becomes of the line; and
+ * more than 4096 bodies are refused whole. */
+static void test_tag_payload_bodies(void)
+{
+    const char *d = "/tmp/ais_ut_tagpay";
+    char path[512], h[17];
+    uint8_t buf[4096];
+    struct stat st;
+    size_t n = 0;
+    FILE *f;
+    long made = -1, id;
+    ais B;
+
+    scratch_rm(d);
+    ais_open(&B, d);
+    /* a locked document's body, already here, held by no plain record */
+    snprintf(path, sizeof path, "%s/blobs", d);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/blobs/enc.txt", d);
+    f = fopen(path, "w");
+    if (f != NULL) { fputs("same bytes\n", f); fclose(f); }
+    ais_put(&B, "vault", "aisc:@blobs/enc.txt");
+    /* a two-link record: an M| naming it is accepted only under the tag, and it is not */
+    id = ais_put(&B, "other", "first");
+    ais_add(&B, id, "second");
+    content_hash("first", h);
+
+    buf[n++] = AIS_SYNC_PROTO;
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "B|blobs/enc.txt|11\nsame bytes\n");
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "B|blobs/orphan.txt|6\norphan");
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "B|blobs/kept.txt|5\nkept\n");
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "M|2021-01-01T00:00:00Z|%s|blobs/enc.txt\n", h);
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "M|2021-01-01T00:00:00Z|%s|blobs/orphan.txt\n", h);
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "A|2021-01-01T00:00:00Z|shop|blobs/kept.txt\n");
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "A|2021-01-01T00:00:00Z|shop|plain\n");
+    n += (size_t)snprintf((char *)buf + n, sizeof buf - n, "M|2099-01-01T00:00:00Z|%s|future link\n", "0000000000000000");
+    CHECK(sync_import_plain_tag(&B, "shop", buf, n, &made, NULL) == 0 && made == 2,
+          "tag payload: merged, two records made");
+    CHECK(stat(path, &st) == 0, "tag payload: a file already here is not removed with a refused line");
+    snprintf(path, sizeof path, "%s/blobs/orphan.txt", d);
+    CHECK(stat(path, &st) != 0, "tag payload: a body for a refused line leaves no file");
+    snprintf(path, sizeof path, "%s/blobs/kept.txt", d);
+    CHECK(stat(path, &st) == 0 && value_present(&B, "blobs/kept.txt") == 1,
+          "tag payload: the accepted document has its body");
+    CHECK(value_present(&B, "second") == 1 && value_present(&B, "blobs/orphan.txt") == 0,
+          "tag payload: the two-link record outside the tag gained nothing");
+
+    /* an M| stamped in the future lands at this clock */
+    {
+        char all[8192], hp[17];
+        uint8_t pb[256];
+        size_t pn = 0, got;
+        FILE *t;
+        content_hash("plain", hp);
+        pb[pn++] = AIS_SYNC_PROTO;
+        pn += (size_t)snprintf((char *)pb + pn, sizeof pb - pn, "M|2099-01-01T00:00:00Z|%s|a later link\n", hp);
+        sync_import_plain_tag(&B, "shop", pb, pn, NULL, NULL);
+        CHECK(value_present(&B, "a later link") == 1, "tag payload: an M| to a record under the tag is taken");
+        t = tmpfile();
+        feed_export(&B, t);
+        rewind(t);
+        got = fread(all, 1, sizeof all - 1, t);
+        all[got] = '\0';
+        fclose(t);
+        CHECK(strstr(all, "|2099-") == NULL, "tag payload: an M| stamped in the future lands at this clock");
+    }
+
+    /* 4097 bodies: refused whole, nothing written */
+    {
+        size_t cap = 1 + 4097 * 16 + 64, m = 0;
+        uint8_t *big = malloc(cap);
+        int i;
+        big[m++] = AIS_SYNC_PROTO;
+        for (i = 0; i < 4097; i++)
+            m += (size_t)snprintf((char *)big + m, cap - m, "B|blobs/z%d|0\n", i);
+        m += (size_t)snprintf((char *)big + m, cap - m, "A|2021-01-01T00:00:00Z|shop|too many\n");
+        CHECK(sync_import_plain_tag(&B, "shop", big, m, NULL, NULL) == -1
+              && value_present(&B, "too many") == 0,
+              "tag payload: more than 4096 bodies are refused whole");
+        free(big);
+    }
+    ais_close(&B);
+    scratch_rm(d);
+}
+
+/* An arriving copy of text this index edited is dropped, and the edited record
+ * does not join the tag: a peer who knew the old text must not get the new. */
+static void test_tag_sync_edit_not_harvested(void)
+{
+    const char *d = "/tmp/ais_ut_editharv";
+    char buf[4096];
+    long id, made = -1, gained = -1;
+    FILE *t;
+    ais A;
+
+    scratch_rm(d);
+    ais_open(&A, d);
+    id = ais_put_at(&A, "home", "wifi pass old", "2000-01-01T00:00:00Z");
+    sleep(1);
+    ais_set_value(&A, id, "wifi pass old", "wifi pass NEWSECRET");
+    t = tmpfile();
+    fprintf(t, "A|2001-01-01T00:00:00Z|shop|wifi pass old\n");
+    rewind(t);
+    feed_import_scoped(&A, t, "shop", NULL, NULL, &made, &gained);
+    fclose(t);
+    CHECK(made == 0 && gained == 0 && key_has_id(&A, "shop", id) == 0,
+          "edit harvest: the edited record does not join the tag");
+    CHECK(value_present(&A, "wifi pass old") == 0, "edit harvest: the old text does not come back");
+    scoped_text(&A, "shop", buf, sizeof buf, NULL, NULL);
+    CHECK(strstr(buf, "NEWSECRET") == NULL, "edit harvest: so the next round sends nothing of it");
+    ais_close(&A);
+    scratch_rm(d);
+}
+
+/* The several-links rule and the locked rule hold with the `multi` accelerator
+ * gone: both read the store itself. */
+static void test_tag_sync_without_multi_file(void)
+{
+    const char *d = "/tmp/ais_ut_nomulti";
+    char path[512], buf[4096];
+    long id, lid;
+    ais V;
+
+    scratch_rm(d);
+    ais_open(&V, d);
+    id = ais_put(&V, "bank", "pub3");
+    ais_add(&V, id, "SECRET3");
+    lid = ais_put(&V, "shop", "aisc:AAAA");
+    ais_add(&V, lid, "link of a locked one");
+    ais_close(&V);
+    snprintf(path, sizeof path, "%s/multi", d);
+    unlink(path);
+    ais_open(&V, d);
+    CHECK(ais_record_values(&V, id) == 2, "no multi: two values are counted from the store");
+    CHECK(ais_merge_put_key(&V, "shop", "pub3", "2021-01-01T00:00:00Z") == 0
+          && key_has_id(&V, "shop", id) == 0,
+          "no multi: a record with several links still stays out of the tag");
+    scoped_text(&V, "shop", buf, sizeof buf, NULL, NULL);
+    CHECK(strstr(buf, "SECRET3") == NULL && strstr(buf, "link of a locked one") == NULL,
+          "no multi: neither its links nor a locked record's link are sent");
+    ais_close(&V);
+    scratch_rm(d);
+}
+
 /* Two long tags that share their first 113 bytes derive different tokens (one
  * call of the subkey function reads 128 bytes of label and context). */
 static void test_tag_token_long_tags(void)
@@ -9104,6 +9250,9 @@ int main(void)
     test_scoped_export_locked_and_missing_body();
     test_scoped_import_bodies_and_edits();
     test_tag_token_long_tags();
+    test_tag_payload_bodies();
+    test_tag_sync_edit_not_harvested();
+    test_tag_sync_without_multi_file();
     test_tag_sync_socket();
     test_embed_tag_sync();
     printf("sync transport (doc blob carry + dedup + version guard):\n");

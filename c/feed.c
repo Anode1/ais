@@ -1206,17 +1206,26 @@ struct scoped_ctx {
 static int scoped_body_there(const ais *a, const char *value)
 {
     char path[AIS_PATH_MAX];
-    struct stat st;
+    FILE *f;
 
     if (snprintf(path, sizeof path, "%s/%s", a->dir, value) >= (int)sizeof path)
         return 0;
-    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+    /* the opener the body pass uses: it refuses a symlink and an unreadable file */
+    f = ais_blob_fopen(path, 0);
+    if (f == NULL)
+        return 0;
+    fclose(f);
+    return 1;
 }
 
 /* What one store line contributes to the tag's stream. BOTH export passes ask
- * this, so a body is listed exactly when its line is written: a second,
- * looser test in the body pass once sent the document of a record the line
- * pass was holding back as locked.
+ * this, so a body is listed only when its line is written: a second, looser
+ * test in the body pass once sent the document of a record the line pass was
+ * holding back as locked. (A body past the transfer cap is the one case of a
+ * line without its body; the receiver refuses that line.)
+ * The record's first value is read from the store, not through `multi`: with
+ * that accelerator absent, a further link of a locked record would otherwise
+ * look like a record of its own.
  *   0  nothing            1  an A| line (the record)
  *   2  an M| line, *H the hash of the record's first value
  *   3  nothing, and the record counts as locked */
@@ -1226,11 +1235,11 @@ static int scoped_line(struct scoped_ctx *S, long id, const char *keys,
     if (tomb_contains(S->a, id) != 0 ||
         !scoped_has_key(S->a, id, keys, S->enc, S->hasktomb))
         return 0;
-    if (multi_contains(S->a, id) == 1) {
+    {
         struct first_val F;
         F.got = 0;
         F.v[0] = '\0';
-        ais_record(S->a, id, first_val_cb, &F);
+        ais_first_value(S->a, id, first_val_cb, &F);
         if (F.got && strcmp(F.v, value) != 0) {      /* a further link of the record */
             if (scoped_locked(F.v) || scoped_locked(value))
                 return 0;                            /* counted once, on the first value */
@@ -1388,19 +1397,19 @@ int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
             v = rel;
             isdoc = 1;
         } else if (hasedits) {
-            /* A copy stamped before an edit THIS index made is the old text:
-             * read it as what it became, as the whole-index import does. Taken
-             * as written it comes back beside the edited record, on this device
-             * only, and its other devices refuse it for ever after. */
+            /* A copy stamped before an edit THIS index made is the old text,
+             * and the line is dropped. Taken as written it comes back beside
+             * the edited record, on this device only, and its other devices
+             * refuse it for ever after. Read as what it became (what the
+             * whole-index import does) it would file the EDITED record under
+             * the tag, and the next round would send the new text to a peer
+             * who only ever knew the old one. */
             char h[17];
             content_hash(v, h);
             if (edstate == 0)
                 edstate = (edits_mem_load(a, &edmem) == 0) ? 1 : -1;
-            if (edstate == 1 && edits_mem_lookup(&edmem, h, ts, vbuf, sizeof vbuf) == 1) {
-                if (scoped_locked(vbuf))
-                    continue;
-                v = vbuf;
-            }
+            if (edstate == 1 && edits_mem_lookup(&edmem, h, ts, vbuf, sizeof vbuf) == 1)
+                continue;
         }
         if (isadd) {
             int r = ais_merge_put_key(a, key, v, ts);

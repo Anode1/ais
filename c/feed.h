@@ -75,7 +75,7 @@ typedef int (*feed_blob_take)(void *ctx, const char *rel, char *outrel, size_t o
  * alone (ais_merge_put_key), an M| line goes to a record that carries KEY here
  * (ais_merge_addval_key), and every other line is dropped, as is a locked value
  * and a document whose body TAKE cannot supply (TAKE NULL: every document).
- * A value this index edited after the line's time is read as the edited text.
+ * A line whose value this index edited after the line's time is dropped.
  * A body is taken back when no live record holds its value once its line is
  * merged, so a refused line leaves no file.
  * *CREATED gets the new records and *TAGGED the existing ones that gained KEY or

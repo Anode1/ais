@@ -91,10 +91,19 @@ int sync_tag_token(const char *token, const char *tag, char *out, size_t outsz);
  * would hold back. Writes nothing. 0, or -1. */
 int sync_tag_count(ais *a, const char *tag, long *records, long *locked);
 
+/* The tag payload unsealed: the version byte, the B| bodies, the record lines
+ * (what sync_serve_tag seals). sync_export_plain_tag allocates *OUT (caller
+ * frees). sync_import_plain_tag merges one: 0, -1 on a malformed payload or
+ * one carrying more than 4096 bodies (refused whole, nothing written), -2 on
+ * an unknown version byte. */
+int sync_export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_len, long *records);
+int sync_import_plain_tag(ais *a, const char *tag, const uint8_t *data, size_t len,
+                          long *created, long *tagged);
+
 /* sync_serve and sync_pull for one tag, always two-way. The joiner builds what
  * it sends before it merges what it received. Return values as sync_serve and
- * sync_pull; ST (may be NULL) gets the counts. A tag host gives up after three
- * wrong proofs (-1). */
+ * sync_pull; ST (may be NULL) gets the counts. A tag host gives up after
+ * sixteen wrong proofs (-1). */
 int sync_serve_tag(ais *a, int port, const char *token, const char *tag, int timeout_s,
                    sync_tag_stats *st);
 int sync_pull_tag(ais *a, const char *host, int port, const char *token, const char *tag,

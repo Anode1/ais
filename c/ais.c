@@ -584,6 +584,53 @@ static int record_has_key(ais *a, long id, const char *enc)
     return 0;
 }
 
+/* How many values record ID holds, counted from the store lines themselves and
+ * capped at 2. The `multi` file answers the same in one read, but it is an
+ * accelerator that can be absent, and a privacy rule hangs on this answer. */
+struct line_count { long id; int n; };
+static int line_count_cb(long id, const char *ts, const char *keys, const char *value, void *vp)
+{
+    struct line_count *L = vp;
+    (void)ts; (void)keys; (void)value;
+    if (id == L->id && ++L->n >= 2)
+        return -1;
+    return 0;
+}
+int ais_record_values(ais *a, long id)
+{
+    struct line_count L;
+    L.id = id;
+    L.n = 0;
+    store_each_record(a, line_count_cb, &L);
+    return L.n;
+}
+
+struct first_line { long id; ais_val_cb cb; void *ctx; int got; };
+static int first_line_cb(long id, const char *ts, const char *keys, const char *value, void *vp)
+{
+    struct first_line *F = vp;
+    (void)ts; (void)keys;
+    if (id != F->id)
+        return 0;
+    F->got = 1;
+    F->cb(id, value, F->ctx);
+    return -1;
+}
+int ais_first_value(ais *a, long id, ais_val_cb cb, void *ctx)
+{
+    struct first_line F;
+    long offset;
+
+    if (off_get(a, id, &offset) == 1 && store_value_at(a, id, offset, cb, ctx) == 1)
+        return 1;
+    F.id = id;
+    F.cb = cb;
+    F.ctx = ctx;
+    F.got = 0;
+    store_each_record(a, first_line_cb, &F);
+    return F.got;
+}
+
 /* Is KEY one key a tag sync may be scoped to? See ais.h. */
 int ais_scope_key_ok(const char *key)
 {
@@ -632,7 +679,7 @@ int ais_merge_put_key(ais *a, const char *key, const char *value, const char *ts
     /* A record with several links is left exactly as it is, live or deleted.
      * The peer named ONE of its values; filing the record under KEY would send
      * the others at the next round, to someone who never had them. */
-    if (found && multi_contains(a, id) == 1) {
+    if (found && ais_record_values(a, id) >= 2) {
         int has = (tomb_contains(a, id) == 1) ? 0 : record_has_key(a, id, enc);
         out = (has < 0) ? -1 : 0;
         goto done;

@@ -263,10 +263,13 @@ in the apps. Always two-way. What the stream holds and how it merges is in
   live record holds that value once the line is merged, so a peer cannot leave
   unreferenced files behind. A payload may carry at most 4096 bodies and is
   refused whole beyond that.
-- **A tag host stops after three wrong proofs.** The whole-index host retries
+- **A tag host stops after sixteen wrong proofs.** The whole-index host retries
   for free because its only secret is 128 random bits. A tag host has a second
-  one, the tag, which is a word: each wrong proof is a guess at it by someone
-  who already holds the token.
+  one, the tag, which is a word, and a wrong proof may be a guess at it by
+  someone who holds the token. It may equally be any device on the network
+  sending 32 bytes, so the limit is a trade: sixteen stops a dictionary, and
+  spending a code this way costs sixteen connections. A connection that sends
+  no full proof does not count.
 - The CLI prints how many items go before it connects, on both commands, and
   the join command it prints quotes the tag for a shell.
 - A tag sync does not mark the index as synced with a peer (`sync_mark_peered`):

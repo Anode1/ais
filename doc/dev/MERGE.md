@@ -462,19 +462,28 @@ against the ciphertext at leisure.
   named one of its values. Filed under TAG, the record would send its other
   links at the next round, to someone who never had them.
 
-A value this index edited after the line's time is read as the edited text
-(the `edits` lookup the whole-index import does). Taken as written, the old
-text came back beside the edited record on the editing device only, and its
-other devices refused it at every later sync.
+A line whose value this index edited after the line's time is dropped (the
+`edits` lookup the whole-index import does, with another outcome). Taken as
+written, the old text came back beside the edited record on the editing device
+only, and its other devices refused it at every later sync. Read as the edited
+text, which is what the whole-index import does, it filed the edited record
+under TAG, and the next round sent the new text to a peer who knew only the
+old.
+
+"Several links" is counted from the store lines (`ais_record_values`), and a
+record's first value is read from the store (`ais_first_value`): the `multi`
+file answers both in one read, but it is an accelerator that may be absent,
+and these two rules are what keeps a record's other content from a peer.
 
 A document is not sent when its body is missing on disk, when its record is
 locked, or when it is a further link of a locked record: one predicate
 (`scoped_line`) decides both the line and the body.
 
-What a tag sync cannot do, each pinned by a test: delete a record, detach a key,
-edit a value, attach any key but TAG, add a link to a record outside TAG, put
-TAG on a record with several links, bring back a record another of the owner's
-devices deleted, or leave a file no record names.
+What a tag sync cannot do, each pinned by a test in `c/tests.c`: delete a
+record, detach a key, edit a value, attach any key but TAG, add a link to a
+record outside TAG, put TAG on a record with several links or on one this index
+edited, bring back a record another of the owner's devices deleted, leave a
+file no record names, or remove a file that was here before it.
 
 Known and accepted:
 

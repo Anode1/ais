@@ -189,7 +189,8 @@ and does not do:
   link and yours has more links attached, yours does not join the tag.
 - **It is one round.** A later change stays where it was made until you sync
   the tag again. An item edited on one device then arrives beside the old text
-  on the other, as a second item.
+  on the other, as a second item, and the old text does not come back to the
+  device that edited it.
 - **Both devices name the same tag.** With a different tag, or with an ordinary
   Sync on one side, the two do not connect and nothing is sent. A tag in
   another case is the same tag for Latin letters (`Shop`, `shop`) and a

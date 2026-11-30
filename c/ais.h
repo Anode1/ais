@@ -321,6 +321,15 @@ typedef int (*ais_val_cb)(long id, const char *value, void *ctx);
  * several links). Bounded line buffer; forward scan. Returns 0. */
 int  ais_record(ais *a, long id, ais_val_cb cb, void *ctx);
 
+/* How many values record ID holds: 0, 1, or 2 for two or more. Counted from
+ * the store lines, one pass, so it stays true when the `multi` accelerator is
+ * absent. */
+int  ais_record_values(ais *a, long id);
+
+/* Hand CB the FIRST value of record ID, read from the store (by `off` when it
+ * is there, else one pass), whatever `multi` says. 1 when found, else 0. */
+int  ais_first_value(ais *a, long id, ais_val_cb cb, void *ctx);
+
 /* Callback for ais_keys(): receives each distinct key. Return 0 to continue,
  * negative to stop early (ais_keys then returns that value). */
 typedef int (*ais_key_cb)(const char *key, void *ctx);

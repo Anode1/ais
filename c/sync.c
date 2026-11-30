@@ -504,7 +504,9 @@ static int export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_
  * AIS_TAG_MAX_BODIES of them: each costs a struct and a linear lookup, and a
  * payload of ten million empty ones took half a gigabyte and hours. */
 #define AIS_TAG_MAX_BODIES 4096
-struct tagblob { const char *rel; size_t rellen; const uint8_t *data; size_t size; char *placed; };
+#define AIS_TAG_MAX_WRONG  16      /* wrong proofs a tag host takes before it stops */
+struct tagblob { const char *rel; size_t rellen; const uint8_t *data; size_t size;
+                 char *placed; int made; };   /* made: this call created the file */
 struct tagblobs { const char *dir; struct tagblob *b; int n, cap; };
 
 static int tagblob_take(void *ctx, const char *rel, char *outrel, size_t outsz)
@@ -519,7 +521,11 @@ static int tagblob_take(void *ctx, const char *rel, char *outrel, size_t outsz)
             char path[AIS_PATH_MAX];
             if (b->placed == NULL || strcmp(b->placed, rel) != 0)
                 continue;
-            if (snprintf(path, sizeof path, "%s/%s", T->dir, b->placed) < (int)sizeof path)
+            /* Only a file this payload CREATED. Identical bytes under a name
+             * already here are "placed" as that existing file, which may be the
+             * body of a locked document or of a record this sync never saw. */
+            if (b->made &&
+                snprintf(path, sizeof path, "%s/%s", T->dir, b->placed) < (int)sizeof path)
                 unlink(path);
             free(b->placed);
             b->placed = NULL;
@@ -531,9 +537,13 @@ static int tagblob_take(void *ctx, const char *rel, char *outrel, size_t outsz)
         if (b->rellen != rl || memcmp(b->rel, rel, rl) != 0)
             continue;
         if (b->placed == NULL) {
-            char now[AIS_PATH_MAX];
+            char now[AIS_PATH_MAX], want[AIS_PATH_MAX];
+            struct stat st;
+            int was = (snprintf(want, sizeof want, "%s/%s", T->dir, rel) < (int)sizeof want)
+                      && lstat(want, &st) == 0;
             if (place_blob(T->dir, rel, b->data, b->size, now, sizeof now) != 0)
                 return -1;
+            b->made = !(was && strcmp(now, rel) == 0);
             b->placed = strdup(now);
             if (b->placed == NULL)
                 return -1;
@@ -589,6 +599,7 @@ static int import_plain_tag(ais *a, const char *tag, const uint8_t *data, size_t
         T.b[T.n].data = data + off;
         T.b[T.n].size = (size_t)size;
         T.b[T.n].placed = NULL;
+        T.b[T.n].made = 0;
         T.n++;
         off += (size_t)size;
     }
@@ -611,6 +622,23 @@ done:
 
 /* Seal and unseal for either scope: TAG NULL is the whole index. In a tag sync
  * TOKEN is already the derived one (sync_tag_token). */
+/* The unsealed tag payload, for a caller with its own transport and for the
+ * tests: see sync.h. */
+int sync_export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_len, long *records)
+{
+    if (a == NULL || out == NULL || out_len == NULL || !ais_scope_key_ok(tag))
+        return -1;
+    return export_plain_tag(a, tag, out, out_len, records);
+}
+
+int sync_import_plain_tag(ais *a, const char *tag, const uint8_t *data, size_t len,
+                          long *created, long *tagged)
+{
+    if (a == NULL || data == NULL || !ais_scope_key_ok(tag))
+        return -1;
+    return import_plain_tag(a, tag, data, len, created, tagged);
+}
+
 static int export_sealed_x(ais *a, const char *token, const char *tag,
                            uint8_t **out, size_t *out_len, long *records)
 {
@@ -821,12 +849,16 @@ static int serve_core(ais *a, int port, const char *token, int timeout_s, int bi
                             tag ? " or tag" : "");
                     warned = 1;
                 }
-                /* A tag sync ends after three. The retry above is free for the
-                 * whole index, whose only secret is 128 random bits. Here the
-                 * tag is a second one, a word, and each wrong proof is a guess
-                 * at it by someone who already holds the token. */
-                if (tag != NULL && ++wrong >= 3) {
-                    fprintf(stderr, "sync: three wrong answers; this code is spent.\n");
+                /* A tag sync ends after AIS_TAG_MAX_WRONG. The retry above is
+                 * free for the whole index, whose only secret is 128 random
+                 * bits. Here the tag is a second one, a word, and a wrong proof
+                 * may be a guess at it by someone who holds the token. It may
+                 * also be any device on the network sending 32 bytes, which is
+                 * why the limit is not three: sixteen stops a dictionary and
+                 * still costs a prankster sixteen connections to spend a code. */
+                if (tag != NULL && ++wrong >= AIS_TAG_MAX_WRONG) {
+                    fprintf(stderr, "sync: %d wrong answers; this code is spent.\n",
+                            AIS_TAG_MAX_WRONG);
                     goto done;
                 }
             }
@@ -1145,7 +1177,7 @@ static int serve_lan_core(ais *a, int port, int timeout_s, int bidir, const char
 
     printf("AIS LAN sync: serving one peer for up to %ds. On the other device run:\n\n", timeout_s);
     if (tag != NULL) {
-        char word[2 * AIS_KEY_NAME_MAX + 16];
+        char word[4 * AIS_KEY_NAME_MAX + 3];   /* every byte a quote: 4 each, and the pair around */
         shell_word(tag, word, sizeof word);
         printf("    ais --sync http://%s:%d --token %s --just %s\n\n", ip, port, token, word);
         tag_announce(a, tag);
@@ -1727,6 +1759,11 @@ int sync_tag_token(const char *token, const char *tag, char *out, size_t outsz)
 { (void)token; (void)tag; (void)out; (void)outsz; return -1; }
 int sync_tag_count(ais *a, const char *tag, long *records, long *locked)
 { (void)a; (void)tag; (void)records; (void)locked; return -1; }
+int sync_export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_len, long *records)
+{ (void)a; (void)tag; (void)out; (void)out_len; (void)records; return -1; }
+int sync_import_plain_tag(ais *a, const char *tag, const uint8_t *data, size_t len,
+                          long *created, long *tagged)
+{ (void)a; (void)tag; (void)data; (void)len; (void)created; (void)tagged; return -1; }
 int sync_serve_tag(ais *a, int port, const char *token, const char *tag, int timeout_s,
                    sync_tag_stats *st)
 { (void)a; (void)port; (void)token; (void)tag; (void)timeout_s; (void)st; return -1; }

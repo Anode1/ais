@@ -170,16 +170,21 @@ else
     host_done
 fi
 
-# Three wrong answers end a tag host: each is a guess at the tag.
+# Sixteen wrong answers end a tag host: enough to stop a guesser at the tag,
+# and more than stray connections on the network would add up to.
 TOKG=$(host "$AIS" "$W/a" --just shop)
 if [ -z "$TOKG" ]; then
     fail=$((fail+1)); echo "  FAIL guessing: the host did not start: $(cat "$W/host.log")"
 else
-    for g in one two three; do
-        "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOKG" --just "$g" >/dev/null 2>&1
+    g=1
+    while [ $g -le 15 ]; do
+        "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOKG" --just "guess$g" >/dev/null 2>&1
+        g=$((g + 1))
     done
+    no "guessing: fifteen wrong answers do not end the host" "this code is spent" "$(cat "$W/host.log")"
+    "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOKG" --just guess16 >/dev/null 2>&1
     host_done
-    ok "guessing: the host stops after three wrong answers" "this code is spent" "$(cat "$W/host.log")"
+    ok "guessing: the sixteenth does" "16 wrong answers; this code is spent" "$(cat "$W/host.log")"
     "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOKG" --just shop >/dev/null 2>&1; grc=$?
     okeq "guessing: and the right tag no longer connects" "1" "$grc"
 fi
@@ -222,9 +227,10 @@ else
         okeq "release $tag: it received nothing"                "" "$("$OLD" -f "$W/o" --find a-link 2>/dev/null)"
         stop_host
     fi
-    # The release hosts on a port of its own: its port probe refuses one that
-    # still has a closed connection lingering, which this script just left.
-    PORT=$((PORT + 1))
+    # The release hosts on ports of its own, different at each run: its port
+    # probe refuses one that still has a closed connection lingering, which
+    # this script, or its previous run a moment ago, left.
+    PORT=$((20000 + ($$ % 20000)))
     TOK5=$(host "$OLD" "$W/o")
     if [ -z "$TOK5" ]; then
         fail=$((fail+1)); echo "  FAIL release $tag did not start hosting: $(cat "$W/host.log")"
