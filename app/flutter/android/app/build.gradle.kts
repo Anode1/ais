@@ -33,6 +33,15 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // AIS_APP_ID_SUFFIX=.test builds a copy that installs BESIDE the store
+        // app, under its own id, name ("AIS test") and index: a locally built
+        // APK carries the debug key, so over the store app it would need an
+        // uninstall first, which deletes the user's notes. Unset (every release
+        // and test build), the id and the name are as they always were.
+        val idSuffix = System.getenv("AIS_APP_ID_SUFFIX") ?: ""
+        if (idSuffix.isNotEmpty()) applicationIdSuffix = idSuffix
+        manifestPlaceholders["appLabel"] = if (idSuffix.isEmpty()) "AIS" else "AIS test"
     }
 
     signingConfigs {
