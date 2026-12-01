@@ -409,4 +409,15 @@ void main() {
       expect(find.text('rome'), findsNothing);
     });
   });
+
+  group('the tags of a search page (ais_embed_keys_many lines)', () {
+    test('one id per line, keys after the bar, none is an empty string', () {
+      expect(keysManyLines('1|trip italy\n2|\n17|a_b\n'),
+          {1: 'trip italy', 2: '', 17: 'a_b'});
+    });
+    test('a line that is not id|keys is skipped, so that id is asked for alone', () {
+      expect(keysManyLines('x|trip\n|trip\n0|trip\n-3|trip\nno bar\n4|ok'), {4: 'ok'});
+      expect(keysManyLines(''), isEmpty);
+    });
+  });
 }

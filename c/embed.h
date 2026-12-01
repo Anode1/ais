@@ -269,6 +269,16 @@ char *ais_embed_tags_prefix(void *handle, const char *prefix, int count);
  * ID is unknown/deleted; NULL only on bad args / allocation failure. */
 char *ais_embed_keys(void *handle, long id);
 
+/* ais_embed_keys for a page of rows in one pass over the keys. IDS is record
+ * ids separated by blanks, at most AIS_EMBED_KEYS_MANY (512). Returns one
+ * "id|keys\n" line per distinct id, ids ascending, each KEYS exactly what
+ * ais_embed_keys(id) returns. Asking 100 rows one at a time walks every key's
+ * list 100 times (1 s on 3,000 records under 400 keys); this walks it once.
+ * Free with ais_embed_free(). NULL on bad args (an id that is not a positive
+ * number, more than 512 of them) or allocation failure. */
+#define AIS_EMBED_KEYS_MANY 512
+char *ais_embed_keys_many(void *handle, const char *ids);
+
 /* Resolve VALUE to the bounded text a GUI SHOWS (see ais_doc_display): a document
  * blob's CONTENT, else VALUE verbatim. Returns a freshly-allocated, NUL-terminated
  * string (free with ais_embed_free), or NULL on bad args / OOM. Hosts call this

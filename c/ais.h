@@ -415,6 +415,18 @@ typedef int (*ais_tag_cb)(const char *key, long count, void *ctx);
  * Returns 0, the callback's stop code, or -1 on error. */
 int ais_tags(ais *a, ais_tag_cb cb, void *ctx);
 
+/* Callback for ais_keys_of_ids(): record ID is filed under KEY. Return 0 to
+ * continue, non-zero to stop. */
+typedef int (*ais_idkey_cb)(long id, const char *key, void *ctx);
+
+/* The keys of N records in one pass over the keys: for each key ais_tags
+ * emits, in its order, and each id of IDS (ascending, distinct) that ais_get
+ * finds under that key, call CB(id, key). The same test recall makes, so a
+ * detached key is not reported and a deleted record has none. Asking one
+ * record at a time costs a pass over every key apiece; a page of 100 rows
+ * asks once. Returns 0, the callback's stop code, or -1 on error. */
+int ais_keys_of_ids(ais *a, const long *ids, int n, ais_idkey_cb cb, void *ctx);
+
 /* Keyset page of ais_tags, for scrolling a large tag cloud. Emits up to COUNT
  * tags that fall strictly after the (AFTER_COUNT, AFTER_KEY) cursor in the
  * busiest-first order. Pass AFTER_KEY == NULL for the first page; the next

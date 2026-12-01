@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <signal.h>
+#include <errno.h>
 
 #include "ais.h"
 #include "common.h"
@@ -700,6 +701,95 @@ char *ais_embed_keys(void *handle, long id)
     c.a = (ais *)handle; c.want = id; c.b = &b; c.n = 0; c.oom = 0;
     ais_tags((ais *)handle, keys_tag, &c);
     return buf_finish(&b, c.oom);           /* "" if id has no visible keys */
+}
+
+struct many_ctx { const long *ids; struct buf *b; int n, oom; };
+
+static int many_hit(long id, const char *key, void *vp)
+{
+    struct many_ctx *c = vp;
+    int lo = 0, hi = c->n - 1;
+
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (c->ids[mid] == id) {
+            struct buf *b = &c->b[mid];
+            if ((b->len && buf_add(b, " ", 1) < 0) || buf_add(b, key, strlen(key)) < 0)
+                c->oom = 1;
+            return c->oom ? -1 : 0;
+        }
+        if (c->ids[mid] < id)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return 0;
+}
+
+static int long_asc(const void *pa, const void *pb)
+{
+    long a = *(const long *)pa, b = *(const long *)pb;
+    return a < b ? -1 : a > b;
+}
+
+char *ais_embed_keys_many(void *handle, const char *ids)
+{
+    struct buf out = { NULL, 0, 0 };
+    struct buf *per = NULL;
+    long *id = NULL;
+    struct many_ctx c;
+    const char *p;
+    int n = 0, i, m, oom = 0;
+
+    if (handle == NULL || ids == NULL)
+        return NULL;
+    id = malloc(AIS_EMBED_KEYS_MANY * sizeof id[0]);
+    if (id == NULL)
+        return NULL;
+    for (p = ids; *p != '\0'; ) {
+        char *end;
+        long v;
+        if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') { p++; continue; }
+        if (*p < '0' || *p > '9' || n == AIS_EMBED_KEYS_MANY)
+            goto bad;
+        errno = 0;
+        v = strtol(p, &end, 10);
+        if (errno != 0 || v <= 0 ||
+            (*end != '\0' && *end != ' ' && *end != '\t' && *end != '\n' && *end != '\r'))
+            goto bad;
+        id[n++] = v;
+        p = end;
+    }
+    qsort(id, (size_t)n, sizeof id[0], long_asc);
+    for (i = 0, m = 0; i < n; i++)             /* distinct */
+        if (m == 0 || id[m - 1] != id[i])
+            id[m++] = id[i];
+    n = m;
+    per = calloc(n > 0 ? (size_t)n : 1, sizeof per[0]);
+    if (per == NULL)
+        goto bad;
+    c.ids = id; c.b = per; c.n = n; c.oom = 0;
+    if (ais_keys_of_ids((ais *)handle, id, n, many_hit, &c) != 0 && !c.oom) {
+        for (i = 0; i < n; i++) free(per[i].p);
+        free(per);
+        goto bad;                              /* the engine could not answer */
+    }
+    oom = c.oom;
+    for (i = 0; i < n && !oom; i++) {
+        char num[32];
+        int k = snprintf(num, sizeof num, "%ld|", id[i]);
+        if (buf_add(&out, num, (size_t)k) < 0 ||
+            (per[i].len && buf_add(&out, per[i].p, per[i].len) < 0) ||
+            buf_add(&out, "\n", 1) < 0)
+            oom = 1;
+    }
+    for (i = 0; i < n; i++) free(per[i].p);
+    free(per);
+    free(id);
+    return buf_finish(&out, oom);
+bad:
+    free(id);
+    return NULL;
 }
 
 int ais_embed_compact(void *handle, int forget)

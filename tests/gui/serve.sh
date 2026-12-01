@@ -406,6 +406,22 @@ ok "del-ids: a number with letters after it is not an id" "deleted 0" \
    "$(printf '%sabc' "$(curl -s "$B/api/get?keys=gtag" | cut -d'|' -f1 | sed -n 1p)" | curl -s -X POST --data-binary @- "$B/api/del-ids")"
 ok "del-ids: and that record is still there" "g three" "$(curl -s "$B/api/get?keys=gtag")"
 
+# --- /api/get?meta=1: each row carries its live tags, busiest tag first -----
+# The page reads them in one pass for the whole page; a detached tag and a
+# deleted row must not show, and a page over 512 rows takes the per-row path.
+printf 'm one' | curl -s -X POST --data-binary @- "$B/api/put?keys=mtag+Mzed+m%2Fx" >/dev/null
+printf 'm two' | curl -s -X POST --data-binary @- "$B/api/put?keys=mtag+mgone" >/dev/null
+printf 'm three' | curl -s -X POST --data-binary @- "$B/api/put?keys=mtag" >/dev/null
+m2=$(curl -s "$B/api/get?keys=mtag" | grep 'm two' | cut -d'|' -f1)
+curl -s -X POST "$B/api/update?id=$m2&keys=-mgone+madded" >/dev/null
+m3=$(curl -s "$B/api/get?keys=mtag" | grep 'm three' | cut -d'|' -f1)
+printf '%s' "$m3" | curl -s -X POST --data-binary @- "$B/api/del-ids" >/dev/null
+mm=$(curl -s "$B/api/get?keys=mtag&meta=1&count=100")
+ok "meta: a row carries its tags, the busiest first, in their filed form" "|mtag m_x mzed|m one" "$mm"
+ok "meta: an attached tag shows and a detached one does not" "|mtag madded|m two" "$mm"
+no "meta: a deleted row is not listed" "m three" "$mm"
+ok "meta: the unpaged list gives the same lines" "$mm" "$(curl -s "$B/api/get?keys=mtag&meta=1")"
+
 # --- the timeline's date range: ?to= is shared with rename-tag and must still filter
 empty "timeline: to= before every record gives nothing" \
    "$(curl -s "$B/api/timeline?count=10&to=2001-01-01")"

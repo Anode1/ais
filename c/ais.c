@@ -2869,6 +2869,66 @@ int ais_tags(ais *a, ais_tag_cb cb, void *ctx)
     return ais_tags_page(a, 0, NULL, 0, cb, ctx);   /* whole cloud, no cursor */
 }
 
+/* See ais.h. */
+struct kof {
+    ais *a;
+    const long *ids;
+    int n;
+    ais_idkey_cb cb;
+    void *ctx;
+    const char *key;
+    int stop;
+};
+
+static int kof_id(long id, void *vp)
+{
+    struct kof *k = vp;
+    int lo = 0, hi = k->n - 1;
+
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (k->ids[mid] == id) {
+            k->stop = k->cb(id, k->key, k->ctx);
+            return k->stop != 0 ? -1 : 0;
+        }
+        if (k->ids[mid] < id)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return 0;
+}
+
+static int kof_tag(const char *key, long count, void *vp)
+{
+    struct kof *k = vp;
+    char kbuf[AIS_KEY_MAX];
+    char *kv[1];
+
+    (void)count;
+    if (strlen(key) >= sizeof kbuf)
+        return 0;
+    strcpy(kbuf, key);                      /* ais_get tokenizes in place */
+    kv[0] = kbuf;
+    k->key = key;
+    ais_get(k->a, kv, 1, AIS_AND, kof_id, k);
+    return k->stop != 0 ? -1 : 0;
+}
+
+int ais_keys_of_ids(ais *a, const long *ids, int n, ais_idkey_cb cb, void *ctx)
+{
+    struct kof k;
+    int rc;
+
+    if (a == NULL || cb == NULL || n < 0 || (n > 0 && ids == NULL))
+        return -1;
+    if (n == 0)
+        return 0;
+    k.a = a; k.ids = ids; k.n = n; k.cb = cb; k.ctx = ctx; k.key = NULL; k.stop = 0;
+    rc = ais_tags(a, kof_tag, &k);
+    return k.stop != 0 ? k.stop : (rc < 0 ? -1 : 0);
+}
+
 /* Keep the best CAP entries of a stream in tag_cmp order, in a fixed array: the
  * top-N a prefix lookup returns, with no heap and no sort afterwards. */
 static void tag_top_insert(struct tag_entry *top, int *n, int cap,

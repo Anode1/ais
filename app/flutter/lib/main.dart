@@ -821,7 +821,24 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       _ais!.recallPage(keys, orMode: _matchAny, after: 0, count: _recallPage);
   List<Hit> _findHits(String needle) =>
       widget.findLookup?.call(needle) ?? _ais?.find(needle) ?? const [];
-  String _keysFor(int id) => (_ais?.keysOf(id) ?? '').trim();
+  // The tags of the rows a search is about to show, read in one engine pass
+  // (keysOfMany) and kept for that one search: each row asked the engine twice
+  // before, once for the project filter and once for its tag line.
+  Map<int, String> _keysPage = const {};
+  void _primeKeys(Iterable<int> ids) {
+    final e = _ais;
+    Map<int, String> got = const {};
+    if (e != null) {
+      try {
+        got = e.keysOfMany(ids);
+      } catch (_) {
+        got = const {}; // each row asks for itself, as before
+      }
+    }
+    _keysPage = got;
+  }
+
+  String _keysFor(int id) => (_keysPage[id] ?? _ais?.keysOf(id) ?? '').trim();
 
   void _recall() {
     final keys = _normKeys(_q.text);
@@ -835,6 +852,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     _searchAll = false;
     final sent = scope.isEmpty || _matchAny ? keys : '$scope $keys';
     final page = _recallHits(sent);
+    final found = _findHits(_q.text.trim());
+    _primeKeys([for (final h in page) h.id, for (final h in found) h.id]);
     // Exclude ids still inside their Undo window: a re-query must not resurrect
     // a row the user just deleted.
     final g = oneRowPerRecord(page
@@ -848,7 +867,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     // lists is not repeated. The OR chip means nothing here: find takes no keys;
     // the project does, through the rows' tags.
     final tagIds = {for (final h in page) h.id};
-    final gv = oneRowPerRecord(_findHits(_q.text.trim())
+    final gv = oneRowPerRecord(found
         .where((h) =>
             !_hiddenId(h.id) &&
             !tagIds.contains(h.id) &&
@@ -856,6 +875,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         .toList());
     final v = gv.rows;
     final keysMap = {for (final h in [...r, ...v]) h.id: _keysFor(h.id)};
+    _keysPage = const {}; // an edit after this search must be read afresh
     setState(() {
       _query = keys;
       _querySent = sent;
@@ -882,6 +902,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   void _loadMoreRecall() {
     if (_ais == null || !_recallMore || _textSearch || _query.isEmpty) return;
     final page = _ais!.recallPage(_querySent, orMode: _matchAny, after: _recallBefore, count: _recallPage);
+    _primeKeys([for (final h in page) h.id]);
     final gm = oneRowPerRecord(page
         .where((h) =>
             !_hiddenId(h.id) &&
@@ -889,7 +910,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         .toList());
     final fresh = gm.rows;
     final extra = gm.extra;
-    final keysMap = {for (final h in fresh) h.id: _ais!.keysOf(h.id).trim()};
+    final keysMap = {for (final h in fresh) h.id: _keysFor(h.id)};
+    _keysPage = const {};
     setState(() {
       // New tag rows go BEFORE the value section, and a value row this page
       // proves is really a tag match is promoted (its value copy dropped).
@@ -922,13 +944,15 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   // submit, or view change.
   void _findText() {
     if (_ais == null || _query.isEmpty) return;
-    final r = _ais!
-        .find(_query)
+    final all = _ais!.find(_query);
+    _primeKeys([for (final h in all) h.id]);
+    final r = all
         .where((h) =>
             !_hiddenId(h.id) &&
             (_resultScope.isEmpty || _filedUnder(h.id, _resultScope)))
         .toList();
-    final keysMap = {for (final h in r) h.id: _ais!.keysOf(h.id).trim()};
+    final keysMap = {for (final h in r) h.id: _keysFor(h.id)};
+    _keysPage = const {};
     setState(() {
       _searched = true;
       _textSearch = true;

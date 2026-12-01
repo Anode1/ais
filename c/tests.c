@@ -7450,6 +7450,136 @@ static void test_embed_untag(void)
     scratch_rm(dir);
 }
 
+/* ais_embed_keys_many against ais_embed_keys: every id from 0 to past the last
+ * gets the same keys from the one pass as from the walk per record. */
+static int keys_many_same(void *h, long upto, const char *what)
+{
+    char ids[8192], want[32];
+    char *many, *line;
+    size_t used = 0;
+    long id;
+    int same = 1;
+
+    for (id = upto; id >= 1; id--)             /* descending: the call sorts */
+        used += (size_t)snprintf(ids + used, sizeof ids - used, "%ld ", id);
+    many = ais_embed_keys_many(h, ids);
+    if (many == NULL) { printf("    keys_many %s: NULL\n", what); return 0; }
+    line = many;
+    for (id = 1; id <= upto; id++) {
+        char *one = ais_embed_keys(h, id);
+        char *nl = strchr(line, '\n');
+        size_t pre = (size_t)snprintf(want, sizeof want, "%ld|", id);
+        if (one == NULL || nl == NULL || strncmp(line, want, pre) != 0 ||
+            strlen(one) != (size_t)(nl - line) - pre ||
+            strncmp(line + pre, one, strlen(one)) != 0) {
+            printf("    keys_many %s: id %ld walk '%s' pass '%.*s'\n", what, id,
+                   one ? one : "(null)", nl ? (int)(nl - line) : 0, line);
+            same = 0;
+        }
+        ais_embed_free(one);
+        if (nl == NULL) break;
+        line = nl + 1;
+    }
+    if (*line != '\0') same = 0;               /* no line beyond the ids asked */
+    ais_embed_free(many);
+    return same;
+}
+
+static void test_embed_keys_many(void)
+{
+    const char *dir = "/tmp/ais_ut_ekmany", *dir2 = "/tmp/ais_ut_ekmany2";
+    void *h, *h2;
+    char *r;
+    char big[8192];
+    size_t used = 0;
+    FILE *f;
+    int i;
+
+    scratch_rm(dir); scratch_rm(dir2);
+    h = ais_embed_open(dir);
+    CHECK(h != NULL, "keys many: open");
+    if (h == NULL) { scratch_rm(dir); return; }
+
+    r = ais_embed_keys_many(h, "");
+    CHECK(r != NULL && r[0] == '\0', "keys many: no ids -> an empty answer");
+    ais_embed_free(r);
+    r = ais_embed_keys_many(h, "7");
+    CHECK(r != NULL && strcmp(r, "7|\n") == 0, "keys many: an id nothing holds has no keys");
+    ais_embed_free(r);
+
+    /* every way a key gets onto a record: typed case, a folded name, a due
+     * key, a non-ASCII key, a key shared by many, a record with one link more */
+    for (i = 0; i < 40; i++) {
+        char keys[128], val[64];
+        snprintf(keys, sizeof keys, "common k%d %s%s", i % 7,
+                 i % 3 == 0 ? "Trip " : "", i % 5 == 0 ? "a/b due:2030-01-02" : "\xd1\x80\xd0\xb5\xd1\x86");
+        snprintf(val, sizeof val, "value number %d", i);
+        ais_embed_store(h, keys, val);
+    }
+    ais_embed_store(h, "", "a record with no keys at all");
+    CHECK(keys_many_same(h, 45, "fresh"), "keys many: the same keys as the walk, fresh records");
+
+    r = ais_embed_keys_many(h, "3 1 3 2\n1");
+    CHECK(r != NULL && strncmp(r, "1|", 2) == 0 && strstr(r, "\n2|") != NULL &&
+          strstr(r, "\n3|") != NULL && strstr(strstr(r, "\n3|") + 1, "\n3|") == NULL,
+          "keys many: ids in any order, each answered once, ascending");
+    ais_embed_free(r);
+
+    /* edits: attach, detach, both at once, a delete, a tag removed from all,
+     * a tag renamed into one that exists */
+    ais_embed_update(h, 2, "added");
+    ais_embed_update(h, 3, "-common");
+    ais_embed_update(h, 4, "Later -k4 -Trip");
+    ais_embed_update(h, 5, "-k5");
+    ais_embed_update(h, 5, "k5");             /* detached, then back */
+    ais_embed_del(h, 6);
+    ais_embed_del(h, 21);
+    CHECK(keys_many_same(h, 45, "edited"), "keys many: the same after attach, detach and delete");
+    ais_embed_untag(h, "k1");
+    ais_embed_rename_tag(h, "k2", "k3");
+    ais_embed_rename_tag(h, "a/b", "ab");
+    CHECK(keys_many_same(h, 45, "sets"), "keys many: the same after Remove tag and Rename tag");
+
+    /* records and facts that arrive from another index */
+    h2 = ais_embed_open(dir2);
+    if (h2 != NULL) {
+        ais_embed_store(h2, "common far", "value number 1");      /* a value both hold */
+        ais_embed_store(h2, "far Trip", "only the other index had this");
+        ais_embed_update(h2, 1, "-common");
+        f = tmpfile();
+        if (f != NULL) {
+            feed_export((ais *)h2, f);
+            rewind(f);
+            feed_import_from((ais *)h, f);
+            fclose(f);
+        }
+        ais_embed_close(h2);
+    }
+    CHECK(keys_many_same(h, 50, "merged"), "keys many: the same after a merge from another index");
+
+    ais_embed_compact(h, 0);
+    CHECK(keys_many_same(h, 50, "compacted"), "keys many: the same after compaction");
+    ais_embed_compact(h, 1);
+    CHECK(keys_many_same(h, 50, "purged"), "keys many: the same after deleted records are forgotten");
+
+    /* refusals */
+    CHECK(ais_embed_keys_many(NULL, "1") == NULL && ais_embed_keys_many(h, NULL) == NULL,
+          "keys many: no handle or no ids -> NULL");
+    CHECK(ais_embed_keys_many(h, "1 x") == NULL && ais_embed_keys_many(h, "1,2") == NULL &&
+          ais_embed_keys_many(h, "-1") == NULL && ais_embed_keys_many(h, "0") == NULL &&
+          ais_embed_keys_many(h, "3abc") == NULL, "keys many: anything but positive numbers -> NULL");
+    for (i = 1; i <= AIS_EMBED_KEYS_MANY; i++)
+        used += (size_t)snprintf(big + used, sizeof big - used, "%d ", i);
+    r = ais_embed_keys_many(h, big);
+    CHECK(r != NULL, "keys many: 512 ids are answered");
+    ais_embed_free(r);
+    snprintf(big + used, sizeof big - used, "513");
+    CHECK(ais_embed_keys_many(h, big) == NULL, "keys many: 513 ids -> NULL");
+
+    ais_embed_close(h);
+    scratch_rm(dir); scratch_rm(dir2);
+}
+
 /* The app's seam for a tag sync: the count, and one host/join round whose
  * results come back as text. */
 static void test_embed_tag_sync(void)
@@ -9371,6 +9501,7 @@ int main(void)
     test_tag_sync_socket();
     test_embed_tag_sync();
     test_embed_untag();
+    test_embed_keys_many();
     printf("sync transport (doc blob carry + dedup + version guard):\n");
     test_sync_blob();
     printf("embed sync (FFI bidir, one-tap converge):\n");

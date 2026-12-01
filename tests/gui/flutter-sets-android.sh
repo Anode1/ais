@@ -238,6 +238,11 @@ sleep 2
 type_field "$TR" || die "could not type the search"
 "$ADB" shell input keyevent 66 >/dev/null 2>&1
 sleep 4
+# each row's tag line, read for the whole page in one engine pass (keysOfMany)
+on_screen "content-desc=\"SETS-$$-a1&#10;$TR\"" && ok "search: a row shows its tag" \
+                                              || bad "search: the row SETS-$$-a1 does not show the tag $TR"
+on_screen "content-desc=\"SETS-$$-c1&#10;$TR\"" && ok "search: a renamed-in row shows the tag it joined" \
+                                              || bad "search: the row SETS-$$-c1 does not show the tag $TR"
 open_delete() {
     tap_text 'content-desc="8 results"' || die "no '8 results' count to tap"
     sleep 2

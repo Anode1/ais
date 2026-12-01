@@ -92,6 +92,8 @@ typedef _TagsPrefixC = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>, Int3
 typedef _TagsPrefixD = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>, int);
 typedef _KeysC = Pointer<Utf8> Function(Pointer<Void>, Long);
 typedef _KeysD = Pointer<Utf8> Function(Pointer<Void>, int);
+typedef _KeysManyC = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
+typedef _KeysManyD = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
 typedef _DefaultSetC = Int32 Function(Pointer<Utf8>);
 typedef _DefaultSetD = int Function(Pointer<Utf8>);
 typedef _LocateC = Int32 Function(Pointer<Utf8>, IntPtr);     // (out, outsz)
@@ -248,6 +250,8 @@ class AisEngine {
   late final _TagsPrefixD _tagsPrefixFn =
       _lib.lookupFunction<_TagsPrefixC, _TagsPrefixD>('ais_embed_tags_prefix');
   late final _KeysD _keysFn = _lib.lookupFunction<_KeysC, _KeysD>('ais_embed_keys');
+  late final _KeysManyD _keysManyFn =
+      _lib.lookupFunction<_KeysManyC, _KeysManyD>('ais_embed_keys_many');
   late final _DelD _del = _lib.lookupFunction<_DelC, _DelD>('ais_embed_del');
   late final _UpdateD _update = _lib.lookupFunction<_UpdateC, _UpdateD>('ais_embed_update');
   late final _UntagD _untag = _lib.lookupFunction<_UntagC, _UntagD>('ais_embed_untag');
@@ -425,6 +429,27 @@ class AisEngine {
         final i = l.indexOf('|');
         return TagRow(l.substring(i + 1), int.tryParse(l.substring(0, i)) ?? 0);
       }).toList();
+
+  /// [keysOf] for a page of rows: the engine reads every tag's list once for
+  /// all of [ids], where keysOf reads them once per id (1 s for 100 rows on
+  /// 3,000 records under 400 tags). An id the engine did not answer is absent
+  /// from the map, and the caller asks keysOf for it.
+  Map<int, String> keysOfMany(Iterable<int> ids) {
+    final out = <int, String>{};
+    final want = ids.where((i) => i > 0).toSet().toList();
+    for (var at = 0; at < want.length; at += keysManyMax) {
+      final arg = want.skip(at).take(keysManyMax).join(' ').toNativeUtf8();
+      final p = _keysManyFn(_h, arg);
+      malloc.free(arg);
+      if (p == nullptr) continue;
+      try {
+        out.addAll(keysManyLines(engineText(p)));
+      } finally {
+        _free(p);
+      }
+    }
+    return out;
+  }
 
   /// Record [id]'s keys as one space-separated string, for a chip editor. '' if
   /// the record has no keys or the id is unknown/deleted.

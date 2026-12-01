@@ -57,6 +57,12 @@ static void *work(void *unused)
         /* the app's links import: a bookmarks HTML or a links CSV, parsed in
          * its own frame, then the batched store pass. */
         g_rc = (ais_embed_import_links(h, g_folder, NULL, 0) <= 0) ? 6 : 0;
+    } else if (strcmp(g_mode, "keysmany") == 0) {
+        /* the app's search page: the tags of its rows in one pass, the tag
+         * list (with the tomb set) and one ais_get per tag below it. */
+        char *r = ais_embed_keys_many(h, "1 2");
+        g_rc = (r == NULL || strncmp(r, "1|", 2) != 0) ? 12 : 0;
+        ais_embed_free(r);
     } else if (strcmp(g_mode, "untag") == 0) {
         /* the app's Remove tag: ais_untag_key, one ais_update per record under
          * the tag. The index holds two such records. */

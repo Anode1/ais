@@ -759,8 +759,7 @@ static const char PAGE[] =
 "var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(before&&!(last<before))return;before=last;"
 "for(var i=0;i<L.length;i++){var a=L[i].indexOf('|'),b=L[i].indexOf('|',a+1),c=L[i].indexOf('|',b+1);"
 "if(fn(L[i].slice(0,a),L[i].slice(b+1,c)))return}}}"
-/* The ids come from /api/get without meta=1: with it the server finds each
- * item's tags by walking every tag's list (keys_of).
+/* The ids come from /api/get without meta=1, which reads no tags at all.
  * The tags come from the timeline of one tag: an all-tags search counts there
  * the items with more tags than it names, an any-tag search inside a project
  * keeps the ids the project's timeline holds. */
@@ -1471,11 +1470,82 @@ static int http_header(const char *hdrs, const char *name, char *out, size_t out
 }
 
 /* ---- get: stream each matching record's values to the socket ------------ */
-struct sink { ais *a; int fd; int meta; };
+struct sink { ais *a; int fd; int meta; struct pagekeys *pk; };
+
+/* The keys of one page of rows, read in ONE pass over the tags
+ * (ais_keys_of_ids) before the rows are written. keys_of below asks per row
+ * and walks every tag's list each time: 1 s for 100 rows on 3,000 records
+ * under 400 tags. A page over PAGEKEYS_MAX rows, or a row this pass did not
+ * see, is answered by keys_of as before. */
+#define PAGEKEYS_MAX 512
+struct pagekeys {
+    long id[PAGEKEYS_MAX];
+    char *keys[PAGEKEYS_MAX];      /* heap, NULL = no keys */
+    size_t len[PAGEKEYS_MAX];
+    int n, over, oom;
+};
+
+static int pagekeys_find(const struct pagekeys *pk, long id)
+{
+    int lo = 0, hi = pk->n - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (pk->id[mid] == id)
+            return mid;
+        if (pk->id[mid] < id)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return -1;
+}
+
+static int pagekeys_id(long id, void *vp)      /* ais_get_page: ids ascend */
+{
+    struct pagekeys *pk = vp;
+    if (pk->n > 0 && pk->id[pk->n - 1] >= id)
+        return 0;
+    if (pk->n == PAGEKEYS_MAX) { pk->over = 1; return 1; }
+    pk->id[pk->n] = id; pk->keys[pk->n] = NULL; pk->len[pk->n] = 0;
+    pk->n++;
+    return 0;
+}
+
+static int pagekeys_hit(long id, const char *key, void *vp)
+{
+    struct pagekeys *pk = vp;
+    int i = pagekeys_find(pk, id);
+    size_t kl = strlen(key);
+    char *q;
+
+    if (i < 0)
+        return 0;
+    if (pk->len[i] + kl + 2 > AIS_LINE_MAX)    /* keys_of drops the tail too */
+        return 0;
+    q = realloc(pk->keys[i], pk->len[i] + kl + 2);
+    if (q == NULL) { pk->oom = 1; return 1; }
+    if (pk->len[i] > 0)
+        q[pk->len[i]++] = ' ';
+    memcpy(q + pk->len[i], key, kl + 1);
+    pk->len[i] += kl;
+    pk->keys[i] = q;
+    return 0;
+}
+
+static void pagekeys_free(struct pagekeys *pk)
+{
+    int i;
+    if (pk == NULL)
+        return;
+    for (i = 0; i < pk->n; i++)
+        free(pk->keys[i]);
+    free(pk);
+}
 
 /* keys-of-id: which visible tags is record ID filed under? Mirrors the embed
  * layer's keysOf -- walk the tags, and for each ask ais_get whether ID is a
- * member. O(tags). Space-separated into BUF ("" if none; a full buffer drops
+ * member. One pass over every tag's list per call: for one record (the edit
+ * sheet), and for the rows the page pass above did not cover. Space-separated into BUF ("" if none; a full buffer drops
  * the tail rather than overflowing). */
 struct keyhit { long want; int found; };
 static int keyhit_cb(long id, void *vp)
@@ -1564,8 +1634,14 @@ static int on_value(long id, const char *value, void *vp)
     write_all(s->fd, id_buf, (size_t)n);
     if (s->meta) {                 /* id|keys|value: the recall view shows tags */
         static char kbuf[AIS_LINE_MAX];
-        keys_of(s->a, id, kbuf, sizeof kbuf);
-        write_all(s->fd, kbuf, strlen(kbuf));
+        int at = s->pk != NULL ? pagekeys_find(s->pk, id) : -1;
+        if (at >= 0) {
+            if (s->pk->keys[at] != NULL)
+                write_all(s->fd, s->pk->keys[at], s->pk->len[at]);
+        } else {
+            keys_of(s->a, id, kbuf, sizeof kbuf);
+            write_all(s->fd, kbuf, strlen(kbuf));
+        }
         write_all(s->fd, "|", 1);
     }
     write_all(s->fd, v, strlen(v));
@@ -1594,11 +1670,27 @@ static void do_get(ais *a, char *keys, int want_or, long after, int count,
          tok = strtok_r(NULL, " ", &save))
         kv[nkeys++] = tok;
 
-    s.a = a; s.fd = fd; s.meta = meta;
+    s.a = a; s.fd = fd; s.meta = meta; s.pk = NULL;
+    if (nkeys == 0)
+        return;
+    /* meta: the page's ids first, then their keys in one pass, then the rows */
+    if (meta) {
+        struct pagekeys *pk = malloc(sizeof *pk);
+        if (pk != NULL) {
+            pk->n = 0; pk->over = 0; pk->oom = 0;
+            ais_get_page(a, kv, nkeys, want_or ? AIS_OR : AIS_AND, after, count,
+                         pagekeys_id, pk);
+            if (!pk->over && pk->n > 0 &&
+                ais_keys_of_ids(a, pk->id, pk->n, pagekeys_hit, pk) == 0 && !pk->oom)
+                s.pk = pk;
+            else
+                pagekeys_free(pk);
+        }
+    }
     /* Keyset page: emit COUNT matches with id > AFTER (0/0 = the whole set), so
      * the page infinite-scrolls a large result instead of loading it whole. */
-    if (nkeys > 0)
-        ais_get_page(a, kv, nkeys, want_or ? AIS_OR : AIS_AND, after, count, on_id, &s);
+    ais_get_page(a, kv, nkeys, want_or ? AIS_OR : AIS_AND, after, count, on_id, &s);
+    pagekeys_free(s.pk);
 }
 
 /* ---- put: the WHOLE body is one record ----------------------------------

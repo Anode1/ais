@@ -128,3 +128,20 @@ Map<int, int> timelineTagCounts(String text) {
   }
   return (ids, others);
 }
+
+/// The most ids one ais_embed_keys_many call takes (AIS_EMBED_KEYS_MANY).
+const keysManyMax = 512;
+
+/// The engine's "id|keys" lines as a map. A line that is not that shape is
+/// skipped, so its id is asked for one at a time.
+Map<int, String> keysManyLines(String text) {
+  final out = <int, String>{};
+  for (final l in text.split('\n')) {
+    final bar = l.indexOf('|');
+    if (bar <= 0) continue;
+    final id = int.tryParse(l.substring(0, bar));
+    if (id == null || id <= 0) continue;
+    out[id] = l.substring(bar + 1);
+  }
+  return out;
+}

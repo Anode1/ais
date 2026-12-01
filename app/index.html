@@ -1057,8 +1057,7 @@ async function grpWalk(tag, fn) {
     }
   }
 }
-// The ids come from /api/get without meta=1: with it the server finds each
-// item's tags by walking every tag's list (keys_of in c/serve.c).
+// The ids come from /api/get without meta=1, which reads no tags at all.
 // The tags come from the timeline of one tag: an all-tags search counts there
 // the items with more tags than it names, an any-tag search inside a project
 // keeps the ids the project's timeline holds.
