@@ -8,6 +8,16 @@ Before tagging, run `scripts/release-notes.sh vX.Y.Z`: it prepends the commit
 subjects since the previous tag, then edit them down to what a user needs to
 know. The old entries below the two newest are the raw subjects.
 
+## v0.3.48 (2026-11-30)
+
+- Sync one tag: two devices exchange only the items under one tag, and only that tag goes with them. Nothing is deleted on either device. From a tag's menu or from Sync & backup, in the app, the web page and the PWA; CLI: `ais --sync ... --just TAG`.
+- Rename tag, in a tag's menu: every item under the tag moves to the new name, with Undo for 5 seconds. A name that another tag has joins the two. The app's tag menu also gains Remove tag, which the web page had.
+- Delete all these items: after a search by tags, the result count opens a menu that deletes every item the search found, after one question, with Undo for 8 seconds.
+- Import bookmarks is on the empty start screen.
+- Joining a sync asks first when the address is outside the private networks.
+- A search page shows its rows' tags after one pass over the tags: 0.04 s for 100 rows on 3,000 items under 400 tags, where it took 0.97 s.
+- API: `POST /api/rename-tag?keys=OLD&to=NEW`, `POST /api/del-ids`.
+
 ## v0.3.47 (2026-11-12)
 
 - App: a note holding bytes that are not UTF-8 (a bookmarks CSV saved by Excel, for one) no longer stops Recent and the Tags view from opening; the byte shows as "�".
