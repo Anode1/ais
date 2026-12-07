@@ -305,6 +305,21 @@ the screenshot sizes it wants; take them from the phone.
 Review runs a day or two. A rejection arrives with a guideline number and a reply
 box, and answering in the box is usually faster than resubmitting.
 
+**Every later version.** A tag uploads its build to TestFlight and stops there;
+the store keeps the previous version until a new one is submitted.
+
+1. Write What's New into `fastlane/metadata/ios/en-US/release_notes.txt`
+   (`../public-text.txt` says what goes in it), commit and push.
+2. `gh workflow run appstore.yml -f tag=vX.Y.Z`. The job creates the version,
+   attaches the tag's build, sets What's New and submits to App Review; the
+   version goes live when Apple approves it. It stops if the notes file has not
+   changed since the previous tag.
+
+By hand, when the job is red:
+[the app's Distribution tab](https://appstoreconnect.apple.com/apps/6820540879/distribution)
+> **+** beside "iOS App" in the sidebar > the version number > paste What's New
+> Build > Add Build > the tag's build > Save > Add for Review > Submit.
+
 ## Never automatable
 
 Enrolment and identity verification, the licence decision in step 0, whether the

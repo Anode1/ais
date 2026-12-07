@@ -1,0 +1,73 @@
+# appstore.yml: submit a tagged iPhone build to App Review.
+#
+#   gh workflow run appstore.yml -f tag=vX.Y.Z
+#
+# flutter.yml's ios-release job has already uploaded the tag's build. This
+# creates the App Store version, attaches that build, sets What's New from
+# fastlane/metadata/ios/en-US/release_notes.txt and submits; the version goes
+# live when Apple approves it (fastlane/Deliverfile). Run by hand only, so a
+# tag meant for TestFlight alone is never sent to review.
+# Procedure: doc/dev/IOS_RELEASE.md, "The App Store".
+name: appstore
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'the release tag, vX.Y.Z'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    name: submit to App Review
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the tag, its commit count, the notes' history
+
+      # The build number is the commit count at the tag, as tool/version.sh
+      # stamped it into the ipa. Notes unchanged since the previous tag are the
+      # previous release's, and the job stops.
+      - name: version, build number, What's New
+        id: v
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a release tag: $TAG" >&2; exit 1; }
+          git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "no tag $TAG" >&2; exit 1; }
+          notes=fastlane/metadata/ios/en-US/release_notes.txt
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^")
+          if [ -z "$(git log -1 --format=%h "$prev.." -- "$notes")" ]; then
+            echo "$notes has not changed since $prev: write this release's What's New first" >&2
+            exit 1
+          fi
+          echo "name=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "number=$(git rev-list --count "$TAG")" >> "$GITHUB_OUTPUT"
+          cat "$notes"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: fastlane
+        run: gem install fastlane -N
+
+      # deliver waits until App Store Connect has finished processing the build.
+      - name: submit
+        env:
+          KEY: ${{ secrets.APPSTORE_KEY_P8_BASE64 }}
+          KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          NAME: ${{ steps.v.outputs.name }}
+          NUMBER: ${{ steps.v.outputs.number }}
+          FASTLANE_SKIP_UPDATE_CHECK: '1'
+        run: |
+          set -e
+          python3 -c 'import os, json, base64; print(json.dumps({"key_id": os.environ["KEY_ID"], "issuer_id": os.environ["ISSUER_ID"], "key": base64.b64decode(os.environ["KEY"]).decode(), "in_house": False}))' > "$RUNNER_TEMP/key.json"
+          fastlane deliver --api_key_path "$RUNNER_TEMP/key.json" \
+                --app_version "$NAME" --build_number "$NUMBER"

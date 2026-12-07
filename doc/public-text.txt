@@ -62,8 +62,9 @@ Review notes:   carried over from the previous version; the long form Apple
                 fastlane/metadata/ios/en-US/review_information/notes.txt
 
 What's New: one line per item from doc/RELEASE_NOTES.md since the version on
-the store, app items only. Paste from a file, never from a terminal: the store
-keeps every line break.
+the store, app items only, in fastlane/metadata/ios/en-US/release_notes.txt;
+appstore.yml uploads that file. When pasting by hand, paste from the file,
+never from a terminal: the store keeps every line break.
 
 Description:
 

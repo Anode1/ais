@@ -185,7 +185,9 @@ no macOS runner to give it and gave up; the Linux jobs finished. v0.3.31 hit
 this on both workflows at once. `gh run rerun <id> --failed` reruns only those
 jobs, and the publish step then runs with the artifacts the first attempt kept.
 
-**5. What stays manual.** Uploading the `.aab` to Play (`ANDROID_RELEASE.md`),
+**5. What stays manual.** Uploading the `.aab` to Play (`ANDROID_RELEASE.md`);
+submitting the iPhone build to the App Store, which is one command after the
+What's New text is committed (`IOS_RELEASE.md`, "The App Store");
 and the AUR: the reference `PKGBUILD` moves with this repo, the copy users
 install lives in the AUR repository and needs the same `pkgver`, `pkgrel=1` and a
 regenerated `.SRCINFO`; and the OBS checkout, which takes the files

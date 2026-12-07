@@ -1,0 +1,22 @@
+# Deliverfile: what `fastlane deliver` sends to App Store Connect when
+# .github/workflows/appstore.yml submits a build to App Review. The workflow
+# adds --api_key_path, --app_version and --build_number.
+#
+# Only the What's New text (metadata/ios/en-US/release_notes.txt) is uploaded:
+# deliver sends the fields it finds a file for, and no other listing file is
+# kept under that directory. The binary is already there (flutter.yml's
+# ios-release job), and the screenshots are left as the store has them.
+
+app_identifier "com.aisindex.ais"
+metadata_path "./fastlane/metadata/ios"
+
+skip_binary_upload true
+skip_screenshots true
+
+submit_for_review true
+automatic_release true            # live as soon as Apple approves
+
+force true                        # no HTML preview to confirm
+run_precheck_before_submit false
+precheck_include_in_app_purchases false
+submission_information({ add_id_info_uses_idfa: false })

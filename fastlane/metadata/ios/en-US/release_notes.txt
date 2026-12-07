@@ -1,0 +1,6 @@
+- Sync one tag: two devices exchange only the items under one tag. Nothing is deleted on either device. From a tag's menu or from Sync & backup.
+- Rename tag and Remove tag, in a tag's menu. Both keep the items, with Undo for 5 seconds.
+- Delete all these items: after a search by tags, the result count opens a menu that deletes every item the search found, after one question, with Undo for 8 seconds.
+- Import bookmarks is on the empty start screen.
+- Joining a sync asks first when the address is outside the private networks.
+- Search results show their tags sooner on a large index.
