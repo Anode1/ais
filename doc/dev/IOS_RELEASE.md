@@ -315,6 +315,13 @@ the store keeps the previous version until a new one is submitted.
    version goes live when Apple approves it. It stops if the notes file has not
    changed since the previous tag.
 
+The submission is a separate command on purpose. Run from the tag, it would
+send every tag to App Review (v0.3.45 to v0.3.47 were cut within two days), and
+a version waiting for review has to be pulled before the next one can be
+submitted. To make it automatic, give `appstore.yml` a `workflow_run` trigger on
+`flutter.yml` for tag pushes; the What's New file must then be committed before
+the tag.
+
 By hand, when the job is red:
 [the app's Distribution tab](https://appstoreconnect.apple.com/apps/6820540879/distribution)
 > **+** beside "iOS App" in the sidebar > the version number > paste What's New
