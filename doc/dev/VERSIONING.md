@@ -203,3 +203,8 @@ published by hand: `sh scripts/registry.sh vX.Y.Z > server.json`, then
 the plain device-code login fails with `incorrect_device_code` on every try
 here (registry issue 1543). The entry names the `.mcpb` by URL and SHA-256,
 so it is published after the file exists, never before.
+
+winget is not manual either once the repository secret `WINGET_TOKEN` exists:
+the `winget` job opens the update pull request to microsoft/winget-pkgs from
+the published `-setup.exe` (`installer/winget/README.md`). If it is red or the
+secret is absent, `sh scripts/winget-submit.sh vX.Y.Z` does the same by hand.

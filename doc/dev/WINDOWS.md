@@ -185,7 +185,5 @@ task; Microsoft's guideline and VS Code, Git and Ollama leave it unticked, and
 the project ticks it because the audience that needs the installer is the one
 that looks for an icon.
 
-`installer/winget/` holds the winget manifests, one directory per version,
-declaring the release zip as a portable package (`ais` on the PATH). That
-directory's README has the regeneration and submission steps, and how the
-installer would enter them.
+winget carries this installer from 0.3.48 on. `installer/winget/README.md`
+says how each tag's manifests are generated and submitted.

@@ -307,3 +307,29 @@ jobs:
           ./mcp-publisher login github-oidc
           for i in 1 2 3; do ./mcp-publisher publish && exit 0; echo "attempt $i failed" >&2; sleep 30; done
           exit 1
+
+  # The update pull request to microsoft/winget-pkgs for this tag, from the
+  # Windows installer published above (installer/winget/README.md). It needs the
+  # repository secret WINGET_TOKEN, a personal access token with public_repo
+  # scope: the job's own token cannot write to the fork or open a pull request
+  # in Microsoft's repository. Without the secret the step says so and passes.
+  # A failure leaves the release up and this job red; the manual path is
+  # sh scripts/winget-submit.sh vX.Y.Z.
+  winget:
+    name: winget update pull request
+    needs: publish
+    runs-on: ubuntu-latest
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::WINGET_TOKEN is not set: no winget pull request for $GITHUB_REF_NAME"
+            exit 0
+          fi
+          sh scripts/winget-submit.sh "$GITHUB_REF_NAME"

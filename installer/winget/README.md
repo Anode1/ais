@@ -1,59 +1,59 @@
 # winget manifests
 
-The submission payload for the Windows Package Manager community repository
-([microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)), kept here
-per version, so users can `winget install Anode1.AIS`. The build does not use
-these files.
+The package `Anode1.AIS` in the Windows Package Manager community repository
+([microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)), so users
+can `winget install Anode1.AIS`. `scripts/winget.sh` writes a version's three
+manifests from the published release and `scripts/winget-submit.sh` opens the
+pull request; `release.yml` runs the second on every tag. The build does not
+use these files.
 
-The package is the release zip, `ais-v<x.y.z>-windows-x86_64.zip`, declared as
-`InstallerType: zip` with `NestedInstallerType: portable`: winget unpacks the
-whole zip under its packages folder and puts `ais` on the PATH through its
-`PortableCommandAlias` entry (manifests up to 0.3.37 also alias the native
-window, dropped after that release). `ais-gui.exe`, `USING.txt` and
-the man page land in the same folder. No installer runs, so there is no
-product code and nothing to uninstall but the folder, which `winget uninstall`
-removes.
+From 0.3.48 the package is the Inno Setup installer,
+`ais-v<x.y.z>-windows-x86_64-setup.exe` (`../ais.iss`): `InstallerType: inno`,
+`Scope: user`, `ProductCode: '{BE2750EB-72A2-4016-AFD0-98818CBB51E7}_is1'`
+(Inno's AppId plus `_is1`), no switches (winget knows Inno's silent ones).
+winget runs it silently, so both of its tasks apply: the Start menu entry and
+the Desktop icon for the launcher, and `ais` on the user's PATH. A GUI needs
+the Start menu entry, and a portable package cannot create one.
 
-The release also carries `ais-v<x.y.z>-windows-x86_64-setup.exe`, the Inno
-Setup installer (`../ais.iss`). It is not in the manifests yet. When it goes
-in: `InstallerType: inno`, `Scope: user`, `ProductCode:
-'{BE2750EB-72A2-4016-AFD0-98818CBB51E7}_is1'` (Inno's AppId plus `_is1`), no
-switches (winget knows Inno's silent ones), and the zip stays a portable
-package under a second identifier rather than a mixed version, since the
-client may prefer the portable entry otherwise.
+0.3.36, the first version merged (2026-12-10), is the release zip as a
+portable package: `ais` and the since-removed native window as command
+aliases. winget refuses to upgrade across installer types, so a machine with
+0.3.36 needs `winget uninstall Anode1.AIS` before installing a later version.
 
-`0.2.3/` is the Inno Setup installer manifest from before the Windows build was
-dropped and recovered; it is kept as history only. Its `InstallerUrl` is dead.
+`0.3.36/` holds that version's manifests, written by hand, and `0.2.3/` an
+installer manifest from before the Windows build was dropped and recovered,
+its `InstallerUrl` dead. Both are kept as history; later versions have no
+directory here.
 
-## Regenerate for a new version
+## A new version
 
-Copy the newest directory to `<x.y.z>/` and change, in all three files,
-`PackageVersion`; in the installer file, the two `RelativeFilePath` entries (the
-folder inside the zip carries the version), `ReleaseDate`, `ReleaseNotesUrl`,
-`InstallerUrl` and `InstallerSha256` (the value in the release's `.zip.sha256`
-asset, uppercased); in the locale file, `ReleaseNotesUrl`.
+The `winget` job in `release.yml` opens the pull request after the release is
+published. It needs the repository secret `WINGET_TOKEN`, a personal access
+token of the fork's owner with `public_repo` scope, and skips with a notice
+when the secret is absent. By hand, with `gh` logged in as that owner:
+
+```
+sh scripts/winget-submit.sh v<x.y.z>
+```
+
+It takes `InstallerSha256` from the release's `-setup.exe.sha256` asset and
+`ReleaseDate` from the tag's commit, commits the three files at
+`manifests/a/Anode1/AIS/<x.y.z>/` on top of Microsoft's master, on the fork's
+branch `Anode1.AIS-<x.y.z>`, and opens the pull request. A version winget
+already has is skipped; an open pull request is left alone when it holds the
+same files and its branch is replaced when they differ. Microsoft's CI
+downloads the installer, checks the hash and installs it. 0.3.48 (pull
+request 502188) is the first update, so whether an update merges without a
+moderator is not yet observed.
+
+The package text (description, tags) is in `scripts/winget.sh`.
 
 ## Validate (on Windows, with winget installed)
 
 ```
-winget validate --manifest installer\winget\<x.y.z>
-winget install  --manifest installer\winget\<x.y.z>
+sh scripts/winget.sh v<x.y.z> out
+winget validate --manifest out
+winget install  --manifest out
 ```
 
-## Submit
-
-A pull request to microsoft/winget-pkgs that adds the three files at
-`manifests/a/Anode1/AIS/<x.y.z>/`. `wingetcreate` does the fork, the branch
-and the PR:
-
-```
-wingetcreate update Anode1.AIS --version <x.y.z> --urls <InstallerUrl> --submit
-```
-
-The first version of a package goes through `wingetcreate new` or a PR by hand.
-Microsoft's CI downloads the zip, checks the hash and the nested paths, and a
-moderator merges. Later versions of the same package are checked by the
-automation alone.
-
-The binaries are not code-signed, so SmartScreen can still warn on the first
-run of `ais.exe`; the roadmap's SignPath item covers that.
+The installer is not code-signed; the roadmap's SignPath item covers that.

@@ -209,16 +209,14 @@ iOS build to TestFlight. Reaching the stores is manual:
 - The official MCP Registry: 0.3.37 was published by hand on 2026-10-15;
   from v0.3.38 the release job publishes each tag's entry itself, and
   [`dev/VERSIONING.md`](dev/VERSIONING.md) step 5 has the fallback.
-- winget: the first manifest (0.3.36, the release zip as a portable package)
-  is microsoft/winget-pkgs pull request 449881, opened 2026-10-09; the
-  pipeline passed the same night (Azure-Pipeline-Passed,
-  Validation-Completed) and it waits for a moderator's merge. Measured on
-  2026-10-13 over the last two weeks of merges, a New-Package pull request
-  merges 29 days after opening at the median, 39 at the 90th percentile, so
-  expect 5-17 November 2026. After the merge: a `winget install Anode1.AIS`
-  line in the README's Download section, and every later tag needs a new
-  version directory under `installer/winget/` and an update pull request
-  (its README).
+- winget: `winget install Anode1.AIS` installs 0.3.36 (the release zip as a
+  portable package), merged on 2026-12-10 as microsoft/winget-pkgs pull
+  request 449881, 62 days after it was opened. The 0.3.48 update is pull
+  request 502188, opened the same day by `scripts/winget-submit.sh`; it
+  changes the package to the Inno Setup installer, which gives the Start
+  menu entry. `release.yml` runs that script on each tag once the secret
+  `WINGET_TOKEN` exists (`installer/winget/README.md`); the job has not run
+  on a tag yet. No one has run the winget install on a Windows machine.
 - The AUR package does not exist yet. The name `ais` was free on 2026-10-13
   (only `ais-catcher`, a marine receiver, is near it), and that day the AUR
   had closed new-account registration against automated sign-ups, with no
