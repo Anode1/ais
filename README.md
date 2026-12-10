@@ -4,7 +4,7 @@
 
 An index in plain text on your own disk, with apps for the phone, the browser and the terminal over it. You save anything (a link, a file, a note, a password) under one or more keys, and recall it by those keys: `ais venice italy` gives back what you saved under both, the way your mind does, by association. It stores only a reference, so your documents stay where you keep them; the index is a view, and your data is never touched. Not a search engine over everyone's web, and not a tagger that guesses: an index of your own things under your own words. Why that matters is [below](#why).
 
-One engine, thin front-ends. The CLI is the contract; the web GUI (`ais --serve`), the Flutter mobile app and a native Win32 wrapper sit over it, and the engine depends on none of them. C, no database, no runtime to install.
+One engine, thin front-ends. The CLI is the contract; the web GUI (`ais --serve`) and the Flutter mobile app sit over it, and the engine depends on none of them. C, no database, no runtime to install.
 
 A coding agent can call `ais` the way it calls grep, except that it recalls what you filed instead of searching for it again: one line of config, 2,900 tokens a question against 24,500, and 40 of 40 answers exact. [The measurement, and how to reproduce it](#give-an-agent-your-index).
 
@@ -14,7 +14,7 @@ Because it is plain text, it outlives its own tools: your index still opens in f
   <img src="screenshots/demo.gif" width="78%" alt="Save a photo, two ssh tunnels and a link under your own keys, then recall them by key">
 </p>
 <p align="center"><em>The command line version, which is the base: save a path, the ssh tunnel you always look up, a link, each under the words you would think of later. Then ask by those words.</em></p>
-<p align="center"><em>There are GUIs over the same index: a web GUI in the browser, a Windows app, and the phone app. Android:</em></p>
+<p align="center"><em>There are GUIs over the same index: a web GUI in the browser and the phone app. Android:</em></p>
 <p align="center">
   <img src="screenshots/android-timeline.png" width="30%" alt="Everything you saved: links, file paths, and encrypted secrets">
   <img src="screenshots/android-search.png" width="30%" alt="Search returns clickable links">
