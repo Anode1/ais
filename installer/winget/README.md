@@ -43,8 +43,9 @@ branch `Anode1.AIS-<x.y.z>`, and opens the pull request. A version winget
 already has is skipped; an open pull request is left alone when it holds the
 same files and its branch is replaced when they differ. Microsoft's CI
 downloads the installer, checks the hash and installs it. 0.3.48 (pull
-request 502188) is the first update, so whether an update merges without a
-moderator is not yet observed.
+request 502188), the first update and the one that changed the installer
+type, needed a moderator's approval and merged 93 minutes after it was
+opened; an update that changes nothing but the version has not been observed.
 
 The package text (description, tags) is in `scripts/winget.sh`.
 
