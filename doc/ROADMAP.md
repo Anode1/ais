@@ -213,8 +213,8 @@ iOS build to TestFlight. Reaching the stores is manual:
   installer since 2026-12-10 (microsoft/winget-pkgs pull request 502188,
   opened by `scripts/winget-submit.sh`). `release.yml` runs that script on
   each tag once the secret `WINGET_TOKEN` exists
-  (`installer/winget/README.md`); the job has not run on a tag yet. No one
-  has run the winget install on a Windows machine.
+  (`installer/winget/README.md`); the job has not run on a tag yet. The
+  winget install of 0.3.48 was run on one Windows machine on 2026-12-10.
 - The AUR package does not exist yet. The name `ais` was free on 2026-10-13
   (only `ais-catcher`, a marine receiver, is near it), and that day the AUR
   had closed new-account registration against automated sign-ups, with no
