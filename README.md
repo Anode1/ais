@@ -21,12 +21,14 @@ Because it is plain text, it outlives its own tools: your index still opens in f
   <img src="screenshots/android-tags.png" width="30%" alt="Browse everything by tag">
 </p>
 <p align="center"><em>Save links, file paths and notes, recall them by tag; passwords stay encrypted (&#128274;).</em></p>
+<p align="center"><strong><a href="https://play.google.com/store/apps/details?id=com.aisindex.ais">Get it on Google Play</a></strong></p>
 <p align="center"><em>The same app on an iPhone, synced with the Android above over Wi-Fi:</em></p>
 <p align="center">
   <img src="screenshots/iphone_timeline.png" width="30%" alt="The timeline on an iPhone">
   <img src="screenshots/iphone_search.png" width="30%" alt="Search by tag on an iPhone">
   <img src="screenshots/iphone_encrypt.png" width="30%" alt="Saving a secret under a password on an iPhone">
 </p>
+<p align="center"><strong><a href="https://apps.apple.com/app/ais-index/id6820540879">Download on the App Store</a></strong></p>
 
 ## Why
 
