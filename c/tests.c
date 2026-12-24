@@ -1678,6 +1678,7 @@ static void test_an_older_index_is_refiled(void)
     old_post(dir, "М", "МОСКВА", 3);  old_post(dir, "м", "москва", 3);
     old_post(dir, "р", "рим", 4);     old_post(dir, "Л", "Лион", 5);
     old_post(dir, "x", "x", 6);       old_post(dir, "ne", "nescafÉ", 7);
+    old_post(dir, "x", "x", 6);       /* two spellings, one file: a disk that ignores case */
 
     for (round = 0; round < 2; round++) {      /* the first open, then compacted */
         CHECK(ais_open(&a, dir) == 0, "refold: the older index opens");
@@ -1703,6 +1704,9 @@ static void test_an_older_index_is_refiled(void)
         ais_tags_prefix(&a, "м", 6, collect_tag, &t);
         CHECK(t.n == 1 && strcmp(t.t[0].key, "москва") == 0 && t.t[0].count == 3,
               "refold: one tag, each record counted once");
+        t.n = 0;
+        ais_tags_prefix(&a, "x", 6, collect_tag, &t);
+        CHECK(t.n == 1 && t.t[0].count == 1, "refold: also one its posting holds twice");
         CHECK(ais_compact(&a) == 0 && stat("/tmp/ais_ut_refold/idx/.fold", &st) == 0,
               "refold: it compacts, into a tree that needs no second look");
         ais_close(&a);

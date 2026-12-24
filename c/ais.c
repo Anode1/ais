@@ -2739,15 +2739,15 @@ struct tag_entry {
 
 /* LIVE postings in one key file idx/<p>/<key>. A posting keeps a deleted record's
  * id until the next compaction, and on a phone there is no CLI, so compaction never
- * runs; a plain line count therefore offers tags that answer nothing. DEAD is the
- * tombstone count: with nothing deleted (the common case) this is a plain newline
- * count, and only an index that has seen deletes pays for the id parse and the tomb
- * lookup. */
+ * runs; a plain line count therefore offers tags that answer nothing. T holds the
+ * tombstones, NULL when nothing is deleted. An id repeated on the next line counts
+ * once: a release up to 0.3.48 wrote it for each spelling of a key a record had, into
+ * one file where the disk ignores case. */
 static long tag_count_file(const ais *a, const char *path, const struct tomb_ids *t)
 {
     char buf[8192];
     FILE *fp;
-    long n = 0, id = 0;
+    long n = 0, id = 0, last = 0;
     int  indig = 0, ndig = 0;
     size_t r;
 
@@ -2773,10 +2773,14 @@ static long tag_count_file(const ais *a, const char *path, const struct tomb_ids
             }
             if (buf[i] != '\n')
                 continue;
-            if (t == NULL)                      /* nothing deleted: just count */
+            if (indig == 1 && id == last)
+                ;                               /* repeated in the posting */
+            else if (t == NULL)                 /* nothing deleted: just count */
                 n++;
             else if (indig == 1 && !tomb_ids_has(a, t, id))
                 n++;
+            if (indig == 1)
+                last = id;
             id = 0; indig = 0; ndig = 0;
         }
     }
