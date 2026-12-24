@@ -62,27 +62,35 @@ svg { fill: currentColor; flex: none; }
 
 /* results */
 #out { max-width: 720px; margin: 0 auto; padding: .5rem 1rem 8.5rem; }
-.hit { padding: .85rem .2rem; border-bottom: 1px solid var(--line); word-break: break-word; }
+.hit { position: relative; padding: .85rem 2.8rem .85rem .2rem; border-bottom: 1px solid var(--line); word-break: break-word; }
 .hit textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; color: inherit; padding: .6rem .7rem;
   border: 1px solid var(--accent); border-radius: 10px; background: #fafafc; resize: none; overflow: hidden; }
 .hit .actions { position: sticky; bottom: calc(env(safe-area-inset-bottom) + 72px); padding: .6rem 0; }
 .hit.editing .act { display: none; }
 .hit:last-child { border-bottom: 0; }
 .hit a { color: var(--accent); text-decoration: none; }
-.act { display: flex; gap: 1.1rem; margin-top: .45rem; align-items: center; }
-.actmenu { display: inline-flex; gap: 1.1rem; }
+/* the row menu, as on the embedded page: at the right, over the row when open */
+.act { position: absolute; right: 0; top: min(50%, 2.4rem); transform: translateY(-50%);
+  display: flex; flex-direction: row-reverse; align-items: center; gap: .4rem; }
+.actmenu { display: inline-flex; gap: .4rem; background: var(--bg); }
 .actmenu[hidden] { display: none; }
-.actbtn { border: 0; background: none; color: var(--muted); font: inherit; font-size: .8rem; cursor: pointer; padding: 0; }
+.actbtn { border: 0; background: none; color: var(--muted); font: inherit; font-size: .8rem; cursor: pointer; padding: 0;
+  min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
 .actbtn:active { color: var(--accent); }
 .actbtn.del:active { color: var(--danger); }
 /* a decoded document keeps its line breaks: it was stored as one multi-line note */
 .doc { white-space: pre-wrap; }
-/* an encrypted row reads as opaque, so the lock line is muted like metadata --
-   there is nothing to read there, only a Reveal to press */
+/* an encrypted row reads as opaque, so the lock line is muted like metadata */
 .lockline { color: var(--muted); }
-.revbtn { margin-left: .4rem; }
-.ppinline { width: auto; font: inherit; padding: .2rem .4rem; background: #fafafc;
-  border: 1px solid var(--line); border-radius: 8px; }
+/* its password row, laid out as the Add sheet's */
+.unl { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.unl .pw { flex: 1 1 14rem; max-width: 22rem; }
+.unl p { flex: 1 0 100%; margin: 0; font-size: .9rem; }
+.unl p[hidden] { display: none; }
+.unl input { width: 100%; font: inherit; padding: .6rem 3.8rem .6rem .8rem; background: #fafafc;
+  border: 1px solid var(--line); border-radius: 10px; }
+.hit .unl .actions { position: static; padding: 0; margin: 0; }
+.unl .err { color: var(--danger); }
 .loadmore { display: block; width: 100%; margin: 1rem 0; padding: .7rem; border: 1px solid var(--line);
   background: #fff; color: var(--accent); border-radius: 8px; cursor: pointer; font: inherit; }
 .empty { color: var(--muted); text-align: center; margin-top: 3rem; }
@@ -244,4 +252,5 @@ button.chip { font: inherit; font-size: .9rem; cursor: pointer; color: var(--fg)
    would otherwise inherit no font or padding and render as a cramped chip. */
 .primary { border: 0; background: var(--accent); color: #fff; font: inherit;
   font-weight: 600; padding: .6rem 1.1rem; border-radius: 10px; cursor: pointer; }
+.primary[disabled] { opacity: .45; cursor: default; }
 #out:has(.addcta, .editing) ~ .fab { display: none; }   /* an empty state offers its own Add; an open editor has its Save there */

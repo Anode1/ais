@@ -234,6 +234,8 @@ ok "edit locked (wrong password) is 400"      "400" "$BADPW"
 ok "and says so"                              "Wrong password. Try again." "$BADPW"
 ok "and leaves the note as it was"            "$MARKED" "$(curl -s "$B/api/get?keys=gmail")"
 ok "a clear text over a locked one is 400"    "400" "$(printf '%s\nin the clear' "$MARKED" | curl -s -w '\n%{http_code}' -X POST --data-binary @- "$B/api/setvalue?id=$GID")"
+PLN=$(curl -s -X POST --data-binary 'an ordinary note' "$B/api/put?keys=plainnote" | grep -o '[0-9][0-9]*' | head -1)
+ok "a text that would read as a locked note is 400" "400" "$(printf 'an ordinary note\naisc:abc' | curl -s -w '\n%{http_code}' -X POST --data-binary @- "$B/api/setvalue?id=$PLN")"
 ok "and the note is still locked"             "$MARKED" "$(curl -s "$B/api/get?keys=gmail")"
 MARK2=$(printf 'pw123\n%s\nnew text\nline two' "$MARKED" | curl -s -X POST --data-binary @- "$B/api/setvalue?id=$GID&enc=1" | sed -n 2p)
 ok "edit locked replies with the new marker"  "aisc:" "$MARK2"
@@ -450,8 +452,8 @@ empty "timeline: from= after every record gives nothing" \
 # /api/del-under shreds encrypted blobs before tombstoning, as /api/del and the
 # CLI do. The blob reference is written by hand, so no crypto module is needed.
 mkdir -p "$IDX/blobs"
-printf 'ciphertext\n' > "$IDX/blobs/w1.aisc"
-printf 'ciphertext\n' > "$IDX/blobs/w2.aisc"
+printf 'AIS-CR1\0ciphertext' > "$IDX/blobs/w1.aisc"
+printf 'AIS-CR1\0ciphertext' > "$IDX/blobs/w2.aisc"
 printf 'aisc:@blobs/w1.aisc' | curl -s -X POST --data-binary @- "$B/api/put?keys=shk" >/dev/null
 printf 'aisc:@blobs/w2.aisc' | curl -s -X POST --data-binary @- "$B/api/put?keys=shkeep" >/dev/null
 curl -s -X POST "$B/api/del-under?keys=shk" >/dev/null

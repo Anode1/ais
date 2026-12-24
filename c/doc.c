@@ -362,8 +362,10 @@ void ais_doc_discard(const char *index_dir, const char *value)
     /* Encrypted first: its marker is not a blobs/ path, and it carries its own
      * promise (zero-filled, then unlinked). */
     secret_shred_blob(index_dir, value);
-    if (doc_blob_path(index_dir, value, path, sizeof path))
+    if (doc_blob_path(index_dir, value, path, sizeof path) && !secret_is_cipher_name(value))
         remove(path);
+    /* Each form takes its own kind of file only: an imported "aisc:@blobs/X" or
+     * "blobs/X" can name the file of a record of the other kind. */
     /* Anything else is a reference to a file this index did not create. Nothing
      * happens to it, ever. */
 }
@@ -530,6 +532,8 @@ int ais_set_value_text(ais *a, long id, const char *old_value, const char *text,
             return -1;                     /* nothing to store */
         if (n <= DOC_INLINE_MAX) {
             int rc;
+            if (secret_is_marked(text))
+                return -1;                 /* typed text would read as a locked note */
             memcpy(line, text, n);
             line[n] = '\0';
             rc = ais_set_value(a, id, old_value, line);
@@ -573,9 +577,12 @@ int ais_set_value_locked(ais *a, long id, const char *old_value, const char *tex
 
     /* Checked before sealing: a mistyped password would lock the note for good. */
     n = secret_decrypt(old_value, pw, strlen(passphrase), (unsigned char *)buf, sizeof buf);
+    rc = n >= 0 && !ais_doc_text_ok(buf, (size_t)n);
     secret_wipe(buf, sizeof buf);
     if (n < 0)
         return -5;
+    if (rc)
+        return -1;                         /* not UTF-8: the editor held replacement characters */
     if (secret_encrypt((const unsigned char *)text, strlen(text), pw, strlen(passphrase),
                        buf, sizeof buf) < 0)
         return -1;

@@ -128,9 +128,10 @@
          password rides the POST body, never the URL -->
     <label class="switch"><input id="enc" type="checkbox" role="switch"> Lock with a password</label>
     <!-- Show/Hide on each field, one state for both (the app's eye icon): a
-         typo in a password nobody can see is the note gone for good -->
-    <div class="pw"><input id="pp" type="password" placeholder="Password" hidden><button type="button" class="eye" aria-label="Show passwords">Show</button></div>
-    <div class="pw"><input id="pp2" type="password" placeholder="Repeat password" hidden><button type="button" class="eye" aria-label="Show passwords">Show</button></div>
+         typo in a password nobody can see is the note gone for good. Shown, it
+         is text to a phone's keyboard, which would correct it -->
+    <div class="pw"><input id="pp" type="password" placeholder="Password" autocapitalize="off" autocorrect="off" spellcheck="false" hidden><button type="button" class="eye" aria-label="Show passwords">Show</button></div>
+    <div class="pw"><input id="pp2" type="password" placeholder="Repeat password" autocapitalize="off" autocorrect="off" spellcheck="false" hidden><button type="button" class="eye" aria-label="Show passwords">Show</button></div>
     <p id="ppcaps" class="muted" style="font-size:.85rem;margin:.1rem 0 .4rem" hidden>Caps Lock is on</p>
     <p id="ppnote" class="muted" style="font-size:.85rem;margin:.1rem 0 .8rem" hidden>Forget this password and the note is gone for good.</p>
     <div class="actions">
@@ -420,52 +421,66 @@ function lockView(w, v) {
   var am = w.parentNode.querySelector('.actmenu'); if (am) am.hidden = true;   // it may offer copy and edit text
   var s = document.createElement('span'); s.className = 'lockline';
   s.textContent = '🔒 locked' + (edOpen && edOpen.hid && edOpen.w === w ? ', unsaved changes kept ' : ' ');
+  w.appendChild(s);
+  if (v.indexOf('aisc:@') == 0) { s.textContent = '🔒 locked document. Open it with ais in a terminal.'; return; }
   var b = document.createElement('button'); b.className = 'actbtn'; b.textContent = 'Unlock';
   b.onclick = function () {
     if (edOpen && edOpen.w !== w && (edOpen.pp || edOpen.hid) && !edLeave()) return;
     revealSecret(w, v);
   };
-  w.appendChild(s); w.appendChild(b);
+  w.appendChild(b);
 }
 // inline password field, not prompt(): prompt() is silently disabled in an
 // installed PWA -- which this page is -- so a prompt() reveal would do nothing.
 async function revealSecret(node, v) {
   node.innerHTML = '';
-  var i = document.createElement('input');
-  i.type = 'password'; i.placeholder = 'Password'; i.autocomplete = 'off';
-  i.className = 'ppinline';
-  function bt(t, f) {
-    var b = document.createElement('button'); b.className = 'actbtn revbtn'; b.textContent = t; b.onclick = f; return b;
-  }
-  function no() { lockView(node, v); rfDo(); }
-  var sh = bt('Show', function () {
+  function el(t, c, x) { var e = document.createElement(t); e.className = c; if (x) e.textContent = x; return e; }
+  var f = el('div', 'unl'), p = el('div', 'pw'), i = el('input', ''), a = el('div', 'actions');
+  var x = el('button', 'ghost', 'Cancel'), u = el('button', 'primary', 'Unlock');
+  i.type = 'password'; i.placeholder = 'Password'; i.autocomplete = i.autocapitalize = 'off';
+  i.setAttribute('autocorrect', 'off'); i.spellcheck = false;
+  var sh = el('button', 'eye', 'Show'); sh.setAttribute('aria-label', 'Show password');
+  sh.onclick = function () {
     var on = i.type == 'password';
     i.type = on ? 'text' : 'password'; sh.textContent = on ? 'Hide' : 'Show';
     sh.setAttribute('aria-label', on ? 'Hide password' : 'Show password'); i.focus();
-  });
-  sh.setAttribute('aria-label', 'Show password');
-  var er = document.createElement('span'); er.className = 'muted revbtn';
-  var cl = document.createElement('span'); cl.className = 'muted revbtn';
-  cl.textContent = $('ppcaps').textContent; cl.hidden = true; capsWatch(i, cl);
+  };
+  var er = el('p', 'err'); er.setAttribute('role', 'alert'); er.hidden = true;
+  var cl = el('p', 'muted', $('ppcaps').textContent); cl.hidden = true; capsWatch(i, cl);
+  i.no = function () {
+    var on = node.contains(document.activeElement);
+    lockView(node, v); if (on) node.querySelector('button').focus(); rfDo();
+  };
+  // a refused try keeps the field, so the retry is one more try, not a restart
+  function bad(t) { er.textContent = t; er.hidden = false; i.focus(); i.select(); }
   async function go() {
-    var pp = i.value; if (!pp) return;
-    // password in the body, never the URL: a URL lands in history and logs
-    var r = await fetch('/api/reveal', { method:'POST', body: pp + '\n' + v });
-    var t = await r.text();
+    if (u.disabled) return;
+    var pp = i.value, t = null; er.hidden = true;
+    if (!pp) { bad('Type the password first.'); return; }
+    u.disabled = true;
+    try {
+      // password in the body, never the URL: a URL lands in history and logs
+      var r = await fetch('/api/reveal', { method:'POST', body: pp + '\n' + v });
+      if (r.ok) t = await r.text();
+    } catch (e) {}
+    u.disabled = false;
     if (!i.isConnected) return;   // cancelled, or the list moved on, while it opened
-    // a wrong password keeps the field, so the retry is one more try, not a restart
-    if (!t) { er.textContent = 'Wrong password. Try again.'; i.focus(); i.select(); return; }
+    if (!t) { bad(t === null ? offMsg : 'Wrong password. Try again.'); return; }
     while (edOpen && edOpen.sav) await new Promise(function (r) { setTimeout(r, 50); });   // that save ends first
     if (!i.isConnected || edOpen && edOpen.w !== node && (edOpen.pp || edOpen.hid) && !edLeave()) return;
     openView(node, t, pp);
+    if (!edOpen || edOpen.w !== node) node.querySelector('button').focus();
   }
   i.onkeydown = function (e) {
     if (e.key === 'Enter') go();
-    else if (e.key === 'Escape') no();
+    else if (e.key === 'Escape') i.no();
   };
-  [i, sh, bt('Unlock', go), bt('cancel', no), er, cl].forEach(function (n) { node.appendChild(n); });
-  i.focus();
+  u.onclick = go; x.onclick = i.no;
+  p.appendChild(i); p.appendChild(sh); a.appendChild(x); a.appendChild(u);
+  [p, a, er, cl].forEach(function (n) { f.appendChild(n); });
+  node.appendChild(f); opStart(); i.focus();
 }
+var offMsg = "Couldn't reach AIS. Check it is still running, then try again.";
 // a hidden password typed under Caps Lock looks like any other
 function capsWatch(i, n) {
   var f = function (e) { if (e.getModifierState) n.hidden = !e.getModifierState('CapsLock'); };
@@ -477,7 +492,7 @@ function capsWatch(i, n) {
 function openView(w, t, pp) {
   if (opW !== w) opLock();
   opW = w; w.open = { t: t, pp: pp };
-  opT = Date.now(); clearInterval(opTm); opTm = setInterval(opTick, 5000);
+  opStart();
   var h = edOpen;
   if (h && h.hid && h.w === w) {
     h.hid = false; h.pp = pp; h.t = t; h.orig = t.replace(/\r\n?/g, '\n'); edMount(h); return;
@@ -486,7 +501,7 @@ function openView(w, t, pp) {
   var d = document.createElement('div'); w.appendChild(d); fillVal(w, t);
   var c = document.createElement('button'); c.className = 'actbtn'; c.textContent = 'copy';
   c.onclick = function () { copyText(t, c); };
-  var e = document.createElement('button'); e.className = 'actbtn revbtn'; e.textContent = 'edit text';
+  var e = document.createElement('button'); e.className = 'actbtn'; e.textContent = 'edit text';
   e.onclick = function () { editVal(w); };
   d.appendChild(c); if (w.parentNode.dataset.id) d.appendChild(e);
 }
@@ -501,16 +516,21 @@ function opLock() {
     if (edDirty()) { e.hid = true; e.pp = e.t = e.orig = null; }
     else { edOpen = null; w.parentNode.classList.remove('editing'); }
   }
-  opW = null; clearInterval(opTm); showVal(w, w.val);
+  opW = null; showVal(w, w.val);
 }
+function opStart() { opT = Date.now(); clearInterval(opTm); opTm = setInterval(opTick, 5000); }
+// an open password field: a password can stand in it, shown
+function opField() { return $('out').querySelector('.val input'); }
+function opEnd() { var i = opField(); if (i) i.no(); opLock(); rfDo(); }
 // A sync's reload of the list waits (rfW) while a note is unlocked or edited or
 // a password is being typed; whatever ends that calls rfDo.
 var rfW = false;
 function refresh() { rfW = true; rfDo(); }
-function rfDo() { if (rfW && !opW && !edOpen && !$('out').querySelector('.val input')) setView(view); }
+function rfDo() { if (rfW && !opW && !edOpen && !opField()) setView(view); }
 function opTick() {
   var n = Date.now();
-  if (opW && (opHid ? n - opHid >= opAway : n - opT >= opIdle)) { opLock(); rfDo(); }
+  if (!opW && !opField()) clearInterval(opTm);
+  else if (opHid ? n - opHid >= opAway : n - opT >= opIdle) opEnd();
 }
 // its row left the screen: deleted, or its group redrawn
 function opGone() { if (opW && !opW.getClientRects().length) opLock(); }
@@ -520,7 +540,7 @@ function opGone() { if (opW && !opW.getClientRects().length) opLock(); }
 document.addEventListener('visibilitychange', function () {
   if (document.hidden) opHid = Date.now(); else { opTick(); opHid = 0; opT = Date.now(); }
 });
-window.addEventListener('pagehide', opLock);
+window.addEventListener('pagehide', opEnd);
 // Editing a note where it is read (GUI.md). An unlocked note starts from .open;
 // a document starts from its full text, since the row holds a preview. CR and
 // CRLF are folded to LF, as the textarea folds them, so an untouched note
@@ -566,8 +586,10 @@ async function editVal(w) {
   var ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = 'Save';
   b.appendChild(no); b.appendChild(ok);
   var e = edOpen = { w: w, ta: ta, orig: ta.value, old: old, t: t, pp: pp, b: b,
-                     busy: function (y) { e.sav = ok.disabled = no.disabled = ta.readOnly = y; } };
-  no.onclick = function () { edClose(e); rfDo(); };
+                     busy: function (y) {
+                       e.sav = ok.disabled = no.disabled = ta.readOnly = y; ok.textContent = y ? 'Saving…' : 'Save';
+                     } };
+  no.onclick = function () { if (edLeave()) rfDo(); };
   ok.onclick = function () { edPut(e); };
   ta.onkeydown = function (k) { if (k.key === 'Escape' && ta.isConnected && !edDirty()) no.onclick(); };
   ta.oninput = function () {
@@ -596,7 +618,7 @@ async function edPut(e) {
     t = await r.text();
   } catch (x) { r = null; }
   e.busy(false);
-  if (!r || !r.ok) { alert(r ? t.trim() : "Couldn't reach AIS. Check it is still running, then try again."); return; }
+  if (!r || !r.ok) { alert(r ? t.trim() : offMsg); return; }
   var now = t.split('\n')[1]; e.orig = nv; e.t = nv;
   [].forEach.call(document.querySelectorAll('.hit[data-id="' + id + '"] .val'), function (w) {
     if (w !== e.w && w.val === was) showVal(w, now);
@@ -661,7 +683,7 @@ function render(text, q) {
 function rowActions(id, w, ks) {
   var d = document.createElement('div'); d.className = 'act';
   var m = document.createElement('button'); m.className = 'actbtn';
-  m.textContent = '\u22ee'; m.title = 'more';
+  m.textContent = '\u22ee'; m.title = 'More'; m.setAttribute('aria-label', 'More'); m.style.fontSize = '1.2rem';
   var box = document.createElement('span'); box.className = 'actmenu'; box.hidden = true;
   // a document copies its decoded text, not the aisdoc: marker
   var c = document.createElement('button'); c.className = 'actbtn'; c.textContent = 'copy';
@@ -735,9 +757,10 @@ function delRec(id) {
   });
   rows.forEach(function (r){ r.style.display = 'none'; });
   opGone(); grpSync();                                   // one row left: no menu for the results
+  function back() { rows.forEach(function (r){ r.style.display = ''; }); grpSync(); }
   delPending('Deleted',
-    function () { fetch('/api/del?id=' + id, { method:'POST' }); },
-    function () { rows.forEach(function (r){ r.style.display = ''; }); grpSync(); });
+    function () { fetch('/api/del?id=' + id, { method:'POST' }).catch(function () { back(); alert(offMsg); }); },
+    back);
 }
 // Edit: a chip editor over the record's CURRENT keys, saved as a minimal
 // +key/-key delta. The old prompt() asked the user to compose that delta by hand
@@ -774,7 +797,8 @@ function edAdd() {
 }
 async function openEdit(id) {
   edId = id;
-  var t = (await (await fetch('/api/keys?id=' + id)).text()).trim();
+  var t;
+  try { t = (await (await fetch('/api/keys?id=' + id)).text()).trim(); } catch (e) { alert(offMsg); return; }
   edTags = t ? t.split(/\s+/) : []; edWas = edTags.join(' '); edChips();
   $('edtag').value = '';
   $('edsuggest').innerHTML = '';
@@ -799,9 +823,14 @@ async function edSave() {
       var ur = await fetch('/api/update?id=' + edId + '&keys=' + encodeURIComponent(dl.join(' ')), { method:'POST' });
       if (!ur.ok) { alert((await ur.text()).trim()); return; }
     }
-  } catch (e) { alert("Couldn't reach AIS. Check it is still running, then try again."); return; }
+  } catch (e) { alert(offMsg); return; }
   $('editsheet').hidden = true;
-  setView(view);
+  // the list reloads now, or once the note that is unlocked or edited closes
+  var ks = edTags.join(' ');
+  [].forEach.call(document.querySelectorAll('.hit[data-id="' + edId + '"]'), function (r) {
+    var m = r.querySelector('.meta'); if (m) m.textContent = metaText(r.dataset.tm, r.dataset.keys = ks);
+  });
+  refresh();
 }
 
 async function recall() {
@@ -973,12 +1002,13 @@ function dueDone(id, dk) {
   if (!edSame(id)) return;
   var rows = dueGroupRows(id);
   rows.forEach(function (r) { r.style.display = 'none'; }); dueTrim();
+  function back() { rows.forEach(function (r) { r.style.display = ''; }); dueTrim(); }
   delPending('Done',
     function () {
       fetch('/api/update?id=' + id + '&keys=' + encodeURIComponent(dk.map(function (k) { return '-' + k; }).join(' ')), { method:'POST' })
-        .then(function () { dueDrop(id, dk); dueRefresh(); });
+        .then(function () { dueDrop(id, dk); dueRefresh(); }).catch(function () { back(); alert(offMsg); });
     },
-    function () { rows.forEach(function (r) { r.style.display = ''; }); dueTrim(); });
+    back);
 }
 // Later: the button becomes a date input; a chosen day rewrites the key at once
 function dueLater(id, dk, btn) {

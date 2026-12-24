@@ -438,9 +438,11 @@ Three moments dispose of a payload, and every front end needs all three:
   sweep for deletes made before any of the above existed.
 
 Encrypted and plain differ only in HOW: ciphertext is zero-filled before it is
-unlinked (`secret_shred_blob`), a plain document is simply removed. Neither
-overwrite is a security boundary on flash or CoW storage; a document that must be
-unrecoverable should have been saved with `-e`.
+unlinked (`secret_shred_blob`), a plain document is simply removed. Each kind of
+value takes only its own kind of file, told by the name (`.aisc` or not): an
+imported value can name the file of another record. The overwrite is no security
+boundary on flash or CoW storage; a document that must be unrecoverable should
+have been saved with `-e`.
 
 The consequence to know: a deleted record's LINE is recoverable until `compact`
 (truncate `tomb`), but its blob is gone at delete time. Do not tell users a

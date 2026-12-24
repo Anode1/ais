@@ -85,7 +85,8 @@ long ais_put_value(ais *a, const char *keys, const char *value);
  * success NEWVAL (when non-NULL) gets the value the record now stores: the
  * trimmed line, or the fresh blob's path -- a record can hold several values,
  * so no lookup after the fact can tell which one this edit made. Returns
- * ais_set_value's codes: 0, -1, -2 (a record already holds TEXT), -3 (a
+ * ais_set_value's codes: 0, -1 (also a one-line TEXT that begins "aisc:", which
+ * would read as a locked note), -2 (a record already holds TEXT), -3 (a
  * deleted one still does). */
 int  ais_set_value_text(ais *a, long id, const char *old_value, const char *text,
                         char *newval, size_t nvsz);
@@ -94,7 +95,8 @@ int  ais_set_value_text(ais *a, long id, const char *old_value, const char *text
  * marker, PASSPHRASE must open it, and TEXT is sealed under the same
  * PASSPHRASE. NEWVAL gets the new marker. Codes as above, plus -5 when
  * PASSPHRASE does not open OLD_VALUE; -1 also for a blank TEXT, one over
- * AIS_SECRET_INLINE_MAX, and a build without crypto. */
+ * AIS_SECRET_INLINE_MAX, an old text that is not UTF-8 (ais_doc_text_ok), and
+ * a build without crypto. */
 int  ais_set_value_locked(ais *a, long id, const char *old_value, const char *text,
                           const char *passphrase, char *newval, size_t nvsz);
 

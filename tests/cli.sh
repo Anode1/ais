@@ -693,8 +693,8 @@ rm -rf "$CF"
 #      written by hand, so this needs no crypto module in the build.
 SH=$(mktemp -d "${TMPDIR:-/tmp}/ais_shred.XXXXXX") || exit 2
 mkdir -p "$SH/blobs"
-printf 'ciphertext-bytes\n' > "$SH/blobs/s1.aisc"
-printf 'ciphertext-bytes\n' > "$SH/blobs/s2.aisc"
+printf 'AIS-CR1\0ciphertext' > "$SH/blobs/s1.aisc"
+printf 'AIS-CR1\0ciphertext' > "$SH/blobs/s2.aisc"
 "$AIS" -f "$SH" -v 'aisc:@blobs/s1.aisc' shk >/dev/null
 "$AIS" -f "$SH" -v 'aisc:@blobs/s2.aisc' other >/dev/null
 "$AIS" -f "$SH" -y --del-under shk >/dev/null 2>&1

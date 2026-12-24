@@ -64,6 +64,8 @@
  * field; the date input beside it stays out of sight until the button asks */
 #define CALBTN(id) "<button type=button id=" id " class=cal tabindex=-1 aria-label='Remind me on a day' title='Remind me on a day'>" \
     "<svg viewBox='0 0 24 24' width=18 height=18 fill='currentColor' aria-hidden=true><path d='M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z'/></svg></button>"
+/* a password shown as typed is text to a phone's keyboard, which would correct it */
+#define PWATTR "autocapitalize=off autocorrect=off spellcheck=false"
 #define CALDATE(id) "<input type=date id=" id " class=caldate tabindex=-1 aria-label='Day'>"
 static const char PAGE[] =
 "<!doctype html><meta charset=utf-8>"
@@ -72,8 +74,8 @@ static const char PAGE[] =
 "<style>"
 /* The palette mirrors the Flutter app (Material 3, indigo seed), so the two
  * front ends read as one product. */
-":root{--accent:#4f5b92;--fabbg:#dee0ff;--fabfg:#3b4472;--line:#e3e3ea;--muted:#54545e;--bg:#efeff6;--fg:#14141a;--card:#fff;--field:#fafafc;--barbg:rgba(255,255,255,.62);--danger:#a3281c}"
-"@media(prefers-color-scheme:dark){:root{--accent:#bbc3ff;--fabbg:#414a71;--fabfg:#dee0ff;--line:#33333e;--muted:#9b9ba7;--bg:#15151b;--fg:#e7e7ef;--card:#23232c;--field:#2b2b35;--barbg:rgba(28,28,36,.72);--danger:#ff8172}}"
+":root{--accent:#4f5b92;--fabbg:#dee0ff;--fabfg:#3b4472;--line:#e3e3ea;--muted:#54545e;--bg:#efeff6;--fg:#14141a;--card:#fff;--field:#fafafc;--barbg:rgba(255,255,255,.62);--danger:#a3281c;--onacc:#fff}"
+"@media(prefers-color-scheme:dark){:root{--accent:#bbc3ff;--fabbg:#414a71;--fabfg:#dee0ff;--line:#33333e;--muted:#9b9ba7;--bg:#15151b;--fg:#e7e7ef;--card:#23232c;--field:#2b2b35;--barbg:rgba(28,28,36,.72);--danger:#ff8172;--onacc:#1a2151}}"
 "*{box-sizing:border-box}html{color-scheme:light dark}"   /* native date/checkbox/scrollbars follow the theme */
 "body{font:16px/1.45 system-ui,sans-serif;color:var(--fg);background:var(--bg);margin:0}"
 "#bar{position:sticky;top:0;z-index:5;padding:12px 0;background:var(--barbg);"
@@ -128,18 +130,23 @@ static const char PAGE[] =
 ".pw{position:relative}.pw input{padding-right:3.8rem}"
 ".pw .eye{position:absolute;right:.6rem;top:.7rem;border:0;background:none;color:var(--accent);font:inherit;font-size:.85rem;cursor:pointer;padding:.1rem .3rem}"
 ".pw input[hidden]~.eye{display:none}"
+/* the password row of a locked note, laid out as the Add sheet's */
+".unl{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem}.unl .pw{flex:1 1 14rem;max-width:22rem}.unl p{flex:1 0 100%;margin:0;font-size:.9rem}.unl p[hidden]{display:none}"
+".unl input{width:100%;font:inherit;padding:.6rem 3.8rem .6rem .8rem;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--fg)}"
+".unl .actions{position:static;padding:0}.unl .err{color:var(--danger)}"
 ".actions{display:flex;justify-content:flex-end;gap:.6rem}"
 ".actions button{font:inherit;padding:.6rem 1.1rem;border-radius:10px;cursor:pointer}"
 ".ghost{border:1px solid var(--line);background:var(--card)}"
 /* Self-contained: the empty-state CTA stands OUTSIDE any .actions row, and
  * inheriting nothing it rendered as a cramped chip -- the first button a new
  * user saw. Inside .actions the same values apply twice, harmlessly. */
-".primary{border:0;background:var(--accent);color:#fff;font:inherit;font-weight:600;padding:.6rem 1.1rem;border-radius:10px;cursor:pointer}"
-".getbtn{border:0;background:var(--accent);color:#fff;font:inherit;font-weight:600;"
+".primary{border:0;background:var(--accent);color:var(--onacc);font:inherit;font-weight:600;padding:.6rem 1.1rem;border-radius:10px;cursor:pointer}"
+".primary[disabled]{opacity:.45;cursor:default}"
+".getbtn{border:0;background:var(--accent);color:var(--onacc);font:inherit;font-weight:600;"
 "padding:.7rem 1.4rem;border-radius:22px;cursor:pointer;white-space:nowrap}"
 ".minibtn{border:1px solid var(--line);background:var(--card);color:var(--muted);font:inherit;"
 "font-size:.78rem;padding:.28rem .8rem;border-radius:8px;cursor:pointer}"
-".minibtn.active{background:var(--accent);color:#fff;border-color:var(--accent)}"
+".minibtn.active{background:var(--accent);color:var(--onacc);border-color:var(--accent)}"
 ".daygroup{font-size:.95rem;color:var(--fg);font-weight:700;margin:1.1rem 0 .2rem}"
 ".meta{font-size:.8rem;color:var(--muted);margin-top:.2rem}"
 "#tlfrom,#tlto{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;padding:.3rem .5rem;font-size:.85rem}"
@@ -147,7 +154,7 @@ static const char PAGE[] =
 ".taglink{flex:1;align-self:stretch;border:0;background:none;color:var(--accent);font:inherit;cursor:pointer;padding:0;text-align:left;word-break:break-word}"
 ".tagcount{font-size:.85rem;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}"
 ".tagrow .iconbtn{margin:0 -4px 0 0;color:var(--muted)}"
-".act{position:absolute;right:0;top:50%;transform:translateY(-50%);display:flex;flex-direction:row-reverse;align-items:center;gap:.4rem}"
+".act{position:absolute;right:0;top:min(50%,2.4rem);transform:translateY(-50%);display:flex;flex-direction:row-reverse;align-items:center;gap:.4rem}"
 ".actmenu{display:inline-flex;gap:.4rem;background:var(--bg)}.actmenu[hidden]{display:none}"
 ".actbtn{border:0;background:none;color:var(--muted);font:inherit;font-size:.8rem;cursor:pointer;padding:0;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}"
 ".actbtn:hover{color:var(--accent)}"
@@ -162,7 +169,7 @@ static const char PAGE[] =
 "#dsheet input{font-size:16px}"
 "#dsheet .card:focus{outline:none}"
 "#dsheet .ghost{font:inherit;padding:.6rem 1rem;border-radius:8px;cursor:pointer;color:var(--fg)}"
-".danger-btn{background:var(--danger);color:#fff;border:0;border-radius:8px;font:inherit;font-weight:600;padding:.6rem 1rem;cursor:pointer}"
+".danger-btn{background:var(--danger);color:var(--onacc);border:0;border-radius:8px;font:inherit;font-weight:600;padding:.6rem 1rem;cursor:pointer}"
 ".danger-btn[disabled]{opacity:.45;cursor:not-allowed}"
 /* the results' menu beside the count, and the two sheets it and the Tags row
  * menu open: Delete all these items, Rename tag */
@@ -273,8 +280,8 @@ static const char PAGE[] =
 "<label class=switch><input id=enc type=checkbox role=switch> Lock with a password</label>"
 /* Show/Hide on each password field, one state for both (the app's eye icon):
  * a typo in a password nobody can see is the note gone for good. */
-"<div class=pw><input id=pp type=password placeholder='Password' hidden><button type=button class=eye aria-label='Show passwords'>Show</button></div>"
-"<div class=pw><input id=pp2 type=password placeholder='Repeat password' hidden><button type=button class=eye aria-label='Show passwords'>Show</button></div>"
+"<div class=pw><input id=pp type=password placeholder='Password' " PWATTR " hidden><button type=button class=eye aria-label='Show passwords'>Show</button></div>"
+"<div class=pw><input id=pp2 type=password placeholder='Repeat password' " PWATTR " hidden><button type=button class=eye aria-label='Show passwords'>Show</button></div>"
 "<p id=ppcaps class=muted style='font-size:.85rem;margin:.1rem 0 .4rem' hidden>Caps Lock is on</p>"
 "<p id=ppnote class=muted style='font-size:.85rem;margin:.1rem 0 .8rem' hidden>Forget this password and the note is gone for good.</p>"
 "<div class=actions><button id=cancel class=ghost>Cancel</button><button id=save class=primary>Save</button></div>"
@@ -427,58 +434,66 @@ static const char PAGE[] =
 "if(v.indexOf('aisc:')==0)lockView(w,v);else if(v.indexOf('aisdoc:')==0)fillDoc(w,v);else fillVal(w,v)}"
 "function valSpan(row,v){var w=document.createElement('span');w.className='val';row.appendChild(w);showVal(w,v);if(notHere(v))row.appendChild(awayBadge());return w}"
 "function lockView(w,v){w.innerHTML='';var am=w.parentNode.querySelector('.actmenu');if(am)am.hidden=true;"   /* it may offer copy and edit text */
-"var s=document.createElement('span');s.textContent='\\uD83D\\uDD12 locked'+(edOpen&&edOpen.hid&&edOpen.w===w?', unsaved changes kept ':' ');s.style.color='var(--muted)';"
+"var s=document.createElement('span');s.textContent='\\uD83D\\uDD12 locked'+(edOpen&&edOpen.hid&&edOpen.w===w?', unsaved changes kept ':' ');s.style.color='var(--muted)';w.appendChild(s);"
+"if(v.indexOf('aisc:@')==0){s.textContent='\\uD83D\\uDD12 locked document. Open it with ais in a terminal.';return}"
 "var b=document.createElement('button');b.className='actbtn';b.textContent='Unlock';"
-"b.onclick=function(){if(edOpen&&edOpen.w!==w&&(edOpen.pp||edOpen.hid)&&!edLeave())return;revealSecret(w,v)};w.appendChild(s);w.appendChild(b)}"
+"b.onclick=function(){if(edOpen&&edOpen.w!==w&&(edOpen.pp||edOpen.hid)&&!edLeave())return;revealSecret(w,v)};w.appendChild(b)}"
 /* inline password field, not prompt(): prompt() is silently disabled in an
  * installed PWA / app window. */
 "async function revealSecret(node,v){node.innerHTML='';"
-"var i=document.createElement('input');i.type='password';i.placeholder='Password';i.autocomplete='off';i.style.cssText='font:inherit;padding:.2rem .4rem';"
-"function bt(t,f){var b=document.createElement('button');b.className='actbtn';b.textContent=t;b.style.marginLeft='.4rem';b.onclick=f;return b}"
-"function no(){lockView(node,v);rfDo()}"
-"var sh=bt('Show',function(){var on=i.type=='password';i.type=on?'text':'password';sh.textContent=on?'Hide':'Show';sh.setAttribute('aria-label',on?'Hide password':'Show password');i.focus()});sh.setAttribute('aria-label','Show password');"
-"var er=document.createElement('span');er.className='muted';er.style.marginLeft='.4rem';"
-"var cl=document.createElement('span');cl.className='muted';cl.style.marginLeft='.4rem';cl.textContent=$('ppcaps').textContent;cl.hidden=true;capsWatch(i,cl);"
-/* a wrong password keeps the field, so the retry is one more try, not a restart */
-"async function go(){var pp=i.value;if(!pp)return;"
-"var r=await fetch('/api/reveal',{method:'POST',body:pp+'\\n'+v});var t=await r.text();"
+"function el(t,c,x){var e=document.createElement(t);e.className=c;if(x)e.textContent=x;return e}"
+"var f=el('div','unl'),p=el('div','pw'),i=el('input',''),a=el('div','actions'),x=el('button','ghost','Cancel'),u=el('button','primary','Unlock');"
+"i.type='password';i.placeholder='Password';i.autocomplete=i.autocapitalize='off';i.setAttribute('autocorrect','off');i.spellcheck=false;"
+"var sh=el('button','eye','Show');sh.setAttribute('aria-label','Show password');"
+"sh.onclick=function(){var on=i.type=='password';i.type=on?'text':'password';sh.textContent=on?'Hide':'Show';sh.setAttribute('aria-label',on?'Hide password':'Show password');i.focus()};"
+"var er=el('p','err');er.setAttribute('role','alert');er.hidden=true;var cl=el('p','muted',$('ppcaps').textContent);cl.hidden=true;capsWatch(i,cl);"
+"i.no=function(){var on=node.contains(document.activeElement);lockView(node,v);if(on)node.querySelector('button').focus();rfDo()};"
+/* a refused try keeps the field, so the retry is one more try, not a restart */
+"function bad(t){er.textContent=t;er.hidden=false;i.focus();i.select()}"
+"async function go(){if(u.disabled)return;var pp=i.value,t=null;er.hidden=true;if(!pp){bad('Type the password first.');return}"
+"u.disabled=true;try{var r=await fetch('/api/reveal',{method:'POST',body:pp+'\\n'+v});if(r.ok)t=await r.text()}catch(e){}u.disabled=false;"
 "if(!i.isConnected)return;"   /* cancelled, or the list moved on, while it opened */
-"if(!t){er.textContent='Wrong password. Try again.';i.focus();i.select();return}"
+"if(!t){bad(t===null?offMsg:'Wrong password. Try again.');return}"
 "while(edOpen&&edOpen.sav)await new Promise(function(r){setTimeout(r,50)});"   /* that save ends first */
 "if(!i.isConnected||edOpen&&edOpen.w!==node&&(edOpen.pp||edOpen.hid)&&!edLeave())return;"
-"openView(node,t,pp)}"
-"i.onkeydown=function(e){if(e.key==='Enter')go();else if(e.key==='Escape')no()};"
-"[i,sh,bt('Unlock',go),bt('cancel',no),er,cl].forEach(function(n){node.appendChild(n)});i.focus()}"
+"openView(node,t,pp);if(!edOpen||edOpen.w!==node)node.querySelector('button').focus()}"
+"i.onkeydown=function(e){if(e.key==='Enter')go();else if(e.key==='Escape')i.no()};u.onclick=go;x.onclick=i.no;"
+"p.appendChild(i);p.appendChild(sh);a.appendChild(x);a.appendChild(u);[p,a,er,cl].forEach(function(n){f.appendChild(n)});node.appendChild(f);opStart();i.focus()}"
+"var offMsg='Couldn\\'t reach AIS. Check it is still running, then try again.';"
 /* a hidden password typed under Caps Lock looks like any other */
 "function capsWatch(i,n){var f=function(e){if(e.getModifierState)n.hidden=!e.getModifierState('CapsLock')};i.addEventListener('keydown',f);i.addEventListener('keyup',f)}"
 /* the unlocked note: copy and edit text, then its text. The span's .open keeps
  * the text and PP, for the row menu and for the edit to lock the text again,
  * until opLock. An edit that a time limit hid comes back instead. */
-"function openView(w,t,pp){if(opW!==w)opLock();opW=w;w.open={t:t,pp:pp};opT=Date.now();clearInterval(opTm);opTm=setInterval(opTick,5000);"
+"function openView(w,t,pp){if(opW!==w)opLock();opW=w;w.open={t:t,pp:pp};opStart();"
 "var h=edOpen;if(h&&h.hid&&h.w===w){h.hid=false;h.pp=pp;h.t=t;h.orig=t.replace(/\\r\\n?/g,'\\n');edMount(h);return}"
 "w.innerHTML='';w.style.whiteSpace='pre-wrap';var d=document.createElement('div');w.appendChild(d);fillVal(w,t);"
 "var c=document.createElement('button');c.className='actbtn';c.textContent='copy';c.onclick=function(){copyText(t,c)};"
 "var e=document.createElement('button');e.className='actbtn';e.textContent='edit text';e.style.marginLeft='.5rem';e.onclick=function(){editVal(w)};"
 "d.appendChild(c);if(w.parentNode.dataset.id)d.appendChild(e)}"
 /* The one unlocked note (opW) and when it locks (GUI.md): opLock drops its text
- * and password. Unsaved changes stay in the detached textarea (edOpen.hid)
+ * and password, and the same limits close a password field. Unsaved changes stay in the detached textarea (edOpen.hid)
  * until Unlock or a Discard. */
 "var opW=null,opT=0,opHid=0,opTm=0,opAway=120000,opIdle=300000;"
 "function opLock(){var w=opW,e=edOpen;if(!w)return;"
 "if(e&&e.w===w&&e.ta.isConnected){if(e.sav)return;"
 "if(edDirty()){e.hid=true;e.pp=e.t=e.orig=null}else{edOpen=null;w.parentNode.classList.remove('editing')}}"
-"opW=null;clearInterval(opTm);showVal(w,w.val)}"
+"opW=null;showVal(w,w.val)}"
+"function opStart(){opT=Date.now();clearInterval(opTm);opTm=setInterval(opTick,5000)}"
+/* an open password field: a password can stand in it, shown */
+"function opField(){return $('out').querySelector('.val input')}"
+"function opEnd(){var i=opField();if(i)i.no();opLock();rfDo()}"
 /* A sync's reload of the list waits (rfW) while a note is unlocked or edited or
  * a password is being typed; whatever ends that calls rfDo. */
 "var rfW=false;"
 "function refresh(){rfW=true;rfDo()}"
-"function rfDo(){if(rfW&&!opW&&!edOpen&&!$('out').querySelector('.val input'))setView(view)}"
-"function opTick(){var n=Date.now();if(opW&&(opHid?n-opHid>=opAway:n-opT>=opIdle)){opLock();rfDo()}}"
+"function rfDo(){if(rfW&&!opW&&!edOpen&&!opField())setView(view)}"
+"function opTick(){var n=Date.now();if(!opW&&!opField())clearInterval(opTm);else if(opHid?n-opHid>=opAway:n-opT>=opIdle)opEnd()}"
 /* its row left the screen: deleted, or its group redrawn */
 "function opGone(){if(opW&&!opW.getClientRects().length)opLock()}"
 "['pointerdown','pointermove','keydown','input','wheel','scroll'].forEach(function(k){document.addEventListener(k,function(){opTick();opT=Date.now()},{capture:true,passive:true})});"
 "document.addEventListener('visibilitychange',function(){if(document.hidden)opHid=Date.now();else{opTick();opHid=0;opT=Date.now()}});"
-"window.addEventListener('pagehide',opLock);"
+"window.addEventListener('pagehide',opEnd);"
 /* Editing a note where it is read (GUI.md). An unlocked note starts from .open;
  * a document starts from its full text, since the row holds a preview. CR and
  * CRLF are folded to LF, as the textarea folds them, so an untouched note
@@ -496,8 +511,8 @@ static const char PAGE[] =
 "if(pp){ta.spellcheck=false;ta.autocomplete='off';ta.setAttribute('autocorrect','off')}"   /* some send the text out */
 "var b=document.createElement('div'),no=document.createElement('button'),ok=document.createElement('button');b.className='actions';"
 "no.className='ghost';no.textContent='Cancel';ok.className='primary';ok.textContent='Save';b.appendChild(no);b.appendChild(ok);"
-"var e=edOpen={w:w,ta:ta,orig:ta.value,old:old,t:t,pp:pp,b:b,busy:function(y){e.sav=ok.disabled=no.disabled=ta.readOnly=y}};"
-"no.onclick=function(){edClose(e);rfDo()};ok.onclick=function(){edPut(e)};"
+"var e=edOpen={w:w,ta:ta,orig:ta.value,old:old,t:t,pp:pp,b:b,busy:function(y){e.sav=ok.disabled=no.disabled=ta.readOnly=y;ok.textContent=y?'Saving\\u2026':'Save'}};"
+"no.onclick=function(){if(edLeave())rfDo()};ok.onclick=function(){edPut(e)};"
 "ta.onkeydown=function(k){if(k.key==='Escape'&&ta.isConnected&&!edDirty())no.onclick()};"
 "ta.oninput=function(){var y=window.scrollY;ta.style.height='auto';ta.style.height=ta.scrollHeight+2+'px';window.scrollTo(0,y)};"
 "edMount(e);ta.setSelectionRange(0,0)}"
@@ -512,7 +527,7 @@ static const char PAGE[] =
 "e.busy(true);var r,t;"
 "try{r=await fetch('/api/setvalue?id='+id+(e.pp?'&enc=1':''),{method:'POST',body:(e.pp?e.pp+'\\n':'')+e.old+'\\n'+nv});t=await r.text()}catch(x){r=null}"
 "e.busy(false);"
-"if(!r||!r.ok){alert(r?t.trim():'Couldn\\'t reach AIS. Check it is still running, then try again.');return}"
+"if(!r||!r.ok){alert(r?t.trim():offMsg);return}"
 "var now=t.split('\\n')[1];e.orig=nv;e.t=nv;"
 "[].forEach.call(document.querySelectorAll('.hit[data-id=\"'+id+'\"] .val'),function(w){if(w!==e.w&&w.val===was)showVal(w,now)});"
 "e.w.val=now;if(edOpen===e)no()}"
@@ -531,10 +546,7 @@ static const char PAGE[] =
 /* 'not on this device' (Flutter parity): a present doc blob arrives as
  * aisdoc:<content>; an absent one falls through as the raw 'blobs/' path, as does a
  * file:// or absolute path, neither reachable from a browser. Badge those. */
-"function notHere(v){var p=v;if(p.indexOf('aisc:@')==0)p=p.slice(6);"
-"if(p.indexOf('blobs/')==0)return true;"
-"if(p.indexOf('file://')==0)return true;"
-"if(p.charAt(0)=='/')return true;return false}"
+"function notHere(v){return v.indexOf('blobs/')==0||v.indexOf('file://')==0||v.charAt(0)=='/'}"
 "function awayBadge(){var s=document.createElement('span');s.textContent=' \\u2601';"
 "s.title='Not on this device: open it on the desktop, or mount that disk.';"
 "s.style.color='var(--muted)';s.style.marginLeft='.3rem';return s}"
@@ -602,7 +614,7 @@ static const char PAGE[] =
  * text. Done and Later (GUI.md, "The Due group")
  * appear above edit tags when the row's keys, where known, hold an elapsed due key. */
 "function rowActions(id,w,ks){var d=document.createElement('div');d.className='act';"
-"var m=document.createElement('button');m.className='actbtn';m.textContent='\\u22EE';m.title='more';m.style.fontSize='1.2rem';"
+"var m=document.createElement('button');m.className='actbtn';m.textContent='\\u22EE';m.title='More';m.setAttribute('aria-label','More');m.style.fontSize='1.2rem';"
 "var box=document.createElement('span');box.className='actmenu';box.hidden=true;"
 "var c=document.createElement('button');c.className='actbtn';c.textContent='copy';c.onclick=function(){var v=w.val;copyText(w.open?w.open.t:v.indexOf('aisdoc:')==0?docText(v):v,c)};box.appendChild(c);"
 "var t=document.createElement('button');t.className='actbtn';t.textContent='edit text';t.onclick=function(){box.hidden=true;editVal(w)};box.appendChild(t);"
@@ -623,8 +635,8 @@ static const char PAGE[] =
 "function delFlush(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delCommit){var f=delCommit;delCommit=null;delUndoFn=null;f();if(f!==noop&&syncFolderSaved())syncFolderRun(true)}hideToast()}"
 "function delRec(id){if(!edSame(id))return;delFlush();toastClaim();$('toast').firstChild.textContent='Deleted';"   /* commit any prior pending delete first */
 "var rows=[].slice.call(document.querySelectorAll('.hit[data-id=\"'+id+'\"]'));rows.forEach(function(r){r.style.display='none'});opGone();grpSync();"
-"delUndoFn=function(){rows.forEach(function(r){r.style.display=''})};"
-"delCommit=function(){fetch('/api/del?id='+id,{method:'POST'})};"
+"delUndoFn=function(){rows.forEach(function(r){r.style.display=''})};var back=delUndoFn;"
+"delCommit=function(){fetch('/api/del?id='+id,{method:'POST'}).catch(function(){back();alert(offMsg)})};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,5000)}"
 "function delUndo(){if(delTimer){clearTimeout(delTimer);delTimer=null}"
 "if(delUndoFn){delUndoFn();delUndoFn=null}delCommit=null;hideToast();grpSync()}"
@@ -636,8 +648,8 @@ static const char PAGE[] =
 "s.appendChild(b);c.appendChild(s)})}"
 "function edAdd(){normkeys($('edtag').value).split(' ').forEach(function(t){if(t&&edTags.indexOf(t)<0)edTags.push(t)});$('edtag').value='';edChips()}"
 "async function openEdit(id){edId=id;"
-"var t=(await(await fetch('/api/keys?id='+id)).text()).trim();edTags=t?t.split(/\\s+/):[];edWas=edTags.join(' ');edChips();"
-"$('edtag').value='';$('edsuggest').innerHTML='';$('editsheet').hidden=false}"
+"var t;try{t=(await(await fetch('/api/keys?id='+id)).text()).trim()}catch(e){alert(offMsg);return}edTags=t?t.split(/\\s+/):[];edWas=edTags.join(' ');edChips();"
+"$('edtag').value='';$('edsuggest').innerHTML='';$('editsheet').hidden=false;$('edtag').focus()}"
 /* Fails as save() does: a refused tag is caught before sending, a refusal
  * shows the server's sentence, an unreachable server says so, and the sheet
  * stays open with the edits in it every time. */
@@ -647,8 +659,11 @@ static const char PAGE[] =
 "oa.forEach(function(t){if(edTags.indexOf(t)<0)dl.push('-'+t)});edTags.forEach(function(t){if(oa.indexOf(t)<0)dl.push(t)});"
 "if(dl.length){var ur=await fetch('/api/update?id='+edId+'&keys='+encodeURIComponent(dl.join(' ')),{method:'POST'});"
 "if(!ur.ok){alert((await ur.text()).trim());return}}"
-"}catch(e){alert('Couldn\\'t reach AIS. Check it is still running, then try again.');return}"
-"$('editsheet').hidden=true;setView(view)}"
+"}catch(e){alert(offMsg);return}"
+/* the list reloads now, or once the note that is unlocked or edited closes */
+"$('editsheet').hidden=true;var ks=edTags.join(' ');"
+"[].forEach.call(document.querySelectorAll('.hit[data-id=\"'+edId+'\"]'),function(r){var m=r.querySelector('.meta'),d=r.dataset;if(!m)return;"
+"if(d.keys===undefined)m.textContent=ks?metaKeys(ks):'(no tags)';else m.textContent=metaText(d.tm,d.keys=ks)});refresh()}"
 "function parseTL(ln){var a=ln.indexOf('|'),b=ln.indexOf('|',a+1),c=ln.indexOf('|',b+1);"
 "return{id:ln.slice(0,a),ts:ln.slice(a+1,b),keys:ln.slice(b+1,c),value:ln.slice(c+1)}}"
 "function fmtDay(d){var p=d.split('-'),M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];"
@@ -692,8 +707,8 @@ static const char PAGE[] =
 /* Done: the delete's deferred-commit window; the detach is sent when it lapses, never on Undo */
 "function dueDone(id,dk){if(!edSame(id))return;delFlush();toastClaim();$('toast').firstChild.textContent='Done';"
 "var rows=dueGroupRows(id);rows.forEach(function(r){r.style.display='none'});dueTrim();"
-"delCommit=function(){fetch('/api/update?id='+id+'&keys='+encodeURIComponent(dk.map(function(k){return'-'+k}).join(' ')),{method:'POST'}).then(function(){dueDrop(id,dk);dueRefresh()})};"
-"delUndoFn=function(){rows.forEach(function(r){r.style.display=''});dueTrim()};"
+"delCommit=function(){fetch('/api/update?id='+id+'&keys='+encodeURIComponent(dk.map(function(k){return'-'+k}).join(' ')),{method:'POST'}).then(function(){dueDrop(id,dk);dueRefresh()}).catch(function(){back();alert(offMsg)})};"
+"delUndoFn=function(){rows.forEach(function(r){r.style.display=''});dueTrim()};var back=delUndoFn;"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,5000)}"
 /* Later: the button becomes a date input; a chosen day rewrites the key at once */
 "function dueLater(id,dk,btn){var i=document.createElement('input');i.type='date';i.className='duedate';btn.replaceWith(i);i.focus();"
@@ -1788,14 +1803,10 @@ static long do_put_enc(ais *a, const char *keys, char *body)
     *value++ = '\0';                        /* body -> passphrase, value -> the rest */
     if (body[0] == '\0')
         return -3;                         /* an empty password locks nothing */
-    if (strlen(value) > AIS_SECRET_INLINE_MAX) {
-        secret_wipe(body, strlen(body));
+    if (strlen(value) > AIS_SECRET_INLINE_MAX)
         return -2;
-    }
     mn = secret_encrypt((const unsigned char *)value, strlen(value),
                         (const unsigned char *)body, strlen(body), marked, sizeof marked);
-    secret_wipe(body, strlen(body));        /* wipe both from the request buffer */
-    secret_wipe(value, strlen(value));
     if (mn >= 0)
         rc = (ais_put(a, keys, marked) >= 0) ? 1 : 0;
     secret_wipe(marked, sizeof marked);
@@ -2288,9 +2299,9 @@ static int serve_shred_id(long id, void *vp)
     return 0;
 }
 
-static void handle(ais *a, int fd)
+/* BUF holds AIS_LINE_MAX bytes; handle() owns it. */
+static void handle_req(ais *a, int fd, char *buf)
 {
-    char buf[AIS_LINE_MAX];
     char nokeys[1] = "";
     ssize_t n;
     char *method, *path, *query, *body, *keys = nokeys, *sp;
@@ -2321,7 +2332,7 @@ static void handle(ais *a, int fd)
     int  cross_site = 0;                  /* CSRF: request from another web origin    */
     int  bad_host = 0;                    /* DNS rebinding: Host is not this server   */
 
-    n = SOCK_READ(fd, buf, sizeof(buf) - 1);   /* first read: usually the whole request */
+    n = SOCK_READ(fd, buf, (size_t)AIS_LINE_MAX - 1);   /* first read: usually the whole request */
     if (n <= 0)
         return;
     buf[n] = '\0';
@@ -2331,8 +2342,8 @@ static void handle(ais *a, int fd)
      * the COMPLETE header block and a header-fragmented request is not misparsed as
      * an empty POST. Bounded by buf; the per-socket recv timeout (ais_serve) caps
      * the wait. */
-    while (strstr(buf, "\r\n\r\n") == NULL && (size_t)n < sizeof(buf) - 1) {
-        ssize_t k = SOCK_READ(fd, buf + n, sizeof(buf) - 1 - (size_t)n);
+    while (strstr(buf, "\r\n\r\n") == NULL && (size_t)n < (size_t)AIS_LINE_MAX - 1) {
+        ssize_t k = SOCK_READ(fd, buf + n, (size_t)AIS_LINE_MAX - 1 - (size_t)n);
         if (k <= 0)
             break;
         n += k;
@@ -2413,8 +2424,8 @@ static void handle(ais *a, int fd)
      * the connection ("failed to fetch") with nothing saved. Bounded by buf. */
     if (body_len > 0) {
         ssize_t have = n - (body - buf);
-        while (have < body_len && (size_t)n < sizeof(buf) - 1) {
-            ssize_t k = SOCK_READ(fd, buf + n, sizeof(buf) - 1 - (size_t)n);
+        while (have < body_len && (size_t)n < (size_t)AIS_LINE_MAX - 1) {
+            ssize_t k = SOCK_READ(fd, buf + n, (size_t)AIS_LINE_MAX - 1 - (size_t)n);
             if (k <= 0) break;
             n += k;
             have += k;
@@ -2437,6 +2448,7 @@ static void handle(ais *a, int fd)
                 if (k <= 0) break;
                 have += k;
             }
+            secret_wipe(sink, sizeof sink);
             {
                 static const char e[] = "HTTP/1.0 413 Payload Too Large\r\n"
                     "Connection: close\r\n\r\nThis note is too long to save here "
@@ -2600,7 +2612,6 @@ static void handle(ais *a, int fd)
             *value++ = '\0';                  /* body -> passphrase */
             n = secret_decrypt(value, (const unsigned char *)body, strlen(body),
                                out, sizeof out);
-            secret_wipe(body, strlen(body));
             if (n > 0)
                 write_all(fd, (char *)out, (size_t)n);
             secret_wipe(out, sizeof out);
@@ -2816,18 +2827,12 @@ static void handle(ais *a, int fd)
         if (nv != NULL)
             *nv++ = '\0';
         if (enc && nv != NULL && strlen(nv) > AIS_SECRET_INLINE_MAX) {
-            secret_wipe(pass, strlen(pass));
-            secret_wipe(nv, strlen(nv));
             write_all(fd, too_long_locked, sizeof(too_long_locked) - 1);
         } else if (reqid > 0 && nv != NULL) {
             /* -6: a locked note's text is never replaced in the clear */
             int rc = !enc && strncmp(old, "aisc:", 5) == 0 ? -6
                    : enc ? ais_set_value_locked(a, reqid, old, nv, pass, now, sizeof now)
                          : ais_set_value_text(a, reqid, old, nv, now, sizeof now);
-            if (enc) {
-                secret_wipe(pass, strlen(pass));
-                secret_wipe(nv, strlen(nv));
-            }
             if (rc == 0) {
                 const char *v = show_value(a, now, vbuf, sizeof vbuf);
                 send_head(fd, "text/plain");
@@ -3126,6 +3131,16 @@ static void handle(ais *a, int fd)
     } else {
         not_found(fd);
     }
+}
+
+/* One request, whose body can carry a password: the buffer is wiped after it,
+ * however it ended. */
+static void handle(ais *a, int fd)
+{
+    static char req[AIS_LINE_MAX];
+
+    handle_req(a, fd, req);
+    secret_wipe(req, sizeof req);
 }
 
 int ais_serve(ais *a, int port)

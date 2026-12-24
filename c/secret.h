@@ -74,8 +74,14 @@ int secret_encrypt_to_file(const unsigned char *plain, size_t plain_len,
  * overwrite <index_dir>/<relpath> with zeros and unlink it; a no-op for inline
  * or non-secret values. Best-effort only -- on SSD/CoW/backed-up storage the
  * overwrite may not reach the physical bytes; the real protection is that the
- * blob is ciphertext. No crypto needed (plain file I/O), always available. */
+ * blob is ciphertext. No crypto needed (plain file I/O), always available.
+ * A name that is not an encrypted document's stays: an imported value can name
+ * another record's plain one. */
 void secret_shred_blob(const char *index_dir, const char *value);
+
+/* 1 when REL is named as an encrypted document: every one ends in ".aisc", and no
+ * other blob does (ais_doc_blobname_ext). */
+int secret_is_cipher_name(const char *rel);
 
 /* Prompt for one line on /dev/tty with echo OFF (CONFIRM != 0 asks twice and
  * requires a match). Returns the length, or -1 (crypto not built, or error).

@@ -77,21 +77,25 @@ the row becomes the editor.
 
 Unlock asks for the password in a field that can show it: the eye in the app,
 **Show** and **Hide** on the web pages, which also say **Caps Lock is on** (a
-phone's keyboard shows that itself). There a wrong password stays in the field,
-selected.
+phone's keyboard shows that itself). A wrong password stays in the field,
+selected, under **Wrong password. Try again.** The keyboard is told not to
+correct, learn or restyle a password, shown or not.
+
+Until it is unlocked a note has no Copy, Share or Edit text.
 
 A locked note edits once it is unlocked: Unlock shows the text in the same
 place (the app opens Details for it), and from then on the note has every action
 an ordinary one has. Save locks the
 new text under the password that opened it, without asking again. The text is
-never stored in the clear, and a locked document (`aisc:@`, made by the CLI)
-stays the CLI's.
+never stored in the clear. A locked document (`aisc:@`, made by the CLI) has no
+Unlock: it says **locked document. Open it with ais in a terminal.**
 
-Cancel drops the changes at once. Any other way out (Back, another view, another
-search, a scanned link or a share arriving, the note deleted or marked Done from
-its other row) asks **Discard your changes?** when the text differs. A refused save
-keeps the editor open with the text in it. A sync's refresh of the list waits while
-a note is edited or unlocked, or its password is being typed.
+Every way out but Save (Cancel, Back, another view, another search, a scanned link
+or a share arriving, the note deleted or marked Done from its other row) asks
+**Discard your changes?** when the text differs. A link or a
+share asks the same over a new item or a tag list with something typed in it. A
+refused save keeps the editor open with the text in it. A sync's refresh of the
+list waits while a note is edited or unlocked, or its password is being typed.
 
 One locked note is open at a time, and its text and password are held only while
 it is:
@@ -103,15 +107,17 @@ it is:
 | On screen, no key, pointer or scroll | after 5 minutes |
 
 The limits compare clock times, and again on return, since timers stall in the
-background. A limit that finds unsaved changes hides them and drops the
-password: the note reads **locked, unsaved changes kept**, and Unlock puts the
-editor back with them. They are in memory only. A save in progress is let finish:
-until it has, nothing leaves the editor. Leaving the app while Unlock is working
-leaves the note locked.
-While a locked note is open the app keeps its text out of the app switcher
-(`FLAG_SECURE` on Android, which blocks screenshots too; a cover on iOS), its
-editor turns off spelling, suggestions, keyboard learning, autofill and smart
-punctuation where the platform allows, and Copy asks Android not to preview it.
+background. They close an open password field too, with what is typed in it. A
+limit that finds unsaved changes hides them and drops the password: the note reads
+**locked, unsaved changes kept**, and Unlock puts the editor back with them. They
+are in memory only. A save in progress is let finish: until it has, nothing leaves
+the editor. Leaving the app while Unlock is working leaves the note locked.
+
+While a locked note is open, or a password is asked for, the app keeps the screen
+out of the app switcher (`FLAG_SECURE` on Android, which blocks screenshots too; a
+cover on iOS). The note's editor turns off spelling, suggestions, keyboard
+learning, autofill and smart punctuation where the platform allows, and Copy asks
+Android not to preview it. Saving its tags leaves it unlocked.
 
 ## The due date helper (the wording, LOCKED)
 

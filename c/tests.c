@@ -3281,9 +3281,20 @@ static void test_secret_shred(void)
     f = fopen("/tmp/ais_ut_shred/blobs/ut.aisc", "wb");
     CHECK(f != NULL, "shred: created a fake encrypted blob");
     if (f) { fwrite("ciphertext-bytes", 1, 16, f); fclose(f); }
+    ais_doc_discard("/tmp/ais_ut_shred", "blobs/ut.aisc");
+    CHECK(access("/tmp/ais_ut_shred/blobs/ut.aisc", F_OK) == 0,
+          "shred: deleting a note that names it as an ordinary document leaves it");
     secret_shred_blob("/tmp/ais_ut_shred", "aisc:@blobs/ut.aisc");  /* the matching marked value */
     CHECK(access("/tmp/ais_ut_shred/blobs/ut.aisc", F_OK) != 0,
           "shred: the encrypted blob is removed");
+
+    f = fopen("/tmp/ais_ut_shred/blobs/plain.txt", "wb");
+    if (f) { fwrite("another note's document", 1, 23, f); fclose(f); }
+    chmod("/tmp/ais_ut_shred/blobs/plain.txt", 0444);
+    secret_shred_blob("/tmp/ais_ut_shred", "aisc:@blobs/plain.txt");
+    CHECK(access("/tmp/ais_ut_shred/blobs/plain.txt", F_OK) == 0,
+          "shred: a locked note naming an ordinary document leaves it");
+    remove("/tmp/ais_ut_shred/blobs/plain.txt");
 
     f = fopen("/tmp/ais_ut_shred/keep.txt", "wb");
     if (f) { fwrite("keep", 1, 4, f); fclose(f); }
@@ -6581,6 +6592,8 @@ static void test_set_value_text_crosses_representations(void)
     }
 
     /* blank text is refused before anything is written */
+    CHECK(ais_set_value_text(&a, id, vv.vals[0], "aisc:not a lock", NULL, 0) == -1,
+          "set text: a text that would read as a locked note is refused");
     CHECK(ais_set_value_text(&a, id, vv.vals[0], "  \n\n", NULL, 0) == -1,
           "setvtext: blank text is refused");
 

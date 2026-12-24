@@ -1,6 +1,6 @@
 # Privacy Policy for AIS
 
-Last updated: 16 September 2026
+Last updated: 24 December 2026
 
 AIS ("the app") is a personal, offline associative index for links, notes,
 documents, and passwords. This policy explains how the app handles your
@@ -21,8 +21,9 @@ user accounts and no server, and nothing you store is sent to the developer.
 Deleting an entry removes it from your index, and syncing carries the deletion to
 your other devices. To make it travel, AIS keeps a small permanent marker: the
 date you deleted, and a short fingerprint of the deleted value. The value itself
-is not kept. The marker stays for the life of the index, so a device that was
-switched off when you deleted something does not push it back later.
+is not kept, unless you had edited it in place (below). The marker stays for the
+life of the index, so a device that was switched off when you deleted something
+does not push it back later.
 
 The fingerprint is a fast checksum, not a cryptographic one. Someone who can read your index files, and who already guesses
 what a deleted entry might have been, can test that guess against the fingerprint
@@ -39,17 +40,22 @@ If you want a deletion to leave no trace at all, run:
 
     ais --compact --forget-deleted
 
+or, in the app and on the web pages, choose Free up space and agree to erase the
+record of what you deleted.
+
 That erases the deletion markers on this device: the entries stay deleted, but
 nothing is left for anyone to test a guess against them. Sync your other devices
 first: a device that has not yet seen the deletion can send the entry back.
 
 Editing an entry is not the same as deleting it. The index keeps one record per
-in-place edit, so your other devices can apply the same edit, and that record
-holds a fingerprint of the text you replaced. As with a deletion, the fingerprint
-will not tell anyone what the old text was, but it can confirm a guess.
-`--forget-deleted` forgets the intermediate versions and keeps the fingerprints,
-since they are what makes an edit travel. If text may need to be truly gone,
-delete the entry rather than editing it out, or save it encrypted.
+in-place edit, so your other devices can apply the same edit. That record holds a
+fingerprint of the text you replaced, which can confirm a guess as a deletion's
+can, and the new text. So every version after the first stays in the index's
+files, also after you delete the entry. The versions of a locked entry stay
+encrypted, under the same password.
+`--forget-deleted` removes those versions: a deleted entry's records go, and an
+entry you still have keeps its fingerprints and its current text, since they are
+what makes an edit travel.
 
 ## Data we collect
 

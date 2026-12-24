@@ -754,13 +754,13 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     _showAdd(value: text);
   }
 
-  // Set by an open Details page: may it be left? It asks about unsaved changes.
-  Future<bool> Function()? _leaveNote;
-
-  // Close every sheet, dialog and page above the list, for a link or a share:
-  // popUntil passes a page's own Back question by.
+  // Close every sheet, dialog and page above the list, for a link or a share,
+  // asking first about typed text: popUntil passes a route's own PopScope by.
   Future<bool> _clearWay() async {
-    if (!await (_leaveNote?.call() ?? Future.value(true)) || !mounted) return false;
+    for (final unsaved in [..._drafts]) {
+      if (await unsaved() && !(mounted && await _confirmDiscard(context))) return false;
+    }
+    if (!mounted) return false;
     Navigator.of(context).popUntil((r) => r.isFirst);
     return true;
   }
@@ -2793,13 +2793,29 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
           content: Text('A sync is running. Try again in a moment.')));
       return;
     }
+    var forget = false;
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Free up space'),
-        content: const Text(
-            'Removes what you have already deleted, for good, and frees the '
-            'space it still takes. Nothing you can see is touched.'),
+        scrollable: true,
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text(
+              'Removes what you have already deleted, for good, and frees the '
+              'space it still takes. Nothing you can see is touched.'),
+          const SizedBox(height: 8),
+          StatefulBuilder(
+            builder: (_, setBox) => CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('Also erase the record of what you deleted'),
+              subtitle: const Text('Sync your other devices first, or they may '
+                  'bring those items back.'),
+              value: forget,
+              onChanged: (b) => setBox(() => forget = b ?? false),
+            ),
+          ),
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Free up space')),
@@ -2814,10 +2830,14 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       return;
     }
     _flushPendingDeletes();          // commit any armed delete first, or it is lost
-    final ok = _ais!.compact() == 0;
+    final ok = _ais!.compact(forget: forget) == 0;
     if (!mounted) return;
     messenger.showSnackBar(SnackBar(
-        content: Text(ok ? 'Space freed' : "Couldn't free up space")));
+        content: Text(!ok
+            ? "Couldn't free up space"
+            : forget
+                ? 'Space freed, record erased'
+                : 'Space freed')));
     if (ok) _setView(_view);         // ids and counts moved: redraw the view
   }
 
@@ -3959,77 +3979,70 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   }
 
   // Ask for the password of a locked ("aisc:") value: its plain text with the
-  // password, or null. Encrypted DOCUMENTS need the CLI.
+  // password, or null.
   Future<(String, String)?> _unlock(String value) async {
-    final ctrl = TextEditingController();
-    var show = false;
-    final pass = await showDialog<String>(
-      context: context,
-      builder: (ctx) => _OwnedFields(
-        owned: [ctrl],
-        child: AlertDialog(
-        title: const Text('Unlock'),
-        content: StatefulBuilder(
-          builder: (_, setField) => TextField(
-          controller: ctrl,
-          obscureText: !show,
-          autofocus: true,
-          onSubmitted: (v) => Navigator.pop(ctx, v),
-          decoration: InputDecoration(
-              labelText: 'Password',
-              suffixIcon: _eyeButton(show, 'password', () => setField(() => show = !show))),
-        ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Unlock')),
-        ],
-        ),
-      ),
-    );
     final reveal = widget.revealHook ?? _ais?.revealAsync; // off the UI isolate
-    if (pass == null || pass.isEmpty || reveal == null) return null;
-    final asked = autoLockClock();
-    final clear = await reveal(value, pass);
-    if (!mounted) return null;
-    // The user left while it opened: it stays locked, since the time limits
-    // (_AutoLock) run only from the page that shows it.
-    final seen = WidgetsBinding.instance.lifecycleState;
-    if (seen == AppLifecycleState.hidden ||
-        seen == AppLifecycleState.paused ||
-        autoLockClock().difference(asked) >= _AutoLockState._away) {
-      return null;
-    }
-    if (clear == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Wrong password. Try again.')));
-      return null;
-    }
-    return (clear, pass);
+    if (reveal == null) return null;
+    return showDialog<(String, String)>(
+      context: context,
+      builder: (_) => _UnlockDialog(reveal: (pass) => reveal(value, pass)),
+    );
   }
 
   // Unlock from a list row: the text opens on the Details page.
   Future<void> _unlockRow(int id, String v) async {
     final u = await _unlock(v);
-    if (u != null) _openDetail(id, v, unlocked: u);
+    if (u != null && mounted) _openDetail(id, v, unlocked: u);
   }
 
   // [secret]: a locked note's text, which Android is told not to preview.
-  Future<void> _copyText(String text, {bool secret = false}) async {
-    if (secret && defaultTargetPlatform == TargetPlatform.android) {
-      await const MethodChannel('ais/screen').invokeMethod<bool>('copySecret', text);
-    } else {
-      await Clipboard.setData(ClipboardData(text: text));
+  Future<bool> _copyText(String text, {bool secret = false}) async {
+    var ok = true;
+    try {
+      if (secret && defaultTargetPlatform == TargetPlatform.android) {
+        await const MethodChannel('ais/screen').invokeMethod<bool>('copySecret', text);
+      } else {
+        await Clipboard.setData(ClipboardData(text: text));
+      }
+    } catch (_) {
+      ok = false;
     }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Copied')));
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(ok ? 'Copied' : "Couldn't copy")));
+    }
+    return ok;
   }
 
-  // Copy a record's text from its row. A locked one is unlocked first, so the
-  // clipboard gets plain text or nothing.
-  void _copyValue(int id, String v) =>
-      v.startsWith('aisc:') ? _unlockRow(id, v) : _copyText(_display(v));
+  // The menu on selected text: the platform's own, but a locked note's Copy and
+  // Cut go through _copyText.
+  Widget _textMenu(EditableTextState field, {required bool secret}) {
+    if (SystemContextMenu.isSupportedByField(field)) {
+      return SystemContextMenu.editableText(editableTextState: field);
+    }
+    if (!secret) return AdaptiveTextSelectionToolbar.editableText(editableTextState: field);
+    Future<void> copy(bool cut) async {
+      final v = field.textEditingValue, sel = v.selection;
+      field.hideToolbar();
+      if (!await _copyText(sel.textInside(v.text), secret: true)) return;
+      if (!cut || !field.mounted || field.textEditingValue != v) return;
+      field.userUpdateTextEditingValue(
+          TextEditingValue(
+              text: sel.textBefore(v.text) + sel.textAfter(v.text),
+              selection: TextSelection.collapsed(offset: sel.start)),
+          SelectionChangedCause.toolbar);
+    }
+
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: field.contextMenuAnchors,
+      buttonItems: [
+        for (final b in field.contextMenuButtonItems)
+          b.type == ContextMenuButtonType.copy || b.type == ContextMenuButtonType.cut
+              ? b.copyWith(onPressed: () => copy(b.type == ContextMenuButtonType.cut))
+              : b,
+      ],
+    );
+  }
 
   // A full-screen page for one record, opened by TAPPING a row: read, unlock and
   // edit in one place (GUI.md, "Editing a note where it is read"). `ts` is the
@@ -4060,19 +4073,18 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       ctrl.dispose();
       return;
     }
-    Future<bool> leave() async {
+    Future<bool> unsaved() async {
       while (saving) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
-      return !(kept || (orig != null && ctrl.text != orig)) ||
-          (mounted && await _confirmDiscard(context));
+      return kept || (orig != null && ctrl.text != orig);
     }
 
-    _leaveNote = leave;
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (routeCtx) {
         return _OwnedFields(
           owned: [ctrl],
+          unsaved: unsaved,
           child: StatefulBuilder(
           builder: (ctx, setLocal) {
             void endEdit() => edit || kept
@@ -4106,6 +4118,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
 
             final cs = Theme.of(ctx).colorScheme;
             final isSecret = curValue.startsWith('aisc:');
+            final lockedDoc = curValue.startsWith('aisc:@'); // the CLI's to open
             final away = _notHere(curValue);
             final tagList = keys
                 .split(RegExp(r'\s+'))
@@ -4140,7 +4153,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
               onLock: lock,
               child: PopScope(
               canPop: orig == null,
-              // Back while editing: an untouched text just closes the editor
+              // Back or Cancel while editing: an untouched text just closes the
+              // editor
               onPopInvokedWithResult: (didPop, _) async {
                 if (didPop || saving) return;
                 if ((kept || ctrl.text != orig) && !await _confirmDiscard(ctx)) {
@@ -4153,7 +4167,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                   ? AppBar(
                       leadingWidth: 96,
                       leading: TextButton(
-                          onPressed: saving ? null : endEdit,
+                          onPressed:
+                              saving ? null : () => Navigator.maybePop(ctx),
                           child: const Text('Cancel')),
                       title: const Text('Edit text'),
                       centerTitle: true,
@@ -4167,25 +4182,19 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                   : AppBar(
                 title: const Text('Details'),
                 actions: [
-                  if (isSecret && open == null)
-                    IconButton(
-                      icon: const Icon(Icons.lock_open),
-                      tooltip: 'Unlock',
-                      onPressed: unlock,
-                    ),
                   if (!away && (!isSecret || open != null))
                     IconButton(
                       icon: const Icon(Icons.edit_outlined),
                       tooltip: 'Edit text',
                       onPressed: () => setLocal(startEdit),
                     ),
-                  IconButton(
-                    icon: const Icon(Icons.copy_outlined),
-                    tooltip: 'Copy',
-                    onPressed: () => isSecret && open == null
-                        ? unlock()
-                        : _copyText(open?.$1 ?? _display(curValue), secret: open != null),
-                  ),
+                  if (!isSecret || open != null)
+                    IconButton(
+                      icon: const Icon(Icons.copy_outlined),
+                      tooltip: 'Copy',
+                      onPressed: () => _copyText(open?.$1 ?? _display(curValue),
+                          secret: open != null),
+                    ),
                   // sharing ciphertext / a missing blob is useless; gate like the row
                   if (!away && (!isSecret || open != null))
                     IconButton(
@@ -4229,6 +4238,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                       autofillHints: open == null ? const <String>[] : null,
                       smartDashesType: open == null ? null : SmartDashesType.disabled,
                       smartQuotesType: open == null ? null : SmartQuotesType.disabled,
+                      contextMenuBuilder: (_, f) =>
+                          _textMenu(f, secret: open != null),
                       keyboardType: TextInputType.multiline,
                       maxLines: null,
                       style: Theme.of(ctx).textTheme.titleMedium,
@@ -4237,19 +4248,34 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                     )
                   else if (open != null)
                     SelectableText(open!.$1,
+                        contextMenuBuilder: (_, f) => _textMenu(f, secret: true),
                         style: Theme.of(ctx).textTheme.titleMedium)
-                  else if (isSecret)
+                  else if (isSecret) ...[
                     Row(children: [
                       Icon(Icons.lock_outline, size: 18, color: cs.outline),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                            kept
-                                ? 'locked, unsaved changes kept'
-                                : 'locked, tap Unlock to read',
+                            lockedDoc
+                                ? 'locked document. Open it with ais in a terminal.'
+                                : kept
+                                    ? 'locked, unsaved changes kept'
+                                    : 'locked',
                             style: TextStyle(color: cs.onSurfaceVariant)),
                       ),
-                    ])
+                    ]),
+                    if (!lockedDoc)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: FilledButton.tonalIcon(
+                              onPressed: unlock,
+                              icon: const Icon(Icons.lock_open),
+                              label: const Text('Unlock')),
+                        ),
+                      ),
+                  ]
                   else
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4312,9 +4338,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
           ),
         );
       },
-    )).then((_) {
-      if (_leaveNote == leave) _leaveNote = null;
-    });
+    ));
   }
 
   Future<bool> _confirmDiscard(BuildContext ctx) async =>
@@ -4405,7 +4429,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
               ? Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.lock_outline, size: 16, color: cs.outline),
                   const SizedBox(width: 6),
-                  Text('locked', style: TextStyle(color: cs.onSurfaceVariant)),
+                  Text(v.startsWith('aisc:@') ? 'locked document' : 'locked',
+                      style: TextStyle(color: cs.onSurfaceVariant)),
                 ])
               : _rowLabel(v, cs),
         ),
@@ -4429,7 +4454,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (isSecret)
+          if (isSecret && !v.startsWith('aisc:@'))
             IconButton(
               icon: const Icon(Icons.lock_open),
               tooltip: 'Unlock',
@@ -4440,7 +4465,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             tooltip: 'More',
             onSelected: (a) {
               if (a == 'copy') {
-                _copyValue(hit.id, v);
+                _copyText(_display(v));
               } else if (a == 'share') {
                 _share(_display(v));
               } else if (a == 'value') {
@@ -4456,7 +4481,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(value: 'copy', child: Text('Copy')),
+              if (!isSecret) const PopupMenuItem(value: 'copy', child: Text('Copy')),
               // sharing ciphertext / a missing blob is useless; gate like Edit text
               if (!isSecret && !away)
                 const PopupMenuItem(value: 'share', child: Text('Share')),
@@ -4746,7 +4771,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
               ? Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.lock_outline, size: 16, color: cs.outline),
                   const SizedBox(width: 6),
-                  Text('locked', style: TextStyle(color: cs.outline)),
+                  Text(r.value.startsWith('aisc:@') ? 'locked document' : 'locked',
+                      style: TextStyle(color: cs.onSurfaceVariant)),
                 ])
               : _rowLabel(r.value, cs),
         ),
@@ -4764,7 +4790,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         onSelected: (a) {
           final hit = Hit(r.id, r.value);
           if (a == 'copy') {
-            _copyValue(r.id, r.value);
+            _copyText(_display(r.value));
           } else if (a == 'share') {
             _share(_display(r.value));
           } else if (a == 'value') {
@@ -4780,7 +4806,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
           }
         },
         itemBuilder: (_) => [
-          const PopupMenuItem(value: 'copy', child: Text('Copy')),
+          if (!r.value.startsWith('aisc:'))
+            const PopupMenuItem(value: 'copy', child: Text('Copy')),
           // sharing ciphertext / a missing blob is useless; gate like Edit text
           if (!r.value.startsWith('aisc:') && !_notHere(r.value))
             const PopupMenuItem(value: 'share', child: Text('Share')),
@@ -5192,6 +5219,10 @@ class _TagSuggestRowState extends State<TagSuggestRow> {
   }
 }
 
+// The open forms, each telling whether it holds typed text not saved yet, once a
+// save in progress has ended.
+final _drafts = <Future<bool> Function()>[];
+
 // The Add form, extracted from _showAdd so a widget test can pump it with a
 // fake [onSave] and [suggest] (the real ones need the engine, which
 // `flutter test` never has). Owns its fields: State.dispose frees them at
@@ -5260,6 +5291,15 @@ class _AddSheetState extends State<AddSheet> {
     for (final c in [_valCtrl, _keysCtrl, _ppCtrl, _pp2Ctrl]) {
       c.addListener(_touched);
     }
+    _drafts.add(_unsaved);
+  }
+
+  Future<bool> _unsaved() async {
+    while (_saving) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    // a sheet that saved is on its way out, its text still in it
+    return mounted && !_untouched && (ModalRoute.of(context)?.isActive ?? true);
   }
 
   void _touched() => setState(() {});
@@ -5271,6 +5311,8 @@ class _AddSheetState extends State<AddSheet> {
     _ppCtrl.dispose();
     _pp2Ctrl.dispose();
     _keysFocus.dispose();
+    _drafts.remove(_unsaved);
+    if (_encrypt) _setPrivate(false);
     super.dispose();
   }
 
@@ -5301,10 +5343,7 @@ class _AddSheetState extends State<AddSheet> {
     Navigator.of(context).pop();
   }
 
-  // One toggle on each passphrase field, sharing one state: tapping either eye
-  // reveals both, and a field with no eye reads as a field that cannot be shown.
-  Widget _eye() =>
-      _eyeButton(_ppShow, 'passwords', () => setState(() => _ppShow = !_ppShow));
+  void _eye() => setState(() => _ppShow = !_ppShow);
 
   // The calendar icon in the Tags field: the chosen day lands in the text as
   // due:YYYY-MM-DD, replacing a due:DATE tag already there, caret after it.
@@ -5381,6 +5420,7 @@ class _AddSheetState extends State<AddSheet> {
           // longer applies, and a revealed password that would come back
           // revealed.
           onChanged: (b) => setState(() {
+            if (b != _encrypt) _setPrivate(b);
             _encrypt = b;
             if (!b) {
               _error = null;
@@ -5389,25 +5429,12 @@ class _AddSheetState extends State<AddSheet> {
           }),
         ),
         if (_encrypt) ...[
-          TextField(
-            controller: _ppCtrl,
-            obscureText: !_ppShow,
-            decoration: InputDecoration(
-              labelText: 'Password',
-              border: const OutlineInputBorder(),
-              suffixIcon: _eye(),
-            ),
-          ),
+          // one state for both: either eye reveals both
+          _PasswordField(_ppCtrl, 'Password',
+              shown: _ppShow, what: 'passwords', onEye: _eye),
           const SizedBox(height: 8),
-          TextField(
-            controller: _pp2Ctrl,
-            obscureText: !_ppShow,
-            decoration: InputDecoration(
-              labelText: 'Repeat password',
-              border: const OutlineInputBorder(),
-              suffixIcon: _eye(),
-            ),
-          ),
+          _PasswordField(_pp2Ctrl, 'Repeat password',
+              shown: _ppShow, what: 'passwords', onEye: _eye),
           Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 4),
             child: Text('Forget this password and the note is gone for good.',
@@ -5525,9 +5552,18 @@ class _EditTagsDialogState extends State<EditTagsDialog> {
   final _focus = FocusNode();
 
   @override
+  void initState() {
+    super.initState();
+    _drafts.add(_unsaved);
+  }
+
+  Future<bool> _unsaved() async => !_untouched;
+
+  @override
   void dispose() {
     _ctrl.dispose();
     _focus.dispose();
+    _drafts.remove(_unsaved);
     super.dispose();
   }
 
@@ -5644,17 +5680,30 @@ class _EditTagsDialogState extends State<EditTagsDialog> {
 // listen, and every Save and Cancel dies on the '_dependents.isEmpty' red screen.
 // Reading `ctrl.text` right after the await stays safe: the pop resolves it
 // before the animation, the teardown that frees the field comes after.
+// [unsaved] is the form's entry in _drafts.
 class _OwnedFields extends StatefulWidget {
   final List<ChangeNotifier> owned;
+  final Future<bool> Function()? unsaved;
   final Widget child;
-  const _OwnedFields({required this.owned, required this.child});
+  const _OwnedFields({required this.owned, this.unsaved, required this.child});
   @override
   State<_OwnedFields> createState() => _OwnedFieldsState();
 }
 
 class _OwnedFieldsState extends State<_OwnedFields> {
   @override
+  void initState() {
+    super.initState();
+    if (widget.unsaved != null) _drafts.add(_unsaved);
+  }
+
+  // not on a page closing already, its text still in it
+  Future<bool> _unsaved() async =>
+      await widget.unsaved!() && mounted && (ModalRoute.of(context)?.isActive ?? true);
+
+  @override
   void dispose() {
+    _drafts.remove(_unsaved);
     for (final n in widget.owned) {
       n.dispose();
     }
@@ -5669,8 +5718,22 @@ class _OwnedFieldsState extends State<_OwnedFields> {
 @visibleForTesting
 DateTime Function() autoLockClock = DateTime.now;
 
-// Around the Details page while a locked note is open ([active]): calls [onLock]
-// when a time limit in GUI.md passes, and keeps the text out of the app switcher.
+// Keeps the screen out of the app switcher. Android: a window flag. iOS: a cover
+// over the switcher's picture, which can be taken before the one _AutoLock draws
+// (SceneDelegate.swift). Counted: the Unlock dialog goes after the note it opened
+// has come, and must not end the note's own.
+int _privateCount = 0;
+Future<void> _setPrivate(bool on) async {
+  _privateCount += on ? 1 : -1;
+  if (_privateCount != (on ? 1 : 0)) return;
+  try {
+    await const MethodChannel('ais/screen').invokeMethod<bool>('private', on);
+  } catch (_) {}
+}
+
+// Around the Unlock dialog, and the Details page while a locked note is open
+// ([active]): calls [onLock] when a time limit in GUI.md passes, and keeps what
+// it holds out of the app switcher.
 class _AutoLock extends StatefulWidget {
   final bool active;
   final Listenable typing;
@@ -5685,11 +5748,125 @@ class _AutoLock extends StatefulWidget {
   State<_AutoLock> createState() => _AutoLockState();
 }
 
-Widget _eyeButton(bool shown, String what, VoidCallback onPressed) => IconButton(
-      icon: Icon(shown ? Icons.visibility_off : Icons.visibility),
-      tooltip: '${shown ? 'Hide' : 'Show'} $what',
-      onPressed: onPressed,
-    );
+// A password, hidden until its eye is tapped. Shown, a field is an ordinary one
+// to the keyboard, which must not correct, learn or restyle what is typed.
+class _PasswordField extends StatelessWidget {
+  final TextEditingController ctrl;
+  final String label, what;
+  final bool shown, autofocus;
+  final VoidCallback onEye;
+  final FocusNode? focus;
+  final String? error;
+  final ValueChanged<String>? onSubmitted;
+  const _PasswordField(this.ctrl, this.label,
+      {required this.shown,
+      required this.onEye,
+      this.what = 'password',
+      this.autofocus = false,
+      this.focus,
+      this.error,
+      this.onSubmitted});
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: ctrl,
+        focusNode: focus,
+        autofocus: autofocus,
+        obscureText: !shown,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        smartDashesType: SmartDashesType.disabled,
+        smartQuotesType: SmartQuotesType.disabled,
+        onSubmitted: onSubmitted,
+        decoration: InputDecoration(
+          labelText: label,
+          errorText: error,
+          border: const OutlineInputBorder(),
+          suffixIcon: IconButton(
+            icon: Icon(shown ? Icons.visibility_off : Icons.visibility),
+            tooltip: '${shown ? 'Hide' : 'Show'} $what',
+            onPressed: onEye,
+          ),
+        ),
+      );
+}
+
+// Asks for a locked note's password and pops with the text it opens and the
+// password. A wrong one stays in the field, selected. [_AutoLock]'s limits close it.
+class _UnlockDialog extends StatefulWidget {
+  final Future<String?> Function(String pass) reveal;
+  const _UnlockDialog({required this.reveal});
+  @override
+  State<_UnlockDialog> createState() => _UnlockDialogState();
+}
+
+class _UnlockDialogState extends State<_UnlockDialog> {
+  final _ctrl = TextEditingController();
+  final _focus = FocusNode();
+  bool _shown = false, _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  // Not a dialog already closing: this pop would take the page under it.
+  void _close([(String, String)? opened]) {
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, opened);
+  }
+
+  void _refuse(String why) {
+    setState(() => _error = why);
+    _ctrl.selection =
+        TextSelection(baseOffset: 0, extentOffset: _ctrl.text.length);
+    _focus.requestFocus();
+  }
+
+  Future<void> _go() async {
+    if (_busy) return;
+    final pass = _ctrl.text;
+    if (pass.isEmpty) return _refuse('Type the password first.');
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final clear = await widget.reveal(pass);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    // The user left while it opened: it stays locked, since the page that shows
+    // it counts the time away from the moment the app goes out of sight.
+    final seen = WidgetsBinding.instance.lifecycleState;
+    if (seen == AppLifecycleState.hidden || seen == AppLifecycleState.paused) return;
+    clear == null ? _refuse('Wrong password. Try again.') : _close((clear, pass));
+  }
+
+  @override
+  Widget build(BuildContext context) => _AutoLock(
+        active: true,
+        typing: _ctrl,
+        onLock: _close,
+        child: AlertDialog(
+          title: const Text('Unlock'),
+          content: _PasswordField(_ctrl, 'Password',
+              focus: _focus,
+              autofocus: true,
+              shown: _shown,
+              error: _error,
+              onEye: () => setState(() => _shown = !_shown),
+              onSubmitted: (_) => _go()),
+          actions: [
+            TextButton(onPressed: _close, child: const Text('Cancel')),
+            FilledButton(
+                onPressed: _busy ? null : _go,
+                child: Text(_busy ? 'Unlocking…' : 'Unlock')),
+          ],
+        ),
+      );
+}
 
 class _AutoLockState extends State<_AutoLock> with WidgetsBindingObserver {
   static const _away = Duration(minutes: 2), _idle = Duration(minutes: 5);
@@ -5725,20 +5902,12 @@ class _AutoLockState extends State<_AutoLock> with WidgetsBindingObserver {
   void _start() {
     _touched = autoLockClock();
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _check());
-    _private(true);
+    _setPrivate(true);
   }
 
   void _stop() {
     _timer?.cancel();
-    _private(false);
-  }
-
-  // Android: a window flag. iOS: a cover over the app switcher's picture, which
-  // can be taken before the one in build is drawn (SceneDelegate.swift).
-  Future<void> _private(bool on) async {
-    try {
-      await const MethodChannel('ais/screen').invokeMethod<bool>('private', on);
-    } catch (_) {}
+    _setPrivate(false);
   }
 
   void _touch() => _touched = autoLockClock();

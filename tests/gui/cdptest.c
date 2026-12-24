@@ -478,14 +478,16 @@ int main(int argc, char **argv) {
         "&&document.getElementById('out').innerText.indexOf('line four')>=0", 5000) == 0);
     ok("still as text, not base64", cdp_wait_bool(c,
         "document.getElementById('out').innerText.indexOf('aisdoc:')<0", 3000) == 0);
-    /* Another way out than Cancel asks first when the text differs, and a
-     * refresh of the view on screen waits for the editor. */
+    /* Every way out but Save asks first when the text differs, and a refresh of
+     * the view on screen waits for the editor. */
     RUN("window.__cf=0;window.confirm=function(m){window.__cf=m;return false};" PRESS(ROWOF("line 2 EDITED"), "edit text"));
     cdp_wait_bool(c, "!!" EDTA, 5000);
     RUN(EDTA ".value+='!';setView(view)");
     ok("a refresh leaves an edited note alone, unasked", truthy(c, "!!" EDTA "&&window.__cf===0"));
     RUN("setView('tags')");
     ok("leaving the view asks, and No stays", truthy(c, "window.__cf==='Discard your changes?'&&!!" EDTA "&&view==='timeline'"));
+    RUN("window.__cf=0;" PRESS(EDROW, "Cancel"));
+    ok("so does Cancel", truthy(c, "window.__cf==='Discard your changes?'&&!!" EDTA "&&/line four!$/.test(" EDTA ".value)"));
     cdp_key(c, "Escape");
     ok("Escape keeps an edited note", truthy(c, "!!" EDTA));
     /* a server refusal shows the server's sentence and keeps the editor */
@@ -547,13 +549,13 @@ int main(int argc, char **argv) {
             cdp_wait_bool(c, "!!document.querySelector('.hit input[type=password]')", 3000) == 0);
         /* Show and Hide the typed password, and a word about Caps Lock */
 #define PWROW "document.querySelector('.hit .val input')"
-#define PWBTN(t) "[].filter.call(" PWROW ".parentNode.querySelectorAll('button'),function(b){return b.textContent==='" t "'})[0]"
+#define PWBTN(t) "[].filter.call(" PWROW ".closest('.unl').querySelectorAll('button'),function(b){return b.textContent==='" t "'})[0]"
         RUN(PWROW ".value='typed';" PWBTN("Show") ".click()");
         ok("Show shows the typed password", truthy(c, PWROW ".type==='text'&&" PWROW ".value==='typed'&&!!" PWBTN("Hide")));
         RUN(PWBTN("Hide") ".click()");
         ok("Hide hides it", truthy(c, PWROW ".type==='password'&&" PWROW ".value==='typed'&&!!" PWBTN("Show")));
 #define CAPS(on) PWROW ".dispatchEvent(new KeyboardEvent('keydown',{key:'a',modifierCapsLock:" on "}))"
-#define CAPSAID "/Caps Lock is on/.test(" PWROW ".parentNode.innerText)"
+#define CAPSAID "/Caps Lock is on/.test(" PWROW ".closest('.unl').innerText)"
         ok("no word of Caps Lock while it is off", truthy(c, "!" CAPSAID));
         RUN(CAPS("true"));
         ok("Caps Lock says so", truthy(c, CAPSAID));
@@ -562,7 +564,7 @@ int main(int argc, char **argv) {
         /* a wrong password says so and keeps the field for another try */
         ok("a wrong password says so and keeps the field", cdp_eval_bool(c,
             "(function(){var p=document.querySelector('.hit input[type=password]');"
-            "p.value='nope';var bs=p.parentNode.querySelectorAll('button');"
+            "p.value='nope';var bs=p.closest('.unl').querySelectorAll('button');"
             "for(var i=0;i<bs.length;i++)if(bs[i].textContent==='Unlock'){bs[i].click();return true}"
             "return false})()", &(int){0}) == 0 &&
             cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('Wrong password. Try again.')>=0"
@@ -571,7 +573,7 @@ int main(int argc, char **argv) {
             PWROW ".value==='nope'&&" PWROW ".selectionStart===0&&" PWROW ".selectionEnd===4"));
         ok("the right password shows the cleartext", cdp_eval_bool(c,
             "(function(){var p=document.querySelector('.hit input[type=password]');"
-            "p.value='pw123';var bs=p.parentNode.querySelectorAll('button');"
+            "p.value='pw123';var bs=p.closest('.unl').querySelectorAll('button');"
             "for(var i=0;i<bs.length;i++)if(bs[i].textContent==='Unlock'){bs[i].click();return true}"
             "return false})()", &(int){0}) == 0 &&
             cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('wifi-Staff-2026')>=0",
@@ -644,13 +646,14 @@ int main(int argc, char **argv) {
         ok("another view asks before it drops them", truthy(c, "window.__q==='Discard your changes?'&&view!=='tags'&&edOpen.hid===true"));
         RUN(UNLOCK);
         ok("Unlock puts the editor back with them", cdp_wait_bool(c, "!!" EDTA "&&" EDTA ".value==='guest-Lobby-8 DRAFT'&&edOpen.pp==='pw123'", 9000) == 0);
-        RUN(PRESS(EDROW, "Cancel"));
-        ok("and Cancel returns to the stored text", truthy(c, SOPEN "&&" SVAL ".innerText.indexOf('DRAFT')<0"));
+        RUN("window.__q=null;window.confirm=function(m){window.__q=m;return true};" PRESS(EDROW, "Cancel"));
+        ok("and Cancel, once it has asked, returns to the stored text", truthy(c,
+            "window.__q==='Discard your changes?'&&" SOPEN "&&" SVAL ".innerText.indexOf('DRAFT')<0"));
         /* leaving it */
         RUN("editVal(" ROWOF("line 2 EDITED") ".querySelector('.val'))");
         ok("editing another note locks it", cdp_wait_bool(c, "!!" EDTA "&&" SLOCKED, 3000) == 0);
         RUN(PRESS(EDROW, "Cancel"));
-        RUN(UNLOCK ";[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='cancel'})[0].click();"
+        RUN(UNLOCK ";[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Cancel'})[0].click();"
             "window.__k=null;fetch('/api/reveal',{method:'POST',body:'pw123\\n'+" SVAL ".val}).then(function(){setTimeout(function(){window.__k=1},300)})");
         ok("cancel while Unlock is working leaves it locked", cdp_wait_bool(c, "window.__k===1", 9000) == 0 && truthy(c, SLOCKED));
         RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
@@ -674,14 +677,35 @@ int main(int argc, char **argv) {
         cdp_wait_bool(c, "!!" SVAL, 5000);
         RUN("[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Unlock'})[0].click();" SVAL ".querySelector('input').value='pw';refresh()");
         ok("nor does it take a password being typed", truthy(c, "window.__g===1&&" SVAL ".querySelector('input').value==='pw'"));
-        RUN("[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='cancel'})[0].click();setView=window.__sv");
+        RUN("[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Cancel'})[0].click();setView=window.__sv");
         ok("cancel lets it run", truthy(c, "window.__g===2"));
         cdp_wait_bool(c, "!!" SVAL, 5000);
+        /* the password field: its refusals, its limit, and AIS stopped */
+#define PRESSU "[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Unlock'})[0].click()"
+#define ERR SVAL ".querySelector('.err')"
+        RUN(PRESSU); RUN(PRESSU);
+        ok("Unlock with nothing typed says so", truthy(c, "!" ERR ".hidden&&" ERR ".textContent==='Type the password first.'"));
+        RUN("window.__f=window.fetch;window.fetch=function(){return Promise.reject(new Error('down'))};" SVAL ".querySelector('input').value='pw123';" PRESSU);
+        ok("Unlock with AIS stopped says so, the password kept", cdp_wait_bool(c, "!" ERR ".hidden&&/^Couldn't reach AIS/.test(" ERR ".textContent)&&" SVAL ".querySelector('input').value==='pw123'", 3000) == 0);
+        RUN("window.__a=null;window.alert=function(m){window.__a=m};delRec(window.__sid);delFlush()");
+        ok("a delete AIS never got says so and returns the row", cdp_wait_bool(c, "/^Couldn't reach AIS/.test(window.__a||'')&&" SVAL ".parentNode.style.display===''", 3000) == 0);
+        RUN("window.fetch=window.__f");
+        cdp_wait_bool(c, "!!" SVAL, 3000);
+        RUN("if(!" SVAL ".querySelector('input'))" PRESSU ";" SVAL ".querySelector('input').value='typed';opT=Date.now()-300000;opTick()");
+        ok("the time limit takes a typed password off the screen", truthy(c, "!" SVAL ".querySelector('input')&&" SLOCKED));
+        /* tags saved on an unlocked note leave it unlocked, its tag line current */
+        RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
+        RUN("window.__k=null;openEdit(window.__sid).then(function(){window.__k=1})"); cdp_wait_bool(c, "window.__k===1", 3000);
+        RUN("window.__k=null;document.getElementById('edtag').value='edtagged';edSave().then(function(){window.__k=1})");
+        ok("saving its tags leaves it unlocked", cdp_wait_bool(c, "window.__k===1", 5000) == 0 && truthy(c, SOPEN));
+        ok("and its tag line shows them", truthy(c, "/edtagged/.test((" SVAL ".parentNode.querySelector('.meta')||{textContent:''}).textContent)"));
+        RUN("opT=Date.now()-300000;opTick()"); cdp_wait_bool(c, "!rfW&&!!" SVAL, 5000);
         /* a save in progress ends first: nothing asks, nothing drops the editor */
         RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
         RUN("editVal(" SVAL ")"); cdp_wait_bool(c, "!!" EDTA, 3000);
         RUN("window.__q=null;window.confirm=function(m){window.__q=m;return true};" EDTA ".value='guest-Lobby-8 again';" PRESS(EDROW, "Save") ";setView('tags')");
         ok("leaving during a save waits for it, unasked", truthy(c, "window.__q===null&&view!=='tags'&&!!edOpen&&edOpen.sav===true"));
+        ok("Save says it is saving", truthy(c, "/^Cancel,Saving/.test([].map.call(edOpen.b.children,function(b){return b.disabled?b.textContent:''}).join())"));
         ok("and the save is shown", cdp_wait_bool(c, "!edOpen&&" SVAL ".innerText.indexOf('guest-Lobby-8 again')>=0", 9000) == 0);
         /* a due note has a row in Due and one in the list */
         RUN("window.__k=null;fetch('/api/put?keys=due:2020-01-02%20twice',{method:'POST',body:'shown twice'}).then(function(){window.__k=1})");
@@ -697,7 +721,7 @@ int main(int argc, char **argv) {
         ok("deleting it from one row asks about the changes in the other", truthy(c, "window.__q==='Discard your changes?'&&" TWO "[0].style.display===''&&!!" EDTA));
         RUN("window.__q=null;dueDone(window.__two,['due:2020-01-02'])");
         ok("so does Done", truthy(c, "window.__q==='Discard your changes?'&&" TWO "[0].style.display===''&&!!" EDTA));
-        RUN(PRESS(EDROW, "Cancel") ";delRec(window.__two)");
+        RUN("window.confirm=function(){return true};" PRESS(EDROW, "Cancel") ";delRec(window.__two)");
         ok("a delete hides both rows", truthy(c, TWO "[0].style.display==='none'&&" TWO "[1].style.display==='none'"));
         RUN("document.getElementById('toastundo').click()");
         ok("and Undo returns both", truthy(c, TWO "[0].style.display===''&&" TWO "[1].style.display===''"));
@@ -710,7 +734,7 @@ int main(int argc, char **argv) {
         ok("another view locks it at once", truthy(c, "opW===null&&!window.__w.open"));
         cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('Unlock')>=0", 3000);
         cdp_eval_bool(c, "(function(){var b=[].slice.call(document.querySelectorAll('#out .hit button')).filter(function(b){return b.textContent==='Unlock'})[0];b.click();"
-                         "var x=[].slice.call(document.querySelectorAll('#out .hit button')).filter(function(b){return b.textContent==='cancel'})[0];x.click();return true})()", &(int){0});
+                         "var x=[].slice.call(document.querySelectorAll('#out .hit button')).filter(function(b){return b.textContent==='Cancel'})[0];x.click();return true})()", &(int){0});
         ok("a locked note's menu has neither copy nor edit text", truthy(c, "/^edit tags,/.test(" MENU(ROWOF("locked")) ")"));
         ok("Unlock then cancel leaves one lock and one menu", cdp_wait_bool(c,
             "(function(){var h=[].slice.call(document.querySelectorAll('#out .hit')).filter(function(r){return r.innerText.indexOf('locked')>=0})[0];"

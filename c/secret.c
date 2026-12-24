@@ -155,13 +155,20 @@ int secret_encrypt_to_file(const unsigned char *plain, size_t plain_len,
 #endif
 }
 
+int secret_is_cipher_name(const char *rel)
+{
+    size_t n = strlen(rel);
+
+    return n > 5 && strcmp(rel + n - 5, ".aisc") == 0;
+}
+
 void secret_shred_blob(const char *index_dir, const char *value)
 {
     const char *rel = secret_blob_relpath(value);
     char path[AIS_PATH_MAX];
     FILE *f;
 
-    if (rel == NULL || index_dir == NULL)
+    if (rel == NULL || index_dir == NULL || !secret_is_cipher_name(rel))
         return;                                  /* not an encrypted blob -> nothing to shred */
     if (snprintf(path, sizeof path, "%s/%s", index_dir, rel) >= (int)sizeof path)
         return;
