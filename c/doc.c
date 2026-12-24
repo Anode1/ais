@@ -556,6 +556,35 @@ int ais_set_value_text(ais *a, long id, const char *old_value, const char *text,
     }
 }
 
+int ais_set_value_locked(ais *a, long id, const char *old_value, const char *text,
+                         const char *passphrase, char *newval, size_t nvsz)
+{
+    char buf[AIS_SECRET_INLINE_BUF];       /* the old text, then the new marker */
+    const unsigned char *pw = (const unsigned char *)passphrase;
+    long n;
+    int rc;
+
+    if (newval != NULL && nvsz > 0)
+        newval[0] = '\0';
+    if (a == NULL || old_value == NULL || text == NULL || passphrase == NULL)
+        return -1;
+    if (text[strspn(text, " \t\r\n")] == '\0' || strlen(text) > AIS_SECRET_INLINE_MAX)
+        return -1;
+
+    /* Checked before sealing: a mistyped password would lock the note for good. */
+    n = secret_decrypt(old_value, pw, strlen(passphrase), (unsigned char *)buf, sizeof buf);
+    secret_wipe(buf, sizeof buf);
+    if (n < 0)
+        return -5;
+    if (secret_encrypt((const unsigned char *)text, strlen(text), pw, strlen(passphrase),
+                       buf, sizeof buf) < 0)
+        return -1;
+    rc = ais_set_value(a, id, old_value, buf);
+    if (rc == 0 && newval != NULL)
+        snprintf(newval, nvsz, "%s", buf);
+    return rc;
+}
+
 int ais_doc_text_ok(const char *s, size_t len)
 {
     size_t i = 0;

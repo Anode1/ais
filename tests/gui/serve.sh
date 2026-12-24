@@ -226,6 +226,22 @@ ok "stored opaque (aisc:)" "aisc:" "$MARKED"
 ok    "reveal (right passphrase)" "s3cr3t-token" "$(printf 'pw123\n%s' "$MARKED" | curl -s -X POST --data-binary @- "$B/api/reveal")"
 empty "reveal (wrong passphrase fails closed)"   "$(printf 'nope\n%s'  "$MARKED" | curl -s -X POST --data-binary @- "$B/api/reveal")"
 
+# Editing a locked note: ?enc=1 puts the password line first, and the new text is
+# locked under it. The reply's second line is the new marker.
+GID=$(curl -s "$B/api/get?keys=gmail" | cut -d'|' -f1)
+BADPW=$(printf 'nope\n%s\nnew text' "$MARKED" | curl -s -w '\n%{http_code}' -X POST --data-binary @- "$B/api/setvalue?id=$GID&enc=1")
+ok "edit locked (wrong password) is 400"      "400" "$BADPW"
+ok "and says so"                              "Wrong password. Try again." "$BADPW"
+ok "and leaves the note as it was"            "$MARKED" "$(curl -s "$B/api/get?keys=gmail")"
+MARK2=$(printf 'pw123\n%s\nnew text\nline two' "$MARKED" | curl -s -X POST --data-binary @- "$B/api/setvalue?id=$GID&enc=1" | sed -n 2p)
+ok "edit locked replies with the new marker"  "aisc:" "$MARK2"
+ok "the same record holds it"                 "$GID|$MARK2" "$(curl -s "$B/api/get?keys=gmail")"
+[ "$(printf 'pw123\n%s' "$MARK2" | curl -s -X POST --data-binary @- "$B/api/reveal")" = "new text
+line two" ] && T=same || T=differs
+ok "and it opens with the same password, lines kept" "same" "$T"
+LONG=$(awk 'BEGIN{for(i=0;i<6001;i++)printf "s"}')
+ok "edit locked past 6000 bytes is 413"       "413" "$(printf 'pw123\n%s\n%s' "$MARK2" "$LONG" | curl -s -w '\n%{http_code}' -X POST --data-binary @- "$B/api/setvalue?id=$GID&enc=1")"
+
 # The inline cap (AIS_SECRET_INLINE_MAX): 6000 bytes seal into the 8 KB buffer,
 # 6001 are refused with the app's sentence as a 413, storing nothing. Before
 # this the page showed "check AIS is still running" for a server that answered.

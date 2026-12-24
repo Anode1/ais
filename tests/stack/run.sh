@@ -124,6 +124,7 @@ check tags      "tag completions (a keystroke)" 208   # shard readdir + tomb set
 check keysmany  "the tags of a search page" 224   # the tag list, then ais_get per tag (floor 160)
 check untag     "remove a tag"             272   # one ais_update per record (floor 224)
 check rename    "rename a tag"             272   # the same sweep (floor 224)
+check relock    "edit a locked note"       240   # decrypt, seal, set_value (floor 192)
 
 # Sync one tag, joining. It needs a live host, so it is set up here and not in
 # check(): a CLI host on the seeded index (40 records under alpha), and a joiner

@@ -87,6 +87,8 @@ static const char PAGE[] =
 "#q{flex:1;font:inherit;border:0;outline:none;background:transparent;padding:.85rem .4rem}"
 "#out{max-width:720px;margin:0 auto;padding:.5rem 1rem 7rem}"
 ".hit{position:relative;padding:.85rem 2.8rem .85rem .2rem;border-bottom:1px solid var(--line);word-break:break-word}"
+".hit textarea{display:block;width:100%;box-sizing:border-box;font:inherit;color:inherit;padding:.6rem .7rem;border:1px solid var(--accent);border-radius:10px;background:var(--field);resize:none;overflow:hidden}"
+".hit .actions{position:sticky;bottom:72px;padding:.6rem 0}.hit.editing .act{display:none}"
 ".hit:last-child{border-bottom:0}.hit a{color:var(--accent);text-decoration:underline}"
 ".empty{color:var(--muted);text-align:center;margin-top:3rem}"
 ".emptyh{color:var(--fg);font-size:1.25rem;font-weight:600;margin:0 0 .4rem}"
@@ -110,7 +112,7 @@ static const char PAGE[] =
 ".link{border:0;background:none;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline;padding:0}"
 ".fab{position:fixed;right:18px;bottom:78px;border:0;border-radius:18px;padding:.9rem 1.3rem .9rem 1rem;"
 "display:inline-flex;align-items:center;gap:.4rem;cursor:pointer;font:inherit;font-weight:600;color:var(--fabfg);background:var(--fabbg);box-shadow:0 3px 10px rgba(0,0,0,.18)}"
-"#out:has(.addcta)~.fab{display:none}"   /* an empty state that offers its own Add hides the floating one */
+"#out:has(.addcta,.editing)~.fab{display:none}"   /* an empty state offers its own Add; an open editor has its Save there */
 "#bnav{position:fixed;left:0;right:0;bottom:0;z-index:6;height:64px;display:flex;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -2px 12px rgba(0,0,0,.05)}"
 "#bnav button{flex:1;border:0;background:none;padding:0;font:inherit;font-size:.75rem;color:var(--muted);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}"
 "#bnav .ic{display:flex;align-items:center;justify-content:center;width:56px;height:32px;border-radius:16px}"
@@ -276,14 +278,10 @@ static const char PAGE[] =
 "<p id=ppnote class=muted style='font-size:.85rem;margin:.1rem 0 .8rem' hidden>Forget this password and the note is gone for good.</p>"
 "<div class=actions><button id=cancel class=ghost>Cancel</button><button id=save class=primary>Save</button></div>"
 "</div></div>"
-/* Edit modal: in-place value edit + a chip tag editor (Flutter parity). The value
- * box is hidden for encrypted/blob rows. */
-"<div id=editsheet hidden><div class=card><h2>Edit</h2>"
-"<div id=edvalwrap><label class=muted style='font-size:.8rem'>Text</label>"
-"<textarea id=edval rows=3></textarea></div>"
-"<label class=muted style='font-size:.8rem'>Tags</label>"
+/* Edit tags: a chip editor (Flutter parity) */
+"<div id=editsheet hidden><div class=card><h2>Edit tags</h2>"
 "<div id=edchips class=chips></div>"
-"<div class=calw><input id=edtag placeholder='Add a tag (space or comma to add)'>" CALBTN("edcal") CALDATE("eddate") "</div>"
+"<div class=calw><input id=edtag aria-label='Tags' placeholder='Add a tag (space or comma to add)'>" CALBTN("edcal") CALDATE("eddate") "</div>"
 "<div id=edsuggest class=chips></div>"   /* tag-autocomplete chips for #edtag */
 "<div class=actions><button id=edcancel class=ghost>Cancel</button><button id=edsave class=primary>Save</button></div>"
 "</div></div>"
@@ -354,7 +352,7 @@ static const char PAGE[] =
 "+'<div class=actions style=\"justify-content:center;margin-top:.6rem\"><button id=emptylinks class=ghost style=\"color:var(--fg)\" onclick=pickLinks()>Import bookmarks</button></div></div>';"
 /* The CSS rule above hides the fab through :has(), which WebKit before 15.4 does
  * not have; there both Adds would show. Same rule, said in JS, for those. */
-"new MutationObserver(function(){$('addbtn').style.display=$('out').querySelector('.addcta')?'none':''})"
+"new MutationObserver(function(){$('addbtn').style.display=$('out').querySelector('.addcta,.editing')?'none':''})"
 ".observe($('out'),{childList:true,subtree:true});"
 /* accept a comma as an optional tag separator; collapse extra whitespace, so
  * \"home, wifi\" and \"home   wifi\" both mean the tags home + wifi (Flutter parity) */
@@ -420,14 +418,16 @@ static const char PAGE[] =
 "if(last<v.length)node.appendChild(document.createTextNode(v.slice(last)))}"
 /* An "aisc:" value shows as an opaque lock + a Reveal button; revealing prompts for
  * the passphrase and decrypts via /api/reveal (passphrase in the POST body, never
- * the URL). The cleartext is shown until the next render. */
-/* The lock, the password field and the cleartext live in one span of their
- * own inside the row, so unlocking replaces that span's content and the
- * row's tag line and menu stay (issue #4). */
-"function fillSecret(node,v){var w=document.createElement('span');node.appendChild(w);lockView(w,v)}"
-"function lockView(w,v){w.innerHTML='';var s=document.createElement('span');s.textContent='\\uD83D\\uDD12 locked ';s.style.color='var(--muted)';"
+ * the URL). The cleartext is shown until the note locks (opLock). */
+/* A row's value lives in one span of its own, which also carries it as .val:
+ * Unlock and the editor replace that span's content, and the row's tag line and
+ * menu stay (issue #4). */
+"function showVal(w,v){w.innerHTML='';w.style.whiteSpace='';w.val=v;w.open=null;"
+"if(v.indexOf('aisc:')==0)lockView(w,v);else if(v.indexOf('aisdoc:')==0)fillDoc(w,v);else fillVal(w,v)}"
+"function valSpan(row,v){var w=document.createElement('span');w.className='val';row.appendChild(w);showVal(w,v);if(notHere(v))row.appendChild(awayBadge());return w}"
+"function lockView(w,v){w.innerHTML='';var s=document.createElement('span');s.textContent='\\uD83D\\uDD12 locked'+(edOpen&&edOpen.hid&&edOpen.w===w?', unsaved changes kept ':' ');s.style.color='var(--muted)';"
 "var b=document.createElement('button');b.className='actbtn';b.textContent='Unlock';"
-"b.onclick=function(){revealSecret(w,v)};w.appendChild(s);w.appendChild(b)}"
+"b.onclick=function(){if(edOpen&&edOpen.w!==w&&(edOpen.pp||edOpen.hid)&&!edLeave())return;revealSecret(w,v)};w.appendChild(s);w.appendChild(b)}"
 /* inline password field, not prompt(): prompt() is silently disabled in an
  * installed PWA / app window. */
 "async function revealSecret(node,v){node.innerHTML='';"
@@ -438,10 +438,72 @@ static const char PAGE[] =
 /* a wrong password keeps the field, so the retry is one more try, not a restart */
 "async function go(){var pp=i.value;if(!pp)return;"
 "var r=await fetch('/api/reveal',{method:'POST',body:pp+'\\n'+v});var t=await r.text();"
+"if(!i.isConnected)return;"   /* cancelled, or the list moved on, while it opened */
 "if(!t){i.value='';er.textContent='Wrong password. Try again.';i.focus();return}"
-"node.innerHTML='';fillVal(node,t);var c=document.createElement('button');c.className='actbtn';c.textContent='copy';c.style.marginLeft='.5rem';c.onclick=function(){copyText(t,c)};node.appendChild(c)}"
+"openView(node,t,pp)}"
 "b.onclick=go;i.onkeydown=function(e){if(e.key==='Enter')go();else if(e.key==='Escape')lockView(node,v)};"
 "node.appendChild(i);node.appendChild(b);node.appendChild(x);node.appendChild(er);i.focus()}"
+/* the unlocked note: copy and edit text, then its text. The span's .open keeps
+ * the text and PP, for the row menu and for the edit to lock the text again,
+ * until opLock. An edit that a time limit hid comes back instead. */
+"function openView(w,t,pp){if(opW!==w)opLock();opW=w;w.open={t:t,pp:pp};opT=Date.now();clearInterval(opTm);opTm=setInterval(opTick,5000);"
+"var h=edOpen;if(h&&h.hid&&h.w===w){h.hid=false;h.pp=pp;h.t=t;h.orig=t.replace(/\\r\\n?/g,'\\n');edMount(h);return}"
+"w.innerHTML='';w.style.whiteSpace='pre-wrap';var d=document.createElement('div');w.appendChild(d);fillVal(w,t);"
+"var c=document.createElement('button');c.className='actbtn';c.textContent='copy';c.onclick=function(){copyText(t,c)};"
+"var e=document.createElement('button');e.className='actbtn';e.textContent='edit text';e.style.marginLeft='.5rem';e.onclick=function(){editVal(w)};"
+"d.appendChild(c);if(w.parentNode.dataset.id)d.appendChild(e)}"
+/* The one unlocked note (opW) and when it locks (GUI.md): opLock drops its text
+ * and password. Unsaved changes stay in the detached textarea (edOpen.hid)
+ * until Unlock or a Discard. */
+"var opW=null,opT=0,opHid=0,opTm=0,opAway=120000,opIdle=300000;"
+"function opLock(){var w=opW,e=edOpen,s=false;if(!w)return;"
+"if(e&&e.w===w&&e.ta.isConnected){if(e.sav)return;"
+"if(edDirty()){e.hid=true;e.pp=e.t=e.orig=null}else{edOpen=null;w.parentNode.classList.remove('editing');s=e.stale}}"
+"opW=null;clearInterval(opTm);showVal(w,w.val);if(s)setView(view)}"
+"function opTick(){var n=Date.now();if(opW&&(opHid?n-opHid>=opAway:n-opT>=opIdle))opLock()}"
+/* its row left the screen: deleted, or its group redrawn */
+"function opGone(){if(opW&&!opW.getClientRects().length)opLock()}"
+"['pointerdown','pointermove','keydown','input','wheel','scroll'].forEach(function(k){document.addEventListener(k,function(){opTick();opT=Date.now()},{capture:true,passive:true})});"
+"document.addEventListener('visibilitychange',function(){if(document.hidden)opHid=Date.now();else{opTick();opHid=0;opT=Date.now()}});"
+"window.addEventListener('pagehide',opLock);"
+/* Editing a note where it is read (GUI.md). An unlocked note starts from .open;
+ * a document starts from its full text, since the row holds a preview. CR and
+ * CRLF are folded to LF, as the textarea folds them, so an untouched note
+ * compares equal. */
+"var edOpen=null;"
+"function edDirty(){return !!edOpen&&(!!edOpen.hid||edOpen.ta.isConnected&&edOpen.ta.value!==edOpen.orig)}"
+"function edLeave(){if(edDirty()&&!confirm('Discard your changes?'))return false;if(edOpen&&(edOpen.hid||edOpen.ta.isConnected))edClose(edOpen);edOpen=null;return true}"
+"function edClose(e){edOpen=null;e.w.parentNode.classList.remove('editing');if(e.pp)openView(e.w,e.t,e.pp);else showVal(e.w,e.w.val)}"
+"async function editVal(w){if(!edLeave())return;if(opW!==w)opLock();var v=w.val,old=v,t=w.open&&w.open.t,pp=w.open&&w.open.pp;"
+"if(!pp){t=v;if(v.indexOf('aisdoc:')==0){old=docPath(v);var r=null;try{r=await fetch('/api/doc?v='+encodeURIComponent(old))}catch(x){}"
+"if(!r||!r.ok){alert('This note can\\'t be edited here.');return}t=await r.text();if(!edLeave())return}}"
+"var ta=document.createElement('textarea');ta.rows=1;ta.setAttribute('aria-label','Text');ta.value=t;"
+"if(pp){ta.spellcheck=false;ta.autocomplete='off';ta.setAttribute('autocorrect','off')}"   /* some send the text out */
+"var b=document.createElement('div'),no=document.createElement('button'),ok=document.createElement('button');b.className='actions';"
+"no.className='ghost';no.textContent='Cancel';ok.className='primary';ok.textContent='Save';b.appendChild(no);b.appendChild(ok);"
+"var e=edOpen={w:w,ta:ta,orig:ta.value,old:old,t:t,pp:pp,b:b,busy:function(y){e.sav=ok.disabled=no.disabled=ta.readOnly=y}};"
+"no.onclick=function(){var s=e.stale;edClose(e);if(s)setView(view)};ok.onclick=function(){edPut(e)};"
+"ta.onkeydown=function(k){if(k.key==='Escape'&&!edDirty())no.onclick()};"
+"ta.oninput=function(){var y=window.scrollY;ta.style.height='auto';ta.style.height=ta.scrollHeight+2+'px';window.scrollTo(0,y)};"
+"edMount(e);ta.setSelectionRange(0,0)}"
+"function edMount(e){var w=e.w;w.innerHTML='';w.style.whiteSpace='';w.appendChild(e.ta);w.appendChild(e.b);w.parentNode.classList.add('editing');e.ta.oninput();e.ta.focus({preventScroll:true})}"
+/* A refusal shows the server's sentence and keeps the editor. On success every
+ * row that shows this value (Due lists it twice) is repainted in place. */
+"async function edPut(e){var nv=e.ta.value,id=e.w.parentNode.dataset.id,was=e.w.val;"
+"if(!nv.trim()){alert('Type something first.');return}"
+"if(nv.indexOf('\\0')>=0){alert(nulMsg);return}"
+"if(nv===e.orig){edClose(e);if(e.stale)setView(view);return}"
+"if(e.pp&&ulen(nv)>6000){alert(lockMsg);return}"
+"e.busy(true);var r,t;"
+"try{r=await fetch('/api/setvalue?id='+id+(e.pp?'&enc=1':''),{method:'POST',body:(e.pp?e.pp+'\\n':'')+e.old+'\\n'+nv});t=await r.text()}catch(x){r=null}"
+"e.busy(false);"
+"if(!r||!r.ok){alert(r?t.trim():'Couldn\\'t reach AIS. Check it is still running, then try again.');return}"
+"var now=t.split('\\n')[1];e.orig=nv;e.t=nv;"
+"[].forEach.call(document.querySelectorAll('.hit[data-id=\"'+id+'\"] .val'),function(w){if(w!==e.w&&w.val===was)showVal(w,now)});"
+"e.w.val=now;if(edOpen===e)edClose(e);if(e.stale)setView(view)}"
+"var nulMsg='The text has a hidden character AIS can\\'t store. Retype it and save again.',"
+"lockMsg='A locked note holds about 6000 letters, fewer in other alphabets. Split it, or save it without a password.';"
+"window.addEventListener('beforeunload',function(e){if(edDirty()){e.preventDefault();e.returnValue=''}});"
 /* A document blob comes over the wire as "aisdoc:<base64 of the content>", so the
  * (possibly multi-line) content survives the line-based record split. Decode as
  * UTF-8 bytes and show it verbatim (newlines preserved). */
@@ -464,7 +526,7 @@ static const char PAGE[] =
 /* Recall is keyset-paged like the timeline: `more` appends the next page (id >
  * rcAfter) instead of reloading. Recall emits ascending, so rcAfter tracks the
  * largest id shown. */
-"async function recall(more){"
+"async function recall(more){if(!more){if(!edLeave())return;opLock()}"
 /* a new search settles a pending Delete all these items */
 "if(!more&&gdPend){gdStale=true;delFlush()}"
 "var o=$('out');var qq=normkeys($('q').value);var g=viewGen;"
@@ -487,9 +549,9 @@ static const char PAGE[] =
  * makes an OR result readable. */
 "L.forEach(function(ln){var p=ln.indexOf('|'),q=ln.indexOf('|',p+1),id=p>=0?ln.slice(0,p):'',ks=q>=0?ln.slice(p+1,q):'',v=q>=0?ln.slice(q+1):ln.slice(p+1);"
 "var r=document.createElement('div');r.className='hit';if(id)r.dataset.id=id;"
-"(v.indexOf('aisc:')==0?fillSecret(r,v):v.indexOf('aisdoc:')==0?fillDoc(r,v):fillVal(r,v));if(notHere(v))r.appendChild(awayBadge());"
+"var w=valSpan(r,v);"
 "var km=document.createElement('div');km.className='meta';km.textContent=ks?metaKeys(ks):'(no tags)';r.appendChild(km);"
-"if(id)r.appendChild(rowActions(id,v));o.appendChild(r)});"
+"if(id)r.appendChild(rowActions(id,w));o.appendChild(r)});"
 "rcN+=L.length;$('count').textContent=rcN+' result'+(rcN==1?'':'s');"
 "if(full){rcMore=true;var b=document.createElement('button');b.id='rcmore';b.className='loadmore';b.textContent='Load more';b.onclick=pageMore;o.appendChild(b);if(rcProj)o.appendChild(scopeLine())}"
 "else{rcMore=false;await findAppend(g,rcN)}}"
@@ -515,22 +577,25 @@ static const char PAGE[] =
  * the same on both pages */
 "if(!added){var s=document.createElement('div');s.id='vsep';s.className='daygroup';s.style.textTransform='none';s.textContent='Found in the text';o.appendChild(s)}"
 "var r=document.createElement('div');r.className='hit';r.dataset.id=id;"
-"(v.indexOf('aisc:')==0?fillSecret(r,v):v.indexOf('aisdoc:')==0?fillDoc(r,v):fillVal(r,v));if(notHere(v))r.appendChild(awayBadge());"
-"r.appendChild(rowActions(id,v));o.appendChild(r);added++});"
+"var w=valSpan(r,v);"
+"r.appendChild(rowActions(id,w));o.appendChild(r);added++});"
 "if(added)$('count').textContent=tagN?tagN+' result'+(tagN==1?'':'s')+' + '+added+' in the text':added+' result'+(added==1?'':'s');"
 "if(rcProj&&(added||tagN))o.appendChild(scopeLine())}"
-/* per-row edit (attach/detach keys by id), which refreshes the view, and delete,
- * which hides the row behind Undo. Done and Later (GUI.md, "The Due group")
- * appear above edit when the row's keys, where known, hold an elapsed due key. */
-"function rowActions(id,v,ks){var d=document.createElement('div');d.className='act';"
+/* The row menu, in the app's order: edit text opens the editor in the row, edit
+ * tags the sheet, delete hides the row behind Undo. A locked note has no copy
+ * and no edit text until it is unlocked, a document not on this device no edit
+ * text. Done and Later (GUI.md, "The Due group")
+ * appear above edit tags when the row's keys, where known, hold an elapsed due key. */
+"function rowActions(id,w,ks){var d=document.createElement('div');d.className='act';"
 "var m=document.createElement('button');m.className='actbtn';m.textContent='\\u22EE';m.title='more';m.style.fontSize='1.2rem';"
 "var box=document.createElement('span');box.className='actmenu';box.hidden=true;"
-"if(v.indexOf('aisc:')!=0){var c=document.createElement('button');c.className='actbtn';c.textContent='copy';c.onclick=function(){copyText(v.indexOf('aisdoc:')==0?docText(v):v,c)};box.appendChild(c)}"
+"var c=document.createElement('button');c.className='actbtn';c.textContent='copy';c.onclick=function(){var v=w.val;copyText(w.open?w.open.t:v.indexOf('aisdoc:')==0?docText(v):v,c)};box.appendChild(c);"
+"var t=document.createElement('button');t.className='actbtn';t.textContent='edit text';t.onclick=function(){box.hidden=true;editVal(w)};box.appendChild(t);"
 "var dk=dueKeys(ks);if(dk.length){var dn=document.createElement('button');dn.className='actbtn due';dn.textContent='Done';dn.onclick=function(){dueDone(id,dk)};"
 "var lt=document.createElement('button');lt.className='actbtn due';lt.textContent='Later';lt.onclick=function(){dueLater(id,dk,lt)};box.appendChild(dn);box.appendChild(lt)}"
-"var e=document.createElement('button');e.className='actbtn';e.textContent='edit';e.onclick=function(){openEdit(id,v)};"
+"var e=document.createElement('button');e.className='actbtn';e.textContent='edit tags';e.onclick=function(){openEdit(id)};"
 "var x=document.createElement('button');x.className='actbtn del';x.textContent='\\u2715 delete';x.onclick=function(){delRec(id)};"
-"box.appendChild(e);box.appendChild(x);m.onclick=function(){box.hidden=!box.hidden};"
+"box.appendChild(e);box.appendChild(x);m.onclick=function(){var v=w.val,l=v.indexOf('aisc:')==0&&!w.open;c.style.display=l?'none':'';t.style.display=l||v.indexOf('blobs/')==0?'none':'';box.hidden=!box.hidden};"
 "d.appendChild(m);d.appendChild(box);return d}"
 "async function copyText(t,btn){try{await navigator.clipboard.writeText(t);if(btn){var o=btn.textContent;btn.textContent='copied';setTimeout(function(){btn.textContent=o},1200)}}catch(e){alert('Can\\'t copy here. Select the text and copy it yourself.')}}"
 /* Deferred delete + Undo, as in Flutter: hide the row and start a 5 s window
@@ -542,47 +607,30 @@ static const char PAGE[] =
 "function toastClaim(){if(syncFldTimer){clearTimeout(syncFldTimer);syncFldTimer=null}$('toastundo').hidden=false}"
 "function delFlush(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delCommit){var f=delCommit;delCommit=null;delRow=null;delUndoFn=null;f();if(f!==noop&&syncFolderSaved())syncFolderRun(true)}hideToast()}"
 "function delRec(id){delFlush();toastClaim();$('toast').firstChild.textContent='Deleted';"                       /* commit any prior pending delete first */
-"var row=document.querySelector('.hit[data-id=\"'+id+'\"]');if(row)row.style.display='none';delRow=row;grpSync();"
+"var row=document.querySelector('.hit[data-id=\"'+id+'\"]');if(row)row.style.display='none';opGone();delRow=row;grpSync();"
 "delCommit=function(){fetch('/api/del?id='+id,{method:'POST'})};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,5000)}"
 "function delUndo(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delRow)delRow.style.display='';"
 "if(delUndoFn){delUndoFn();delUndoFn=null}delRow=null;delCommit=null;hideToast();grpSync()}"
-/* Edit modal: value (when editable) + a chip tag editor, computing a minimal
- * +tag/-tag delta on save. */
-"var edId=0,edTags=[],edWas='',edOldVal='',edOrig='',edEdit=false;"
+/* Edit tags: a chip editor, computing a minimal +tag/-tag delta on save. */
+"var edId=0,edTags=[],edWas='';"
 "function edChips(){var c=$('edchips');c.innerHTML='';edTags.forEach(function(t){"
 "var s=document.createElement('span');s.className='chip';s.textContent=t;"
 "var b=document.createElement('button');b.textContent='\\u00d7';b.onclick=function(){edTags=edTags.filter(function(x){return x!=t});edChips()};"
 "s.appendChild(b);c.appendChild(s)})}"
 "function edAdd(){normkeys($('edtag').value).split(' ').forEach(function(t){if(t&&edTags.indexOf(t)<0)edTags.push(t)});$('edtag').value='';edChips()}"
-/* A document row (aisdoc:) edits its decoded TEXT: its path line names the blob,
- * /api/doc supplies the full body (the row's preview may be truncated) and edSave
- * posts the path back as the old value. /api/doc refusing (binary, too big for
- * one save request) leaves the row tags-only. CR and CRLF are folded to LF as
- * the textarea will fold them anyway; comparing unfolded text made a tags-only
- * save rewrite a CRLF note. A raw 'blobs/' value is an absent document
- * (notHere): nothing to edit on this device. */
-"async function openEdit(id,v){edId=id;edOldVal=v;edOrig=v;edEdit=(v.indexOf('aisc:')!=0&&v.indexOf('blobs/')!=0);"
-"if(edEdit&&v.indexOf('aisdoc:')==0){edOldVal=docPath(v);"
-"var dr=edOldVal?await fetch('/api/doc?v='+encodeURIComponent(edOldVal)):null;edEdit=!!dr&&dr.ok;"
-"if(edEdit)edOrig=(await dr.text()).replace(/\\r\\n?/g,'\\n')}"
-"$('edvalwrap').style.display=edEdit?'block':'none';if(edEdit)$('edval').value=edOrig;"
+"async function openEdit(id){edId=id;"
 "var t=(await(await fetch('/api/keys?id='+id)).text()).trim();edTags=t?t.split(/\\s+/):[];edWas=edTags.join(' ');edChips();"
 "$('edtag').value='';$('edsuggest').innerHTML='';$('editsheet').hidden=false}"
 /* Fails as save() does: a refused tag is caught before sending, a refusal
  * shows the server's sentence, an unreachable server says so, and the sheet
- * stays open with the edits in it every time. Tags go first, so a refused
- * text leaves the tag change saved and the text there to fix. */
+ * stays open with the edits in it every time. */
 "async function edSave(){edAdd();"
 "for(var i=0;i<edTags.length;i++)if(ulen(edTags[i])>255){alert('One of your tags is too long (max 255 letters, fewer in other alphabets).');return}"
 "try{var o=(await(await fetch('/api/keys?id='+edId)).text()).trim(),oa=o?o.split(/\\s+/):[],dl=[];"
 "oa.forEach(function(t){if(edTags.indexOf(t)<0)dl.push('-'+t)});edTags.forEach(function(t){if(oa.indexOf(t)<0)dl.push(t)});"
 "if(dl.length){var ur=await fetch('/api/update?id='+edId+'&keys='+encodeURIComponent(dl.join(' ')),{method:'POST'});"
 "if(!ur.ok){alert((await ur.text()).trim());return}}"
-/* newlines pass through: the engine chooses inline vs blob at this write */
-"if(edEdit){var nv=$('edval').value;"
-"if(nv.trim()&&nv!=edOrig){var sr=await fetch('/api/setvalue?id='+edId,{method:'POST',body:edOldVal+'\\n'+nv});"
-"if(!sr.ok){alert((await sr.text()).trim());return}}}"
 "}catch(e){alert('Couldn\\'t reach AIS. Check it is still running, then try again.');return}"
 "$('editsheet').hidden=true;setView(view)}"
 "function parseTL(ln){var a=ln.indexOf('|'),b=ln.indexOf('|',a+1),c=ln.indexOf('|',b+1);"
@@ -598,10 +646,10 @@ static const char PAGE[] =
 /* one Recent row from a parsed timeline line: the Due group builds its rows here too */
 "function metaText(tm,ks){var kk=ks?metaKeys(ks):'(no tags)';return tm&&kk?tm+' \\u00b7 '+kk:tm||kk}"
 "function tlRow(r){var lt=locDT(r.ts),row=document.createElement('div');row.className='hit';if(r.id)row.dataset.id=r.id;"
-"(r.value.indexOf('aisc:')==0?fillSecret(row,r.value):r.value.indexOf('aisdoc:')==0?fillDoc(row,r.value):fillVal(row,r.value));if(notHere(r.value))row.appendChild(awayBadge());"
+"var w=valSpan(row,r.value);"
 "var m=document.createElement('div');m.className='meta';row.dataset.tm=lt&&lt.time?lt.time:'';row.dataset.keys=r.keys||'';"
 "m.textContent=metaText(row.dataset.tm,row.dataset.keys);row.appendChild(m);"
-"if(r.id)row.appendChild(rowActions(r.id,r.value,r.keys));return row}"
+"if(r.id)row.appendChild(rowActions(r.id,w,r.keys));return row}"
 /* The Due group (GUI.md): /api/due on every fresh Recent load, whatever the chip
  * or the range; absent when nothing is due; five rows, the rest behind "N more
  * due". A key has elapsed when its date, YYYY[-MM[-DD]], is not after the local
@@ -609,7 +657,7 @@ static const char PAGE[] =
 "function dueToday(){var d=new Date(),p=function(n){return(n<10?'0':'')+n};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())}"
 "function dueKeys(ks){if(!ks)return[];var t=dueToday();return ks.split(' ').filter(function(k){var m=/^due:(\\d{4}(?:-\\d{2}(?:-\\d{2})?)?)$/.exec(k);return !!m&&m[1]<=t.slice(0,m[1].length)})}"
 "async function dueRows(){try{return(await(await fetch('/api/due')).text()).split('\\n').filter(function(s){return s.length}).map(parseTL)}catch(e){return[]}}"
-"function dueRender(o,R){var old=$('due');if(old)old.remove();if(!R.length)return;"
+"function dueRender(o,R){var old=$('due');if(old&&old.querySelector('.editing'))return;if(old)old.remove();opGone();if(!R.length)return;"
 "var g=document.createElement('div');g.id='due';var h=document.createElement('div');h.className='daygroup';h.textContent='Due';g.appendChild(h);"
 "var rest=[];R.forEach(function(r,i){var row=tlRow(r);if(i>=5){row.style.display='none';rest.push(row)}g.appendChild(row)});"
 "if(rest.length){var b=document.createElement('button');b.className='loadmore';b.id='duemore';b.textContent=rest.length+' more due';"
@@ -640,7 +688,7 @@ static const char PAGE[] =
 "dueGroupRows(id).forEach(function(r){r.style.display='none'});dueTrim();dueDrop(id,dk,'due:'+d);if(syncFolderSaved())syncFolderRun(true);dueRefresh()}}"
 /* keyset paging: each call fetches `count` records older than the last id shown
  * (tlBefore); 'more' appends, otherwise it reloads from the newest. */
-"async function loadTimeline(more){var o=$('out');var g=viewGen;"
+"async function loadTimeline(more){if(!more){if(!edLeave())return;opLock()}var o=$('out');var g=viewGen;"
 "var f=$('tlfrom')?$('tlfrom').value:'',tt=$('tlto')?$('tlto').value:'';"
 "if(!more){tlBefore=0;tlDay=null;tlN=0;o.className='';o.innerHTML=''}"
 "var u='/api/timeline?count='+tlPage+(tlBefore>0?'&before='+tlBefore:'')+(f?'&from='+f:'')+(tt?'&to='+tt:'')+(proj?'&key='+encodeURIComponent(proj):'');"
@@ -763,7 +811,7 @@ static const char PAGE[] =
  * The tags come from the timeline of one tag: an all-tags search counts there
  * the items with more tags than it names, an any-tag search inside a project
  * keeps the ids the project's timeline holds. */
-"async function grpOpen(){closePops();delFlush();"
+"async function grpOpen(){closePops();if(!edLeave())return;delFlush();"
 "if(view!='recall'||!rcQ)return;"
 "var g=viewGen,q=rcQ,or=rcOr,pj=rcProj,keys=pj&&!or?pj+' '+q:q;"
 /* the tags the query names, each once ("Trip" and "trip" are one tag) */
@@ -805,7 +853,7 @@ static const char PAGE[] =
  * and Undo runs the same search again, since nothing was sent */
 "function grpGo(){var d=gd;if(!d)return;closeGrp();delFlush();toastClaim();"
 "var n=d.ids.length,set={},left=0;d.ids.forEach(function(id){set[id]=1});"
-"[].forEach.call($('out').querySelectorAll('.hit'),function(r){if(set[r.dataset.id])r.style.display='none';else if(r.style.display!='none')left++});"
+"[].forEach.call($('out').querySelectorAll('.hit'),function(r){if(set[r.dataset.id])r.style.display='none';else if(r.style.display!='none')left++});opGone();"
 "var mb=$('rcmore');if(mb)mb.remove();rcMore=false;"
 "gdPend=true;grpSync();$('count').textContent=left+' result'+(left==1?'':'s');"
 "$('toast').firstChild.textContent='Deleted '+n+' item'+(n==1?'':'s');delRow=null;"
@@ -851,7 +899,10 @@ static const char PAGE[] =
 "window.addEventListener('scroll',function(){"
 "if(window.innerHeight+window.scrollY<document.body.scrollHeight-600)return;"
 "if(document.querySelector('.loadmore'))pageMore()});"
-"function setView(v){delFlush();view=v;viewGen++;"
+/* A refresh of the view on screen waits for an edited note (edOpen.stale); a
+ * move to another view or another search asks. */
+"function setView(v){if(edDirty()&&v==view&&(v!='recall'||$('q').value.trim()==rcQ)){edOpen.stale=true;return}"
+"if(!edLeave())return;opLock();delFlush();view=v;viewGen++;"
 "$('grpw').hidden=true;"   /* the results' menu returns with the next tag search */
 "[].forEach.call(document.querySelectorAll('#bnav button'),function(b){b.className=(b.dataset.v==v)?'on':''});"
 "$('tlrange').hidden=!(v=='timeline'&&dateOpen);dateChip();"   /* the range filters Recent only */
@@ -866,12 +917,12 @@ static const char PAGE[] =
 /* A sheet with typed text closes only by Cancel or Save: a stray click past
  * the card, or an Escape, must not throw a draft away. */
 "function addUntouched(){return !$('v').value&&!$('vk').value&&!$('pp').value&&!$('pp2').value}"
-"function editUntouched(){return (!edEdit||$('edval').value===edOrig)&&edTags.join(' ')===edWas&&!$('edtag').value}"
+"function editUntouched(){return edTags.join(' ')===edWas&&!$('edtag').value}"
 "async function save(){var v=$('v').value.trim();if(!v){alert('Type something first.');return}var k=normkeys($('vk').value);"
 /* the project's chip is one of the tags unless its cross was tapped; typed by
  * hand it counts once */
 "if(proj&&!vkOut&&(k?k.split(' '):[]).indexOf(proj)<0)k=(proj+' '+k).trim();"
-"if(v.indexOf('\\0')>=0){alert('The text has a hidden character AIS can\\'t store. Retype it and save again.');return}"
+"if(v.indexOf('\\0')>=0){alert(nulMsg);return}"
 "var enc=$('enc').checked,pp=$('pp').value,pp2=$('pp2').value;"
 "if(enc&&!pp){alert('Enter a password to lock it.');return}"
 /* exact match, no trimming: a stray space would encrypt under a password the
@@ -884,7 +935,7 @@ static const char PAGE[] =
  * and say the byte unit costs other alphabets, since "6000 characters" refused
  * a 3001-letter Cyrillic note. */
 "var ks=k.split(' ');for(var i=0;i<ks.length;i++)if(ulen(ks[i])>255){alert('One of your tags is too long (max 255 letters, fewer in other alphabets).');return}"
-"if(enc&&ulen(v)>6000){alert('A locked note holds about 6000 letters, fewer in other alphabets. Split it, or save it without a password.');return}"
+"if(enc&&ulen(v)>6000){alert(lockMsg);return}"
 /* On a failed or unreachable put, tell the user and KEEP the sheet so they can
  * retry: never a stuck, silent modal. A 413 carries the server's own sentence
  * about what was refused; any other failure says which of the two it was,
@@ -998,7 +1049,7 @@ static const char PAGE[] =
  * not prompt(): prompt() is silently disabled in installed-PWA and app windows. */
 "async function changeStore(){var cur=(await(await fetch('/api/where')).text()).trim();"
 "$('store').textContent=cur;$('storepath').value=cur;$('storesheet').hidden=false;$('storepath').focus()}"
-"async function storeApply(){var d=$('storepath').value.trim();if(!d)return;"
+"async function storeApply(){var d=$('storepath').value.trim();if(!d||!edLeave())return;"
 "var r=await fetch('/api/store',{method:'POST',body:d});"
 "if(r.ok){$('storesheet').hidden=true;$('q').value='';await libLoad();setView('timeline')}"
 "else{alert('No AIS library in that folder.')}}"
@@ -1726,12 +1777,19 @@ static long do_put_enc(ais *a, const char *keys, char *body)
     }
     mn = secret_encrypt((const unsigned char *)value, strlen(value),
                         (const unsigned char *)body, strlen(body), marked, sizeof marked);
-    secret_wipe(body, strlen(body));        /* wipe the passphrase from the request buffer */
+    secret_wipe(body, strlen(body));        /* wipe both from the request buffer */
+    secret_wipe(value, strlen(value));
     if (mn >= 0)
         rc = (ais_put(a, keys, marked) >= 0) ? 1 : 0;
     secret_wipe(marked, sizeof marked);
     return rc;
 }
+
+/* A lock refused for its length, on a save and on an edit. The app's sentence
+ * (add_validation.dart); the page shows a 413 body verbatim. */
+static const char too_long_locked[] = "HTTP/1.0 413 Payload Too Large\r\n"
+    "Connection: close\r\n\r\nA locked note holds about 6000 letters, fewer "
+    "in other alphabets. Split it, or save it without a password.\n";
 
 /* ---- /api/find?key=: only the lines whose id is filed under KEY ----------- */
 /* ais_find's lines and the key's posting both ascend by id, so one merge pass
@@ -2491,12 +2549,7 @@ static void handle(ais *a, int fd)
         ais_count_live(a, &n0);
         c = enc ? do_put_enc(a, keys, body) : do_put(a, keys, body);
         if (c == -2) {
-            /* The app's sentence (add_validation.dart), so both front-ends say
-             * the same thing; the page shows a 413 body verbatim. */
-            static const char e[] = "HTTP/1.0 413 Payload Too Large\r\n"
-                "Connection: close\r\n\r\nA locked note holds about 6000 letters, fewer "
-                "in other alphabets. Split it, or save it without a password.\n";
-            write_all(fd, e, sizeof(e) - 1);
+            write_all(fd, too_long_locked, sizeof(too_long_locked) - 1);
         } else if (c == -3) {
             static const char e[] = "HTTP/1.0 400 Bad Request\r\n"
                 "Connection: close\r\n\r\nEnter a password to lock it.\n";
@@ -2733,15 +2786,34 @@ static void handle(ais *a, int fd)
          * keeping its id + timeline slot. The old value is one line by
          * construction (a document's is its "blobs/" path, from /api/doc); the
          * new text may span lines, and the engine picks the representation at
-         * this write as saving does (ais_set_value_text). */
-        char *nv = (body != NULL) ? strchr(body, '\n') : NULL;
-        if (reqid > 0 && nv != NULL) {
-            int rc;
+         * this write as saving does (ais_set_value_text). With enc=1 a
+         * passphrase line comes first and the text is locked under it
+         * (ais_set_value_locked). The reply's second line is the value as the
+         * list views carry it, so the page repaints the row in place. */
+        static char now[AIS_LINE_MAX], vbuf[AIS_LINE_MAX];
+        char *pass = enc ? body : NULL;
+        char *old = body, *nv;
+        if (enc && (old = strchr(body, '\n')) != NULL)
+            *old++ = '\0';
+        nv = (old != NULL) ? strchr(old, '\n') : NULL;
+        if (nv != NULL)
             *nv++ = '\0';
-            rc = ais_set_value_text(a, reqid, body, nv, NULL, 0);
+        if (enc && nv != NULL && strlen(nv) > AIS_SECRET_INLINE_MAX) {
+            secret_wipe(pass, strlen(pass));
+            write_all(fd, too_long_locked, sizeof(too_long_locked) - 1);
+        } else if (reqid > 0 && nv != NULL) {
+            int rc = enc ? ais_set_value_locked(a, reqid, old, nv, pass, now, sizeof now)
+                         : ais_set_value_text(a, reqid, old, nv, now, sizeof now);
+            if (enc) {
+                secret_wipe(pass, strlen(pass));
+                secret_wipe(nv, strlen(nv));
+            }
             if (rc == 0) {
+                const char *v = show_value(a, now, vbuf, sizeof vbuf);
                 send_head(fd, "text/plain");
                 write_all(fd, "updated\n", 8);
+                write_all(fd, v, strlen(v));
+                write_all(fd, "\n", 1);
             } else {
                 /* The body names the cause, in the app's sentences (main.dart):
                  * the page shows it as is. */
@@ -2750,6 +2822,7 @@ static void handle(ais *a, int fd)
                                  " or this one as another link.\n" :
                     (rc == -3) ? "A deleted item still holds that text."
                                  " Run Free up space first.\n" :
+                    (rc == -5) ? "Wrong password. Try again.\n" :
                                  "Couldn't update the text.\n";
                 char e[256];
                 int  n = snprintf(e, sizeof e, "HTTP/1.0 400 Bad Request\r\n"

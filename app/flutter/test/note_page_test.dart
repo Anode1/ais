@@ -1,0 +1,340 @@
+// A locked note on the Details page. Copy never puts ciphertext on the clipboard:
+// it opens Unlock instead. Unlocked, the text is read, copied and edited in place,
+// and an edit is saved under the same password. A plain note edits the same way.
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ais/ais_ffi.dart';
+import 'package:ais/main.dart';
+
+void main() {
+  final copied = <String>[];
+  // the engine's side: what each save was asked, and the code it answers
+  final saves = <(int, String, String, String?)>[];
+  var saveCode = 0;
+  final private = <bool>[]; // the Android window flag, as asked for
+  var now = DateTime(2026, 1, 1, 12);
+  setUp(() {
+    copied.clear();
+    saves.clear();
+    saveCode = 0;
+    private.clear();
+    autoLockClock = () => now;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('ais/screen'), (call) async {
+      if (call.method == 'private') private.add(call.arguments as bool);
+      return true;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+  });
+
+  // A search with one hit, its row on screen.
+  Future<void> pumpHit(WidgetTester tester, String value, String shown) async {
+    await tester.pumpWidget(MaterialApp(
+        home: RecallPage(
+      tagLookup: (_) => const [],
+      tagCloud: () => const [],
+      recallLookup: (_, __) => [Hit(1, value)],
+      findLookup: (_) => const [],
+      revealHook: (v, p) async =>
+          p == 'pw' && v == 'aisc:ciphertext' ? 'one\ntwo' : null,
+      saveTextHook: (id, old, text, pass) async {
+        saves.add((id, old, text, pass));
+        return (saveCode, saveCode == 0 ? (pass == null ? text : 'aisc:new') : null);
+      },
+    )));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'wifi');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(find.text(shown), findsOneWidget);
+  }
+
+  Future<void> pumpLockedHit(WidgetTester tester) =>
+      pumpHit(tester, 'aisc:ciphertext', 'locked');
+
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  // The details page's Copy on a locked note asks for the password.
+  testWidgets('Copy on the details page of a locked note opens Unlock',
+      (tester) async {
+    await pumpLockedHit(tester);
+    await tester.tap(find.text('locked'));
+    await settle(tester);
+    expect(find.text('Details'), findsOneWidget);
+    await tester.tap(find.byTooltip('Copy'));
+    await settle(tester);
+    expect(find.widgetWithText(FilledButton, 'Unlock'), findsOneWidget);
+    expect(find.text('Copied'), findsNothing);
+    expect(copied, isEmpty);
+  });
+
+  // The row menu's Copy does the same.
+  testWidgets('Copy in a locked row menu opens Unlock', (tester) async {
+    await pumpLockedHit(tester);
+    await tester.tap(find.byTooltip('More'));
+    await settle(tester);
+    await tester.tap(find.text('Copy'));
+    await settle(tester);
+    expect(find.widgetWithText(FilledButton, 'Unlock'), findsOneWidget);
+    expect(copied, isEmpty);
+  });
+
+  // Unlock from the row, with the right password: the Details page shows the text.
+  Future<void> unlockRow(WidgetTester tester, {String pw = 'pw'}) async {
+    await pumpLockedHit(tester);
+    await tester.tap(find.byTooltip('Unlock'));
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), pw);
+    await tester.tap(find.widgetWithText(FilledButton, 'Unlock'));
+    await settle(tester);
+    await settle(tester);
+  }
+
+  final editor = find.byWidgetPredicate((w) => w is TextField && w.maxLines == null);
+  Future<void> press(WidgetTester tester, String label) async {
+    await tester.tap(find.widgetWithText(TextButton, label));
+    await settle(tester);
+    await settle(tester);
+  }
+
+  testWidgets('Unlock shows the text on the Details page, and Copy copies it',
+      (tester) async {
+    await unlockRow(tester);
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('one\ntwo'), findsOneWidget);
+    // the same actions as an ordinary note
+    for (final a in ['Edit text', 'Copy', 'Share', 'More']) {
+      expect(find.byTooltip(a), findsOneWidget);
+    }
+    expect(find.byTooltip('Unlock'), findsNothing);
+    await tester.tap(find.byTooltip('Copy'));
+    await settle(tester);
+    expect(copied, ['one\ntwo']);
+  });
+
+  testWidgets('a wrong password opens nothing', (tester) async {
+    await unlockRow(tester, pw: 'nope');
+    expect(find.text('Details'), findsNothing);
+    expect(find.text('Wrong password. Try again.'), findsOneWidget);
+  });
+
+  testWidgets('an unlocked note edits in place under the same password',
+      (tester) async {
+    await unlockRow(tester);
+    await tester.tap(find.byTooltip('Edit text'));
+    await settle(tester);
+    expect(tester.widget<TextField>(editor).controller!.text, 'one\ntwo');
+    await tester.enterText(editor, 'one\n2');
+    await press(tester, 'Save');
+    expect(saves, [(1, 'aisc:ciphertext', 'one\n2', 'pw')]);
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('one\n2'), findsOneWidget);
+    // a second edit starts from the value the first one stored
+    await tester.tap(find.byTooltip('Edit text'));
+    await settle(tester);
+    await tester.enterText(editor, 'three');
+    await press(tester, 'Save');
+    expect(saves.last, (1, 'aisc:new', 'three', 'pw'));
+  });
+
+  testWidgets('a refused save keeps the editor and its text', (tester) async {
+    saveCode = -2;
+    await unlockRow(tester);
+    await tester.tap(find.byTooltip('Edit text'));
+    await settle(tester);
+    await tester.enterText(editor, 'changed');
+    await press(tester, 'Save');
+    expect(find.textContaining('An item already holds that text'), findsOneWidget);
+    expect(tester.widget<TextField>(editor).controller!.text, 'changed');
+  });
+
+  testWidgets('Cancel drops the change; Back asks first', (tester) async {
+    await unlockRow(tester);
+    await tester.tap(find.byTooltip('Edit text'));
+    await settle(tester);
+    await tester.enterText(editor, 'changed');
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Discard your changes?'), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('Cancel')));
+    await settle(tester);
+    expect(editor, findsOneWidget);
+    await press(tester, 'Cancel');
+    expect(editor, findsNothing);
+    expect(find.text('one\ntwo'), findsOneWidget);
+    expect(saves, isEmpty);
+  });
+
+  testWidgets('Edit text in a row menu opens the editor and returns to the list',
+      (tester) async {
+    await pumpHit(tester, 'plain note', 'plain note');
+    await tester.tap(find.byTooltip('More'));
+    await settle(tester);
+    await tester.tap(find.text('Edit text'));
+    await settle(tester);
+    await tester.enterText(editor, 'plain note 2');
+    await press(tester, 'Save');
+    expect(saves, [(1, 'plain note', 'plain note 2', null)]);
+    expect(editor, findsNothing);
+    expect(find.text('Details'), findsNothing);
+  });
+
+  // Time passes with the page on screen; the page looks every 5 seconds.
+  Future<void> idle(WidgetTester tester, Duration d) async {
+    now = now.add(d);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+  }
+
+  void go(WidgetTester tester, List<AppLifecycleState> states) =>
+      states.forEach(tester.binding.handleAppLifecycleStateChanged);
+  const out = [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused
+  ];
+  const back = [
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed
+  ];
+
+  Future<void> unlockPage(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('Unlock').last);
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), 'pw');
+    await tester.tap(find.widgetWithText(FilledButton, 'Unlock'));
+    await settle(tester);
+    await settle(tester);
+  }
+
+  testWidgets('an open locked note locks after 5 minutes untouched',
+      (tester) async {
+    await unlockRow(tester);
+    expect(private, [true]);
+    await idle(tester, const Duration(minutes: 4, seconds: 50));
+    expect(find.text('one\ntwo'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 500)); // a touch starts it again
+    await idle(tester, const Duration(minutes: 4, seconds: 50));
+    expect(find.text('one\ntwo'), findsOneWidget);
+    await idle(tester, const Duration(seconds: 10));
+    expect(find.text('one\ntwo'), findsNothing);
+    expect(find.text('locked, tap Unlock to read'), findsOneWidget);
+    expect(private, [true, false]);
+  });
+
+  testWidgets('another app in front: open under 2 minutes, locked from there',
+      (tester) async {
+    await unlockRow(tester);
+    go(tester, out);
+    now = now.add(const Duration(seconds: 110));
+    go(tester, back);
+    await settle(tester);
+    expect(find.text('one\ntwo'), findsOneWidget);
+    go(tester, out);
+    now = now.add(const Duration(minutes: 2));
+    go(tester, back);
+    await settle(tester);
+    expect(find.text('one\ntwo'), findsNothing);
+  });
+
+  testWidgets('a time limit keeps unsaved changes for Unlock, without the password',
+      (tester) async {
+    await unlockRow(tester);
+    await tester.tap(find.byTooltip('Edit text'));
+    await settle(tester);
+    final f = tester.widget<TextField>(editor);
+    expect(
+        [f.autocorrect, f.enableSuggestions, f.enableIMEPersonalizedLearning],
+        [false, false, false]);
+    await tester.enterText(editor, 'draft');
+    await idle(tester, const Duration(minutes: 5));
+    expect(editor, findsNothing);
+    expect(find.text('draft'), findsNothing);
+    expect(find.text('locked, unsaved changes kept'), findsOneWidget);
+    // Back asks, and Cancel stays
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Discard your changes?'), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('Cancel')));
+    await settle(tester);
+    await unlockPage(tester);
+    expect(tester.widget<TextField>(editor).controller!.text, 'draft');
+    await press(tester, 'Save');
+    expect(saves, [(1, 'aisc:ciphertext', 'draft', 'pw')]);
+    expect(find.text('draft'), findsOneWidget);
+  });
+
+  testWidgets('Discard on a kept draft leaves the page', (tester) async {
+    await unlockRow(tester);
+    await tester.tap(find.byTooltip('Edit text'));
+    await settle(tester);
+    await tester.enterText(editor, 'draft');
+    await idle(tester, const Duration(minutes: 5));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Discard'));
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Details'), findsNothing);
+    expect(saves, isEmpty);
+  });
+
+  testWidgets('an untouched editor locks as a read note does', (tester) async {
+    await unlockRow(tester);
+    await tester.tap(find.byTooltip('Edit text'));
+    await settle(tester);
+    await idle(tester, const Duration(minutes: 5));
+    expect(find.text('locked, tap Unlock to read'), findsOneWidget);
+    await tester.binding.handlePopRoute(); // nothing to ask about
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Details'), findsNothing);
+  });
+
+  testWidgets('leaving the page ends the private window', (tester) async {
+    await unlockRow(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await settle(tester);
+    expect(private, [true, false]);
+  });
+
+  testWidgets('iOS covers the note while the app is not in front',
+      (tester) async {
+    await unlockRow(tester);
+    final cover = find.byWidgetPredicate(
+        (w) => w is Stack && w.fit == StackFit.expand && w.children.length == 2);
+    expect(cover, findsNothing);
+    go(tester, [AppLifecycleState.inactive]);
+    await tester.pump();
+    expect(cover, findsOneWidget);
+    go(tester, [AppLifecycleState.resumed]);
+    await tester.pump();
+    expect(cover, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('an ordinary note has no time limit', (tester) async {
+    await pumpHit(tester, 'plain note', 'plain note');
+    await tester.tap(find.byTooltip('More'));
+    await settle(tester);
+    await tester.tap(find.text('Edit text'));
+    await settle(tester);
+    await tester.enterText(editor, 'plain draft');
+    await idle(tester, const Duration(hours: 1));
+    expect(tester.widget<TextField>(editor).controller!.text, 'plain draft');
+    expect(private, isEmpty);
+  });
+}

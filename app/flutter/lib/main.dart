@@ -254,27 +254,6 @@ class PluginVoice implements Voice {
   void cancel() => _s.cancel();
 }
 
-/// The Unlocked dialog: the plain text, with Copy, since a password exists
-/// to be pasted.
-Future<void> showUnlocked(BuildContext context, String clear) => showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Unlocked'),
-        content: SelectableText(clear),
-        actions: [
-          TextButton(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: clear));
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('Copied')));
-              },
-              child: const Text('Copy')),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        ],
-      ),
-    );
-
 /// The Scan or type a code dialog: the address and code, typed or scanned
 /// (the prefill), or null on Cancel. Sync with no code says so and stays
 /// open. Top-level so a widget test can pump it without the page.
@@ -437,6 +416,12 @@ class RecallPage extends StatefulWidget {
   final List<TlRow> Function()? dueLookup;
   // Same seam for a key edit (Done, Later): true when the engine took it.
   final bool Function(int id, String keys)? updateHook;
+  // Same seams for a locked note and a text edit: the plain text or null for a
+  // wrong password; the engine's code and the value now stored ([pass] is null
+  // for a note that is not locked).
+  final Future<String?> Function(String value, String pass)? revealHook;
+  final Future<(int, String?)> Function(
+      int id, String oldValue, String text, String? pass)? saveTextHook;
   // Same seam for the uninstall-survival flow (survival.dart): a fake mobile
   // store the tests save into and restore from. Null = the real engine.
   final SurvivalHarness? survival;
@@ -468,6 +453,8 @@ class RecallPage extends StatefulWidget {
       this.timelineLookup,
       this.dueLookup,
       this.updateHook,
+      this.revealHook,
+      this.saveTextHook,
       this.survival,
       this.tagCount,
       this.syncTag,
@@ -1256,9 +1243,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
 
   // Hand the display text to the OS share sheet. Desktop/Linux share_plus support
   // is limited, so a failure is a no-op with a hint rather than a crash.
-  Future<void> _share(String v) async {
+  Future<void> _share(String text) async {
     try {
-      await SharePlus.instance.share(ShareParams(text: _display(v)));
+      await SharePlus.instance.share(ShareParams(text: text));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3890,118 +3877,79 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     }
     if (updated) {
       _backupDirty = true;
-      _setView(_view); // refresh whichever view is showing (matches _editValue),
+      _setView(_view); // refresh whichever view is showing (matches _saveText),
       // not a blind _recall() that no-ops off the recall tab and leaves stale tags
     }
   }
 
-  // Fix a record's value in place: the engine keeps its id and timeline slot.
-  // A document (blobs/) row edits its full text (docRead: the list shows only a
-  // bounded preview) and every save goes through the same doc-aware engine
-  // entry as Add, so an edit may cross the one-line/document boundary either
-  // way. Offered for plain and document rows; encrypted/away rows omit the item.
-  // Returns the record's new STORED value when it changed (for a document, its
-  // fresh blobs/ path), else null (cancel/no-op/failure).
-  Future<String?> _editValue(int id, String oldValue) async {
-    final messenger = ScaffoldMessenger.of(context);
-    if (_ais == null) {
-      messenger.showSnackBar(const SnackBar(
-          content: Text('Still loading. Try again in a moment.')));
-      return null;
+  // The whole text an editor starts from: a document's full body (the list shows
+  // a bounded preview), else the value itself. Null, and says why, when the
+  // document's file is not here.
+  String? _textToEdit(String value) {
+    if (!_isBlob(value)) return value;
+    final t = _ais?.docRead(value);
+    if (t == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('That note is not on this device')));
     }
-    if (_syncBlocks()) {
-      messenger.showSnackBar(const SnackBar(
-          content: Text('A sync is running. Try again in a moment.')));
-      return null; // don't write while a sync holds the handle
-    }
-    var orig = oldValue;
-    if (_isBlob(oldValue)) {
-      final t = _ais!.docRead(oldValue);
-      if (t == null) {
-        // the row gates on _notHere, so this is a race (blob just left)
-        messenger.showSnackBar(
-            const SnackBar(content: Text('That note is not on this device')));
-        return null;
-      }
-      orig = t;
-    }
-    final ctrl = TextEditingController(text: orig);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => _OwnedFields(
-        owned: [ctrl],
-        // an edited text closes only by Cancel or Save, as the Add sheet
-        child: ValueListenableBuilder<TextEditingValue>(
-        valueListenable: ctrl,
-        builder: (ctx, tv, _) => PopScope(
-        canPop: tv.text == orig,
-        child: AlertDialog(
-        title: const Text('Edit text'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: TextInputType.multiline,
-          minLines: 1,
-          maxLines: 8,
-          decoration: const InputDecoration(border: OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ],
-        ),
-        ),
-        ),
-      ),
-    );
-    final newValue = ctrl.text; // _OwnedFields frees ctrl with the route
-    if (ok != true || _ais == null) return null;
-    // Empty value: say so instead of silently closing the dialog. An unchanged
-    // value is a genuine no-op and stays quiet. Don't trim into the stored value.
-    if (newValue.trim().isEmpty) {
-      messenger.showSnackBar(const SnackBar(content: Text('Type something first.')));
-      return null;
-    }
-    if (newValue == orig) return null;
-    // A NUL would be silently truncated by the engine. The line-length cap
-    // applies only to what will be stored INLINE: multi-line (or over-long)
-    // text goes out-of-line, where no such limit exists.
-    if (newValue.contains('\u0000')) {
-      messenger.showSnackBar(const SnackBar(
-          content: Text("The text has a hidden character AIS can't store. "
-              'Retype it and save again.')));
-      return null;
-    }
-    if (!newValue.trimRight().contains('\n')) {
-      final content = contentError(value: newValue, keys: '');
-      if (content != null) {
-        messenger.showSnackBar(SnackBar(content: Text(content)));
-        return null;
-      }
-    }
-    // oldValue stays the STORED string (a blobs/ path for a document): that is
-    // the line the engine matches and replaces. newStored is what the record
-    // holds now (the trimmed line, or a fresh blobs/ path).
-    final (rc, newStored) = _ais!.setValueText(id, oldValue, newValue);
-    if (!mounted) return null;
-    final done = rc == 0;
-    messenger.showSnackBar(SnackBar(
-        content: Text(done
-            ? 'Text updated'
-            : rc == -2
-                ? 'An item already holds that text: another one, or this one as another link.'
-                : rc == -3
-                    ? 'A deleted item still holds that text. Run Free up space first.'
-                    : "Couldn't update the text")));
-    if (done) {
-      _backupDirty = true;
-      _setView(_view); // refresh whichever view is showing
-    }
-    return done ? newStored : null;
+    return t;
   }
 
-  // Reveal an encrypted ("aisc:") hit. Encrypted DOCUMENTS need the CLI.
-  Future<void> _revealHit(Hit hit) async {
+  // Fix a record's value in place: the engine keeps its id and timeline slot,
+  // and stores one line or a document as saving does. With [pass] the note is
+  // locked, and the new text is locked under the same password. [oldValue] is
+  // the STORED string (a blobs/ path, an aisc: marker), the line the engine
+  // matches. Returns the new stored value, or null, having said why.
+  Future<String?> _saveText(
+      int id, String oldValue, String newValue, String? pass) async {
+    final messenger = ScaffoldMessenger.of(context);
+    String? refuse(String why) {
+      messenger.showSnackBar(SnackBar(content: Text(why)));
+      return null;
+    }
+
+    final hook = widget.saveTextHook;
+    if (_ais == null && hook == null) {
+      return refuse('Still loading. Try again in a moment.');
+    }
+    if (_syncBlocks()) return null; // don't write while a sync holds the handle
+    if (newValue.trim().isEmpty) return refuse('Type something first.');
+    final content = contentError(value: newValue, keys: '', encrypt: pass != null);
+    if (content != null) return refuse(content);
+    final int rc;
+    final String? stored;
+    if (hook != null) {
+      (rc, stored) = await hook(id, oldValue, newValue, pass);
+    } else if (pass != null) {
+      // off-isolate on the shared handle, as a locked save in _addSave
+      _flushPendingDeletes();
+      _syncBusy = true;
+      try {
+        (rc, stored) = await _ais!.setValueLockedAsync(id, oldValue, newValue, pass);
+      } finally {
+        _syncBusy = false;
+      }
+    } else {
+      (rc, stored) = _ais!.setValueText(id, oldValue, newValue);
+    }
+    if (!mounted) return null;
+    if (rc != 0) {
+      return refuse(switch (rc) {
+        -2 => 'An item already holds that text: another one, or this one as another link.',
+        -3 => 'A deleted item still holds that text. Run Free up space first.',
+        -5 => 'Wrong password. Try again.',
+        _ => "Couldn't update the text",
+      });
+    }
+    messenger.showSnackBar(const SnackBar(content: Text('Text updated')));
+    _backupDirty = true;
+    _setView(_view); // refresh whichever view is showing
+    return stored;
+  }
+
+  // Ask for the password of a locked ("aisc:") value: its plain text with the
+  // password, or null. Encrypted DOCUMENTS need the CLI.
+  Future<(String, String)?> _unlock(String value) async {
     final ctrl = TextEditingController();
     final pass = await showDialog<String>(
       context: context,
@@ -4023,40 +3971,98 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         ),
       ),
     );
-    if (pass == null || pass.isEmpty || _ais == null) return;
-    final clear = await _ais!.revealAsync(hit.value, pass);   // off the UI isolate
-    if (!mounted) return;
+    final reveal = widget.revealHook ?? _ais?.revealAsync; // off the UI isolate
+    if (pass == null || pass.isEmpty || reveal == null) return null;
+    final clear = await reveal(value, pass);
+    if (!mounted) return null;
     if (clear == null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Wrong password. Try again.')));
-      return;
+      return null;
     }
-    showUnlocked(context, clear);
+    return (clear, pass);
   }
 
-  // Copy a record's text. A locked one is unlocked first, so the clipboard
-  // gets plain text or nothing.
-  void _copyValue(BuildContext ctx, int id, String v) {
-    if (v.startsWith('aisc:')) {
-      _revealHit(Hit(id, v));
-      return;
-    }
-    Clipboard.setData(ClipboardData(text: _display(v)));
-    ScaffoldMessenger.of(ctx)
+  // Unlock from a list row: the text opens on the Details page.
+  Future<void> _unlockRow(int id, String v) async {
+    final u = await _unlock(v);
+    if (u != null) _openDetail(id, v, unlocked: u);
+  }
+
+  void _copyText(String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('Copied')));
   }
 
-  // A full-screen detail/edit page for one record, opened by TAPPING a row. Reuses
-  // the row handlers and refreshes its own value/tags after an in-place edit. `ts`
-  // is the save time when known: timeline rows carry it, recall hits don't.
-  void _openDetail(int id, String value, {String ts = ''}) {
+  // Copy a record's text from its row. A locked one is unlocked first, so the
+  // clipboard gets plain text or nothing.
+  void _copyValue(int id, String v) =>
+      v.startsWith('aisc:') ? _unlockRow(id, v) : _copyText(_display(v));
+
+  // A full-screen page for one record, opened by TAPPING a row: read, unlock and
+  // edit in one place (GUI.md, "Editing a note where it is read"). `ts` is the
+  // save time when known: timeline rows carry it, recall hits don't. [edit]
+  // opens it already editing, and it closes when the edit ends. [unlocked] is a
+  // locked note's text and password.
+  void _openDetail(int id, String value,
+      {String ts = '', bool edit = false, (String, String)? unlocked}) {
+    // The page's state, outside the builder: a rebuilt route must not reset it.
+    var curValue = value;
+    var keys = _ais?.keysOf(id).trim() ?? '';
+    var open = unlocked;
+    String? orig; // the text the editor started from; null = reading
+    var kept = false; // locked by a time limit with unsaved changes, in ctrl
+    var saving = false;
+    final ctrl = TextEditingController();
+    bool startEdit() {
+      final t = open?.$1 ?? _textToEdit(curValue);
+      if (t == null) return false;
+      ctrl.value = TextEditingValue(
+          text: t, selection: const TextSelection.collapsed(offset: 0));
+      orig = t;
+      return true;
+    }
+
+    if (edit && !startEdit()) {
+      ctrl.dispose();
+      return;
+    }
     Navigator.of(context).push(MaterialPageRoute(
       builder: (routeCtx) {
-        // Local, mutable copies so an in-place edit can refresh this page.
-        var curValue = value;
-        var keys = _ais?.keysOf(id).trim() ?? '';
-        return StatefulBuilder(
+        return _OwnedFields(
+          owned: [ctrl],
+          child: StatefulBuilder(
           builder: (ctx, setLocal) {
+            void endEdit() => edit || kept
+                ? Navigator.of(ctx).pop()
+                : setLocal(() => orig = null);
+            // A time limit passed (GUI.md): drop the text and the password.
+            void lock() {
+              if (saving || open == null) return;
+              setLocal(() {
+                open = null;
+                kept = orig != null && ctrl.text != orig;
+                orig = kept ? '' : null;
+              });
+              if (!kept) ctrl.clear();
+            }
+
+            Future<void> save() async {
+              final text = ctrl.text;
+              if (text == orig) return endEdit();
+              setLocal(() => saving = true);
+              final stored = await _saveText(id, curValue, text, open?.$2);
+              if (!ctx.mounted) return;
+              setLocal(() {
+                saving = false;
+                if (stored == null) return; // refused: the text stays to fix
+                curValue = stored;
+                if (open != null) open = (text, open!.$2);
+              });
+              if (stored != null) endEdit();
+            }
+
             final cs = Theme.of(ctx).colorScheme;
             final isSecret = curValue.startsWith('aisc:');
             final away = _notHere(curValue);
@@ -4076,36 +4082,81 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             }
 
             final when = prettyTs();
-            return Scaffold(
-              appBar: AppBar(
+            final editing = orig != null && !kept;
+            Future<void> unlock() async {
+              final u = await _unlock(curValue);
+              if (u == null || !ctx.mounted) return;
+              setLocal(() {
+                open = u;
+                if (kept) orig = u.$1; // back to the editor, changes and all
+                kept = false;
+              });
+            }
+
+            return _AutoLock(
+              active: open != null,
+              typing: ctrl,
+              onLock: lock,
+              child: PopScope(
+              canPop: orig == null,
+              // Back while editing: an untouched text just closes the editor
+              onPopInvokedWithResult: (didPop, _) async {
+                if (didPop || saving) return;
+                if ((kept || ctrl.text != orig) && !await _confirmDiscard(ctx)) {
+                  return;
+                }
+                if (ctx.mounted && orig != null) endEdit();
+              },
+              child: Scaffold(
+              appBar: editing
+                  ? AppBar(
+                      leadingWidth: 96,
+                      leading: TextButton(
+                          onPressed: saving ? null : endEdit,
+                          child: const Text('Cancel')),
+                      title: const Text('Edit text'),
+                      centerTitle: true,
+                      actions: [
+                        TextButton(
+                            onPressed: saving ? null : save,
+                            child: const Text('Save')),
+                        const SizedBox(width: 8),
+                      ],
+                    )
+                  : AppBar(
                 title: const Text('Details'),
                 actions: [
-                  if (isSecret)
+                  if (isSecret && open == null)
                     IconButton(
                       icon: const Icon(Icons.lock_open),
                       tooltip: 'Unlock',
-                      onPressed: () => _revealHit(Hit(id, curValue)),
+                      onPressed: unlock,
+                    ),
+                  if (!away && (!isSecret || open != null))
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined),
+                      tooltip: 'Edit text',
+                      onPressed: () => setLocal(startEdit),
                     ),
                   IconButton(
                     icon: const Icon(Icons.copy_outlined),
                     tooltip: 'Copy',
-                    onPressed: () => _copyValue(ctx, id, curValue),
+                    onPressed: () => isSecret && open == null
+                        ? unlock()
+                        : _copyText(open?.$1 ?? _display(curValue)),
                   ),
                   // sharing ciphertext / a missing blob is useless; gate like the row
-                  if (!isSecret && !away)
+                  if (!away && (!isSecret || open != null))
                     IconButton(
                       icon: const Icon(Icons.share_outlined),
                       tooltip: 'Share',
-                      onPressed: () => _share(curValue),
+                      onPressed: () => _share(open?.$1 ?? _display(curValue)),
                     ),
-                  PopupMenuButton<String>(
+                  if (!kept) PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert),
                     tooltip: 'More',
                     onSelected: (a) async {
-                      if (a == 'value') {
-                        final nv = await _editValue(id, curValue);
-                        if (nv != null) setLocal(() => curValue = nv);
-                      } else if (a == 'tags') {
+                      if (a == 'tags') {
                         await _editKeys(Hit(id, curValue));
                         setLocal(() => keys = _ais?.keysOf(id).trim() ?? '');
                       } else if (a == 'delete') {
@@ -4114,10 +4165,6 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                       }
                     },
                     itemBuilder: (_) => [
-                      // plain and document rows edit as text; encrypted/away rows omit this
-                      if (!isSecret && !away)
-                        const PopupMenuItem(
-                            value: 'value', child: Text('Edit text')),
                       const PopupMenuItem(value: 'tags', child: Text('Edit tags')),
                       const PopupMenuItem(value: 'delete', child: Text('Delete')),
                     ],
@@ -4128,12 +4175,33 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                 padding: const EdgeInsets.all(20),
                 children: [
                   // Encrypted and away rows keep their treatment from the list.
-                  if (isSecret)
+                  if (editing)
+                    TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      readOnly: saving,
+                      // a locked note's text stays out of the keyboard's learning
+                      autocorrect: open == null,
+                      enableSuggestions: open == null,
+                      enableIMEPersonalizedLearning: open == null,
+                      keyboardType: TextInputType.multiline,
+                      maxLines: null,
+                      style: Theme.of(ctx).textTheme.titleMedium,
+                      decoration:
+                          const InputDecoration(border: OutlineInputBorder()),
+                    )
+                  else if (open != null)
+                    SelectableText(open!.$1,
+                        style: Theme.of(ctx).textTheme.titleMedium)
+                  else if (isSecret)
                     Row(children: [
                       Icon(Icons.lock_outline, size: 18, color: cs.outline),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text('locked, tap Unlock to read',
+                        child: Text(
+                            kept
+                                ? 'locked, unsaved changes kept'
+                                : 'locked, tap Unlock to read',
                             style: TextStyle(color: cs.onSurfaceVariant)),
                       ),
                     ])
@@ -4167,7 +4235,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                         for (final t in tagList)
                           ActionChip(
                             label: Text(t),
-                            onPressed: () {
+                            // it leaves the page, and an open edit with it
+                            onPressed: orig != null ? null : () {
                               Navigator.of(ctx).pop();
                               _q.text = t;
                               _setView('recall');
@@ -4191,12 +4260,32 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                   ],
                 ],
               ),
+              ),
+              ),
             );
           },
+          ),
         );
       },
     ));
   }
+
+  Future<bool> _confirmDiscard(BuildContext ctx) async =>
+      await showDialog<bool>(
+        context: ctx,
+        builder: (d) => AlertDialog(
+          title: const Text('Discard your changes?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(d, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(d, true),
+                child: const Text('Discard')),
+          ],
+        ),
+      ) ==
+      true;
 
   Widget _recallBody(ColorScheme cs) {
     if (_results.isEmpty) {
@@ -4297,18 +4386,18 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             IconButton(
               icon: const Icon(Icons.lock_open),
               tooltip: 'Unlock',
-              onPressed: () => _revealHit(hit),
+              onPressed: () => _unlockRow(hit.id, v),
             ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             tooltip: 'More',
             onSelected: (a) {
               if (a == 'copy') {
-                _copyValue(context, hit.id, v);
+                _copyValue(hit.id, v);
               } else if (a == 'share') {
-                _share(v);
+                _share(_display(v));
               } else if (a == 'value') {
-                _editValue(hit.id, v);
+                _openDetail(hit.id, v, edit: true);
               } else if (a == 'done') {
                 _deferDone(hit.id, _resultKeys[hit.id] ?? '');
               } else if (a == 'later') {
@@ -4628,11 +4717,11 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         onSelected: (a) {
           final hit = Hit(r.id, r.value);
           if (a == 'copy') {
-            _copyValue(context, r.id, r.value);
+            _copyValue(r.id, r.value);
           } else if (a == 'share') {
-            _share(r.value);
+            _share(_display(r.value));
           } else if (a == 'value') {
-            _editValue(r.id, r.value);
+            _openDetail(r.id, r.value, ts: r.ts, edit: true);
           } else if (a == 'done') {
             _deferDone(r.id, r.keys);
           } else if (a == 'later') {
@@ -5530,6 +5619,113 @@ class _OwnedFieldsState extends State<_OwnedFields> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// The clock [_AutoLock] reads, for the tests to move.
+@visibleForTesting
+DateTime Function() autoLockClock = DateTime.now;
+
+// Around the Details page while a locked note is open ([active]): calls [onLock]
+// when a time limit in GUI.md passes, and keeps the text out of the app switcher.
+class _AutoLock extends StatefulWidget {
+  final bool active;
+  final Listenable typing;
+  final VoidCallback onLock;
+  final Widget child;
+  const _AutoLock(
+      {required this.active,
+      required this.typing,
+      required this.onLock,
+      required this.child});
+  @override
+  State<_AutoLock> createState() => _AutoLockState();
+}
+
+class _AutoLockState extends State<_AutoLock> with WidgetsBindingObserver {
+  static const _away = Duration(minutes: 2), _idle = Duration(minutes: 5);
+  Timer? _timer;
+  DateTime _touched = autoLockClock();
+  DateTime? _left; // when the app went out of sight
+  bool _covered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.typing.addListener(_touch);
+    if (widget.active) _start();
+  }
+
+  @override
+  void didUpdateWidget(_AutoLock old) {
+    super.didUpdateWidget(old);
+    if (widget.active != old.active) widget.active ? _start() : _stop();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.typing.removeListener(_touch);
+    if (widget.active) _stop();
+    super.dispose();
+  }
+
+  void _start() {
+    _touched = autoLockClock();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _check());
+    _private(true);
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _private(false);
+  }
+
+  // Android's window flag; iOS has no handler and takes the cover in build.
+  Future<void> _private(bool on) async {
+    try {
+      await const MethodChannel('ais/screen').invokeMethod<bool>('private', on);
+    } catch (_) {}
+  }
+
+  void _touch() => _touched = autoLockClock();
+
+  void _check() {
+    final now = autoLockClock(), left = _left;
+    if (widget.active &&
+        (left != null
+            ? now.difference(left) >= _away
+            : now.difference(_touched) >= _idle)) {
+      widget.onLock();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _check(); // timers stall in the background
+      _left = null;
+      _touch();
+    } else if (state != AppLifecycleState.inactive) {
+      _left ??= autoLockClock();
+    }
+    setState(() => _covered = defaultTargetPlatform == TargetPlatform.iOS &&
+        state != AppLifecycleState.resumed);
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _touch(),
+        onPointerMove: (_) => _touch(),
+        onPointerHover: (_) => _touch(),
+        onPointerSignal: (_) => _touch(),
+        child: Stack(fit: StackFit.expand, children: [
+          widget.child,
+          if (_covered && widget.active)
+            ColoredBox(color: Theme.of(context).colorScheme.surface),
+        ]),
+      );
 }
 
 // A barrier dialog shown while a sync FFI call blocks: it keeps the UI off the

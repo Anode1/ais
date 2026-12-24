@@ -67,6 +67,44 @@ and **Later** opens the date picker and rewrites the key to the chosen day,
 all", no confirmation dialog. The engine side is in LAYOUT.md, "Reminders: the
 due key".
 
+## Editing a note where it is read (the wording, LOCKED)
+
+**Edit text** turns the text on screen into a field in the same place, with
+**Cancel** and **Save**; **Edit tags** is a separate dialog. In the app the text
+is on the Details page: a pencil in its bar, and the row menu's Edit text opens
+the page already editing. On the web pages the text is in the row itself, so
+the row becomes the editor.
+
+A locked note edits once it is unlocked: Unlock shows the text in the same
+place (the app opens Details for it), and from then on the note has every action
+an ordinary one has. Save locks the
+new text under the password that opened it, without asking again. The text is
+never stored in the clear, and a locked document (`aisc:@`, made by the CLI)
+stays the CLI's.
+
+Cancel drops the changes at once. Any other way out (Back, another view, another
+search) asks **Discard your changes?** when the text differs. A refused save
+keeps the editor open with the text in it. A refresh behind an edited note, such as
+a folder sync's, waits until the editor closes.
+
+One locked note is open at a time, and its text and password are held only while
+it is:
+
+| Event | The note locks |
+|---|---|
+| Back, another view or search, another note unlocked or edited, the note deleted | at once |
+| Another app or tab in front, the phone's screen off | after 2 minutes |
+| On screen, no key, pointer or scroll | after 5 minutes |
+
+The limits compare clock times, and again on return, since timers stall in the
+background. A limit that finds unsaved changes hides them and drops the
+password: the note reads **locked, unsaved changes kept**, and Unlock puts the
+editor back with them. They are in memory only. A save in progress is let finish.
+While a locked note is open the app keeps its text out of the app switcher
+(`FLAG_SECURE` on Android, which blocks screenshots too; a cover on iOS), and its
+editor turns off spelling, suggestions and keyboard learning where the platform
+allows.
+
 ## The due date helper (the wording, LOCKED)
 
 The Tags field of the Add sheet and the field of the Edit tags dialog carry a

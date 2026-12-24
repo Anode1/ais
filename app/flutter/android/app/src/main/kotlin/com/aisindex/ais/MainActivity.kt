@@ -69,6 +69,14 @@ class MainActivity : FlutterActivity() {
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 result.success(true)
+            } else if (call.method == "private") {
+                // an unlocked note: no app switcher picture, no screenshot
+                val on = call.arguments as? Boolean ?: false
+                runOnUiThread {
+                    if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                result.success(true)
             } else {
                 result.notImplemented()
             }

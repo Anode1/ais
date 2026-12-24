@@ -139,19 +139,13 @@
   </div>
 </div>
 
-<!-- Edit sheet: value (when editable) + a chip tag editor. Replaces the old
-     "-KEY grammar" prompt(), which an installed PWA silently disables. -->
+<!-- Edit tags: a chip editor -->
 <div id="editsheet" hidden role="dialog" aria-modal="true" aria-labelledby="edtitle">
   <div class="card" tabindex="-1">
-    <h2 id="edtitle">Edit</h2>
-    <div id="edvalwrap">
-      <label class="muted" style="font-size:.8rem" for="edval">Text</label>
-      <textarea id="edval" rows="3"></textarea>
-    </div>
-    <label class="muted" style="font-size:.8rem" for="edtag">Tags</label>
+    <h2 id="edtitle">Edit tags</h2>
     <div id="edchips" class="chips"></div>
     <div class="calw">
-      <input id="edtag" placeholder="Add a tag">
+      <input id="edtag" aria-label="Tags" placeholder="Add a tag">
       <button type="button" id="edcal" class="cal" tabindex="-1" aria-label="Remind me on a day" title="Remind me on a day"><svg viewBox="0 0 24 24" width=18 height=18 fill="currentColor" aria-hidden=true><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14v11z"/></svg></button>
       <input type="date" id="eddate" class="caldate" tabindex="-1" aria-label="Day">
     </div>
@@ -407,19 +401,28 @@ function fillVal(node, v) {
   if (last < v.length) node.appendChild(document.createTextNode(v.slice(last)));
 }
 // An "aisc:" value is ciphertext: show an opaque lock plus a Reveal button rather
-// than the marker itself. The cleartext lives until the next render, no longer.
-// The lock, the password field and the cleartext live in one span of their
-// own inside the row, so unlocking replaces that span's content and the
-// row's tag line and menu stay (issue #4).
-function fillSecret(node, v) {
-  var w = document.createElement('span'); node.appendChild(w); lockView(w, v);
+// than the marker itself. The cleartext lives until the note locks (opLock).
+// A row's value lives in one span of its own, which also carries it as .val:
+// Unlock and the editor replace that span's content, and the row's tag line and
+// menu stay (issue #4).
+function showVal(w, v) {
+  w.innerHTML = ''; w.style.whiteSpace = ''; w.val = v; w.open = null;
+  if (v.indexOf('aisc:') == 0) lockView(w, v);
+  else if (v.indexOf('aisdoc:') == 0) fillDoc(w, v);
+  else fillVal(w, v);
+}
+function valSpan(row, v) {
+  var w = document.createElement('span'); w.className = 'val'; row.appendChild(w); showVal(w, v); return w;
 }
 function lockView(w, v) {
   w.innerHTML = '';
   var s = document.createElement('span'); s.className = 'lockline';
-  s.textContent = '🔒 locked ';
+  s.textContent = '🔒 locked' + (edOpen && edOpen.hid && edOpen.w === w ? ', unsaved changes kept ' : ' ');
   var b = document.createElement('button'); b.className = 'actbtn'; b.textContent = 'Unlock';
-  b.onclick = function () { revealSecret(w, v); };
+  b.onclick = function () {
+    if (edOpen && edOpen.w !== w && (edOpen.pp || edOpen.hid) && !edLeave()) return;
+    revealSecret(w, v);
+  };
   w.appendChild(s); w.appendChild(b);
 }
 // inline password field, not prompt(): prompt() is silently disabled in an
@@ -438,13 +441,10 @@ async function revealSecret(node, v) {
     // password in the body, never the URL: a URL lands in history and logs
     var r = await fetch('/api/reveal', { method:'POST', body: pp + '\n' + v });
     var t = await r.text();
+    if (!i.isConnected) return;   // cancelled, or the list moved on, while it opened
     // a wrong password keeps the field, so the retry is one more try, not a restart
     if (!t) { i.value = ''; er.textContent = 'Wrong password. Try again.'; i.focus(); return; }
-    node.innerHTML = '';
-    fillVal(node, t);
-    var c = document.createElement('button'); c.className = 'actbtn revbtn';
-    c.textContent = 'copy'; c.onclick = function () { copyText(t, c); };
-    node.appendChild(c);
+    openView(node, t, pp);
   }
   b.onclick = go;
   i.onkeydown = function (e) {
@@ -453,6 +453,128 @@ async function revealSecret(node, v) {
   };
   node.appendChild(i); node.appendChild(b); node.appendChild(x); node.appendChild(er); i.focus();
 }
+// the unlocked note: copy and edit text, then its text. The span's .open keeps
+// the text and PP, for the row menu and for the edit to lock the text again,
+// until opLock. An edit that a time limit hid comes back instead.
+function openView(w, t, pp) {
+  if (opW !== w) opLock();
+  opW = w; w.open = { t: t, pp: pp };
+  opT = Date.now(); clearInterval(opTm); opTm = setInterval(opTick, 5000);
+  var h = edOpen;
+  if (h && h.hid && h.w === w) {
+    h.hid = false; h.pp = pp; h.t = t; h.orig = t.replace(/\r\n?/g, '\n'); edMount(h); return;
+  }
+  w.innerHTML = ''; w.style.whiteSpace = 'pre-wrap';
+  var d = document.createElement('div'); w.appendChild(d); fillVal(w, t);
+  var c = document.createElement('button'); c.className = 'actbtn'; c.textContent = 'copy';
+  c.onclick = function () { copyText(t, c); };
+  var e = document.createElement('button'); e.className = 'actbtn revbtn'; e.textContent = 'edit text';
+  e.onclick = function () { editVal(w); };
+  d.appendChild(c); if (w.parentNode.dataset.id) d.appendChild(e);
+}
+// The one unlocked note (opW) and when it locks (GUI.md): opLock drops its text
+// and password. Unsaved changes stay in the detached textarea (edOpen.hid)
+// until Unlock or a Discard.
+var opW = null, opT = 0, opHid = 0, opTm = 0, opAway = 120000, opIdle = 300000;
+function opLock() {
+  var w = opW, e = edOpen, s = false; if (!w) return;
+  if (e && e.w === w && e.ta.isConnected) {
+    if (e.sav) return;
+    if (edDirty()) { e.hid = true; e.pp = e.t = e.orig = null; }
+    else { edOpen = null; w.parentNode.classList.remove('editing'); s = e.stale; }
+  }
+  opW = null; clearInterval(opTm); showVal(w, w.val); if (s) setView(view);
+}
+function opTick() {
+  var n = Date.now();
+  if (opW && (opHid ? n - opHid >= opAway : n - opT >= opIdle)) opLock();
+}
+// its row left the screen: deleted, or its group redrawn
+function opGone() { if (opW && !opW.getClientRects().length) opLock(); }
+['pointerdown', 'pointermove', 'keydown', 'input', 'wheel', 'scroll'].forEach(function (k) {
+  document.addEventListener(k, function () { opTick(); opT = Date.now(); }, { capture: true, passive: true });
+});
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) opHid = Date.now(); else { opTick(); opHid = 0; opT = Date.now(); }
+});
+window.addEventListener('pagehide', opLock);
+// Editing a note where it is read (GUI.md). An unlocked note starts from .open;
+// a document starts from its full text, since the row holds a preview. CR and
+// CRLF are folded to LF, as the textarea folds them, so an untouched note
+// compares equal.
+var edOpen = null;
+var nulMsg = "The text has a hidden character AIS can't store. Retype it and save again.",
+    lockMsg = 'A locked note holds about 6000 letters, fewer in other alphabets. Split it, or save it without a password.';
+function edDirty() { return !!edOpen && (!!edOpen.hid || edOpen.ta.isConnected && edOpen.ta.value !== edOpen.orig); }
+function edLeave() {
+  if (edDirty() && !confirm('Discard your changes?')) return false;
+  if (edOpen && (edOpen.hid || edOpen.ta.isConnected)) edClose(edOpen);
+  edOpen = null; return true;
+}
+function edClose(e) {
+  edOpen = null; e.w.parentNode.classList.remove('editing');
+  if (e.pp) openView(e.w, e.t, e.pp); else showVal(e.w, e.w.val);
+}
+async function editVal(w) {
+  if (!edLeave()) return;
+  if (opW !== w) opLock();
+  var v = w.val, old = v, t = w.open && w.open.t, pp = w.open && w.open.pp;
+  if (!pp) {
+    t = v;
+    if (v.indexOf('aisdoc:') == 0) {
+      old = docPath(v);
+      var r = null;
+      try { r = await fetch('/api/doc?v=' + encodeURIComponent(old)); } catch (x) {}
+      if (!r || !r.ok) { alert("This note can't be edited here."); return; }
+      t = await r.text(); if (!edLeave()) return;
+    }
+  }
+  var ta = document.createElement('textarea'); ta.rows = 1; ta.setAttribute('aria-label', 'Text'); ta.value = t;
+  if (pp) { ta.spellcheck = false; ta.autocomplete = 'off'; ta.setAttribute('autocorrect', 'off'); }   // some send the text out
+  var b = document.createElement('div'); b.className = 'actions';
+  var no = document.createElement('button'); no.className = 'ghost'; no.textContent = 'Cancel';
+  var ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = 'Save';
+  b.appendChild(no); b.appendChild(ok);
+  var e = edOpen = { w: w, ta: ta, orig: ta.value, old: old, t: t, pp: pp, b: b,
+                     busy: function (y) { e.sav = ok.disabled = no.disabled = ta.readOnly = y; } };
+  no.onclick = function () { var s = e.stale; edClose(e); if (s) setView(view); };
+  ok.onclick = function () { edPut(e); };
+  ta.onkeydown = function (k) { if (k.key === 'Escape' && !edDirty()) no.onclick(); };
+  ta.oninput = function () {
+    var y = window.scrollY; ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; window.scrollTo(0, y);
+  };
+  edMount(e); ta.setSelectionRange(0, 0);
+}
+function edMount(e) {
+  var w = e.w; w.innerHTML = ''; w.style.whiteSpace = ''; w.appendChild(e.ta); w.appendChild(e.b);
+  w.parentNode.classList.add('editing'); e.ta.oninput(); e.ta.focus({ preventScroll: true });
+}
+// A refusal shows the server's sentence and keeps the editor. On success every
+// row that shows this value (Due lists it twice) is repainted in place.
+async function edPut(e) {
+  var nv = e.ta.value, id = e.w.parentNode.dataset.id, was = e.w.val;
+  if (!nv.trim()) { alert('Type something first.'); return; }
+  if (nv.indexOf('\0') >= 0) { alert(nulMsg); return; }
+  if (nv === e.orig) { edClose(e); if (e.stale) setView(view); return; }
+  if (e.pp && ulen(nv) > 6000) { alert(lockMsg); return; }
+  e.busy(true);
+  var r, t;
+  try {
+    r = await fetch('/api/setvalue?id=' + id + (e.pp ? '&enc=1' : ''),
+                    { method:'POST', body: (e.pp ? e.pp + '\n' : '') + e.old + '\n' + nv });
+    t = await r.text();
+  } catch (x) { r = null; }
+  e.busy(false);
+  if (!r || !r.ok) { alert(r ? t.trim() : "Couldn't reach AIS. Check it is still running, then try again."); return; }
+  var now = t.split('\n')[1]; e.orig = nv; e.t = nv;
+  [].forEach.call(document.querySelectorAll('.hit[data-id="' + id + '"] .val'), function (w) {
+    if (w !== e.w && w.val === was) showVal(w, now);
+  });
+  e.w.val = now;
+  if (edOpen === e) edClose(e);
+  if (e.stale) setView(view);
+}
+window.addEventListener('beforeunload', function (e) { if (edDirty()) { e.preventDefault(); e.returnValue = ''; } });
 // A document blob comes over the wire as "aisdoc:<base64 of "path\ncontent">", so
 // the multi-line content survives the line-based record split. The first line
 // names the stored blob to /api/doc and /api/setvalue; the rest is the bounded
@@ -492,33 +614,31 @@ function render(text, q) {
     var p = ln.indexOf('|'), id = p>=0 ? ln.slice(0,p) : '', v = p>=0 ? ln.slice(p+1) : ln;
     var row = document.createElement('div'); row.className = 'hit';
     if (id) row.dataset.id = id;               // the handle the undo window hides/restores
-    (v.indexOf('aisc:') == 0 ? fillSecret(row, v)
-     : v.indexOf('aisdoc:') == 0 ? fillDoc(row, v) : fillVal(row, v));
-    if (id) row.appendChild(rowActions(id, v));
+    var w = valSpan(row, v);
+    if (id) row.appendChild(rowActions(id, w));
     out.appendChild(row);
   });
   return lines.length;
 }
 
-// per-record edit (attach/detach keys by id) and delete; both refresh the view
+// the row menu, in the app's order: edit text opens the editor in the row, edit
+// tags the sheet, delete hides the row behind Undo
 // An overflow menu, matching the Flutter app's per-row popup and the embedded
 // page: two always-visible buttons per row put a destructive action one stray
 // tap from every record, and the row's own content is what should carry the eye.
-// Done and Later (GUI.md, "The Due group") appear above edit when the row's
+// Done and Later (GUI.md, "The Due group") appear above edit tags when the row's
 // keys, where known, hold an elapsed due key.
-function rowActions(id, v, ks) {
+function rowActions(id, w, ks) {
   var d = document.createElement('div'); d.className = 'act';
   var m = document.createElement('button'); m.className = 'actbtn';
   m.textContent = '\u22ee'; m.title = 'more';
   var box = document.createElement('span'); box.className = 'actmenu'; box.hidden = true;
-  // no copy on a secret: the only thing there is to copy is its ciphertext (the
-  // Reveal button offers copy once the cleartext is on screen). A document copies
-  // its decoded text, not the aisdoc: marker.
-  if (v.indexOf('aisc:') != 0) {
-    var c = document.createElement('button'); c.className = 'actbtn'; c.textContent = 'copy';
-    c.onclick = function () { copyText(v.indexOf('aisdoc:') == 0 ? docText(v) : v, c); };
-    box.appendChild(c);
-  }
+  // a document copies its decoded text, not the aisdoc: marker
+  var c = document.createElement('button'); c.className = 'actbtn'; c.textContent = 'copy';
+  c.onclick = function () { var v = w.val; copyText(w.open ? w.open.t : v.indexOf('aisdoc:') == 0 ? docText(v) : v, c); };
+  var t = document.createElement('button'); t.className = 'actbtn'; t.textContent = 'edit text';
+  t.onclick = function () { box.hidden = true; editVal(w); };
+  box.appendChild(c); box.appendChild(t);
   var dk = dueKeys(ks);
   if (dk.length) {
     var dn = document.createElement('button'); dn.className = 'actbtn due'; dn.textContent = 'Done';
@@ -527,12 +647,19 @@ function rowActions(id, v, ks) {
     lt.onclick = function () { dueLater(id, dk, lt); };
     box.appendChild(dn); box.appendChild(lt);
   }
-  var e = document.createElement('button'); e.className = 'actbtn'; e.textContent = 'edit';
-  e.onclick = function () { openEdit(id, v); };
+  var e = document.createElement('button'); e.className = 'actbtn'; e.textContent = 'edit tags';
+  e.onclick = function () { openEdit(id); };
   var x = document.createElement('button'); x.className = 'actbtn del'; x.textContent = '\u2715 delete';
   x.onclick = function () { delRec(id); };
   box.appendChild(e); box.appendChild(x);
-  m.onclick = function () { box.hidden = !box.hidden; };
+  // a locked note has no copy and no edit text until it is unlocked, a document
+  // not on this device no edit text
+  m.onclick = function () {
+    var v = w.val, l = v.indexOf('aisc:') == 0 && !w.open;
+    c.style.display = l ? 'none' : '';
+    t.style.display = l || v.indexOf('blobs/') == 0 ? 'none' : '';
+    box.hidden = !box.hidden;
+  };
   d.appendChild(m); d.appendChild(box); return d;
 }
 async function copyText(t, btn) {
@@ -576,7 +703,7 @@ function delRec(id) {
     return r.dataset.id == id;
   });
   rows.forEach(function (r){ r.style.display = 'none'; });
-  grpSync();                                   // one row left: no menu for the results
+  opGone(); grpSync();                                   // one row left: no menu for the results
   delPending('Deleted',
     function () { fetch('/api/del?id=' + id, { method:'POST' }); },
     function () { rows.forEach(function (r){ r.style.display = ''; }); grpSync(); });
@@ -597,7 +724,7 @@ function withDueTag(s, day) {
   return o.join(' ');
 }
 function ulen(s){ return new TextEncoder().encode(s).length; }  // UTF-8 bytes: the engine's unit
-var edId = 0, edTags = [], edWas = '', edOldVal = '', edOrig = '', edEdit = false;
+var edId = 0, edTags = [], edWas = '';
 function edChips() {
   var c = $('edchips'); c.innerHTML = '';
   edTags.forEach(function (t) {
@@ -614,24 +741,8 @@ function edAdd() {
   });
   $('edtag').value = ''; edChips();
 }
-async function openEdit(id, v) {
-  edId = id; edOldVal = v || ''; edOrig = edOldVal;
-  // A document row (aisdoc:) edits its decoded TEXT: its path line names the
-  // blob, /api/doc supplies the full body (the row's preview may be truncated)
-  // and edSave posts the path back as the old value. /api/doc refusing (binary,
-  // too big for one save request) leaves the row tags-only. CR and CRLF are
-  // folded to LF as the textarea will fold them anyway; comparing unfolded text
-  // made a tags-only save rewrite a CRLF note. Encrypted stays uneditable; so
-  // does a raw 'blobs/' value, a document whose file is not on this device.
-  edEdit = edOldVal.indexOf('aisc:') != 0 && edOldVal.indexOf('blobs/') != 0;
-  if (edEdit && edOldVal.indexOf('aisdoc:') == 0) {
-    edOldVal = docPath(v);
-    var dr = edOldVal ? await fetch('/api/doc?v=' + encodeURIComponent(edOldVal)) : null;
-    edEdit = !!dr && dr.ok;
-    if (edEdit) edOrig = (await dr.text()).replace(/\r\n?/g, '\n');
-  }
-  $('edvalwrap').style.display = edEdit ? 'block' : 'none';
-  if (edEdit) $('edval').value = edOrig;
+async function openEdit(id) {
+  edId = id;
   var t = (await (await fetch('/api/keys?id=' + id)).text()).trim();
   edTags = t ? t.split(/\s+/) : []; edWas = edTags.join(' '); edChips();
   $('edtag').value = '';
@@ -643,8 +754,7 @@ async function edSave() {
   edAdd();                                     // commit a key still being typed
   // fails as save() does: a refused tag is caught before sending, a refusal
   // shows the server's sentence, an unreachable server says so, and the sheet
-  // stays open with the edits in it. Tags go first, so a refused text leaves
-  // the tag change saved and the text there to fix.
+  // stays open with the edits in it.
   for (var i = 0; i < edTags.length; i++)
     if (ulen(edTags[i]) > 255) { alert('One of your tags is too long (max 255 letters, fewer in other alphabets).'); return; }
   try {
@@ -658,20 +768,14 @@ async function edSave() {
       var ur = await fetch('/api/update?id=' + edId + '&keys=' + encodeURIComponent(dl.join(' ')), { method:'POST' });
       if (!ur.ok) { alert((await ur.text()).trim()); return; }
     }
-    if (edEdit) {
-      // newlines pass through: the engine chooses inline vs blob at this write
-      var nv = $('edval').value;
-      if (nv.trim() && nv != edOrig) {
-        var sr = await fetch('/api/setvalue?id=' + edId, { method:'POST', body: edOldVal + '\n' + nv });
-        if (!sr.ok) { alert((await sr.text()).trim()); return; }
-      }
-    }
   } catch (e) { alert("Couldn't reach AIS. Check it is still running, then try again."); return; }
   $('editsheet').hidden = true;
   setView(view);
 }
 
 async function recall() {
+  if (!edLeave()) return;
+  opLock();
   if (gdPend) { gdStale = true; delFlush(); }   // a new search settles a pending Delete all these items
   var q = $('q').value.trim(); if (!q) return;
   var g = gen;
@@ -720,9 +824,7 @@ async function findAppend(g, tagN) {
       s.textContent = 'Found in the text'; o.appendChild(s);
     }
     var r = document.createElement('div'); r.className = 'hit'; r.dataset.id = id;
-    (v.indexOf('aisc:') == 0 ? fillSecret(r, v)
-     : v.indexOf('aisdoc:') == 0 ? fillDoc(r, v) : fillVal(r, v));
-    r.appendChild(rowActions(id, v));
+    r.appendChild(rowActions(id, valSpan(r, v)));
     o.appendChild(r); added++;
   });
   if (added) $('count').textContent = tagN
@@ -758,13 +860,12 @@ function metaText(tm, ks) {
 function tlRow(r) {
   var lt = locDT(r.ts), row = document.createElement('div'); row.className = 'hit';
   if (r.id) row.dataset.id = r.id;
-  (r.value.indexOf('aisc:') == 0 ? fillSecret(row, r.value)
-   : r.value.indexOf('aisdoc:') == 0 ? fillDoc(row, r.value) : fillVal(row, r.value));
+  var w = valSpan(row, r.value);
   var m = document.createElement('div'); m.className = 'meta';
   row.dataset.tm = lt && lt.time ? lt.time : ''; row.dataset.keys = r.keys || '';
   m.textContent = metaText(row.dataset.tm, row.dataset.keys);
   row.appendChild(m);
-  if (r.id) row.appendChild(rowActions(r.id, r.value, r.keys));
+  if (r.id) row.appendChild(rowActions(r.id, w, r.keys));
   return row;
 }
 // The Due group (GUI.md): /api/due on every fresh Recent load, whatever the chip
@@ -788,7 +889,9 @@ async function dueRows() {
   catch (e) { return []; }
 }
 function dueRender(o, R) {
-  var old = $('due'); if (old) old.remove();
+  var old = $('due'); if (old && old.querySelector('.editing')) return;
+  if (old) old.remove();
+  opGone();
   if (!R.length) return;
   var g = document.createElement('div'); g.id = 'due';
   var h = document.createElement('div'); h.className = 'daygroup'; h.textContent = 'Due'; g.appendChild(h);
@@ -865,6 +968,7 @@ function dueLater(id, dk, btn) {
 // keyset paging: fetch `count` records older than the last id shown (tlBefore);
 // 'more' appends a page, otherwise reload from the newest.
 async function loadTimeline(more) {
+  if (!more) { if (!edLeave()) return; opLock(); }
   var out = $('out'), g = gen;
   var f = $('tlfrom') ? $('tlfrom').value : '', tt = $('tlto') ? $('tlto').value : '';
   if (!more) { tlBefore = 0; tlDay = null; tlN = 0; out.innerHTML = ''; }
@@ -1062,7 +1166,8 @@ async function grpWalk(tag, fn) {
 // the items with more tags than it names, an any-tag search inside a project
 // keeps the ids the project's timeline holds.
 async function grpOpen() {
-  closePops(); delFlush();      // a pending delete would still be counted
+  closePops(); if (!edLeave()) return;
+  delFlush();      // a pending delete would still be counted
   if (view != 'recall' || !rcQ) return;
   var g = gen, q = rcQ, or = rcOr, pj = rcProj, keys = pj && !or ? pj + ' ' + q : q;
   // the tags the query names, each once ("Trip" and "trip" are one tag)
@@ -1144,6 +1249,7 @@ function grpGo() {
     if (set[r.dataset.id]) r.style.display = 'none';
     else if (r.style.display != 'none') left++;
   });
+  opGone();
   var mb = $('rcmore'); if (mb) mb.remove();    // the next page would list what is going
   gdPend = true; grpSync();
   $('count').textContent = left + ' result' + (left == 1 ? '' : 's');
@@ -1226,7 +1332,12 @@ function renameGo() {
       row.style.display = ''; rnName(row, k);
     });
 }
+// A refresh of the view on screen waits for an edited note (edOpen.stale); a
+// move to another view or another search asks.
 function setView(v) {
+  if (edDirty() && v == view && (v != 'recall' || $('q').value.trim() == rcQ)) { edOpen.stale = true; return; }
+  if (!edLeave()) return;
+  opLock();
   delFlush();
   view = v; gen++;
   $('grpw').hidden = true;              // the results' menu returns with the next tag search
@@ -1256,7 +1367,7 @@ var emptyCTA = '<div class="empty"><p class="emptyh">Nothing saved yet</p>'
 // That CSS rule is a :has(), which WebKit before 15.4 does not have; there both
 // Adds would show. Same rule, said in JS, for those.
 new MutationObserver(function () {
-  $('addbtn').style.display = $('out').querySelector('.addcta') ? 'none' : '';
+  $('addbtn').style.display = $('out').querySelector('.addcta, .editing') ? 'none' : '';
 }).observe($('out'), { childList: true, subtree: true });
 
 // The tags start empty: a term left in the search box is not a tag the user
@@ -1275,12 +1386,12 @@ function closeSheet(){ $('sheet').hidden = true; $('v').value = ''; $('pp').valu
 // A sheet with typed text closes only by Cancel or Save: a stray click past
 // the card, or an Escape, must not throw a draft away.
 function addUntouched() { return !$('v').value && !$('vk').value && !$('pp').value && !$('pp2').value; }
-function editUntouched() { return (!edEdit || $('edval').value === edOrig) && edTags.join(' ') === edWas && !$('edtag').value; }
+function editUntouched() { return edTags.join(' ') === edWas && !$('edtag').value; }
 
 async function save() {
   var value = $('v').value.trim();
   if (!value) { alert('Type something first.'); return; }
-  if (value.indexOf('\0') >= 0) { alert("The text has a hidden character AIS can't store. Retype it and save again."); return; }
+  if (value.indexOf('\0') >= 0) { alert(nulMsg); return; }
   var keys = normkeys($('vk').value);
   // the project's chip is one of the tags unless its cross was tapped; typed
   // by hand it counts once
@@ -1297,7 +1408,7 @@ async function save() {
   var ks = normkeys(keys).split(' ');
   for (var i = 0; i < ks.length; i++)
     if (ulen(ks[i]) > 255) { alert('One of your tags is too long (max 255 letters, fewer in other alphabets).'); return; }
-  if (enc && ulen(value) > 6000) { alert('A locked note holds about 6000 letters, fewer in other alphabets. Split it, or save it without a password.'); return; }
+  if (enc && ulen(value) > 6000) { alert(lockMsg); return; }
   // on a failed or unreachable put, say so and KEEP the sheet, so the value the
   // user typed is still there to retry with; a 413 carries the server's own
   // sentence, and a server that answered is not one to restart
@@ -1528,7 +1639,7 @@ async function changeStore(){
 }
 async function storeApply(){
   var d = $('storepath').value.trim();
-  if (!d) return;
+  if (!d || !edLeave()) return;
   var r = await fetch('/api/store', { method:'POST', body:d });
   if (r.ok) { $('storesheet').hidden = true; $('q').value = ''; await libLoad(); setView('timeline'); }
   else alert('No AIS library in that folder.');

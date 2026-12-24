@@ -67,6 +67,16 @@ static void *work(void *unused)
         /* the app's Remove tag: ais_untag_key, one ais_update per record under
          * the tag. The index holds two such records. */
         g_rc = (ais_embed_untag(h, "alpha") == 2) ? 0 : 10;
+    } else if (strcmp(g_mode, "relock") == 0) {
+        /* the app's edit of a locked note: open the old marker, seal the new
+         * text, then the in-place value edit below both. */
+        char *r, *v, *nl;
+        long id = ais_embed_store_encrypted(h, "relock", "one", "pw");
+        r = ais_embed_recall(h, "relock", 0);
+        v = r != NULL ? strchr(r, '|') : NULL;
+        if (v != NULL && (nl = strchr(++v, '\n')) != NULL) *nl = '\0';
+        g_rc = (v != NULL && ais_embed_set_value_locked(h, id, v, "two", "pw", NULL, 0) == 0) ? 0 : 13;
+        ais_embed_free(r);
     } else if (strcmp(g_mode, "rename") == 0) {
         /* the app's Rename tag: the same sweep, each update attaching too */
         g_rc = (ais_embed_rename_tag(h, "alpha", "omega") == 2) ? 0 : 11;

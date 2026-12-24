@@ -63,6 +63,10 @@ svg { fill: currentColor; flex: none; }
 /* results */
 #out { max-width: 720px; margin: 0 auto; padding: .5rem 1rem 8.5rem; }
 .hit { padding: .85rem .2rem; border-bottom: 1px solid var(--line); word-break: break-word; }
+.hit textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; color: inherit; padding: .6rem .7rem;
+  border: 1px solid var(--accent); border-radius: 10px; background: #fafafc; resize: none; overflow: hidden; }
+.hit .actions { position: sticky; bottom: calc(env(safe-area-inset-bottom) + 72px); padding: .6rem 0; }
+.hit.editing .act { display: none; }
 .hit:last-child { border-bottom: 0; }
 .hit a { color: var(--accent); text-decoration: none; }
 .act { display: flex; gap: 1.1rem; margin-top: .45rem; align-items: center; }
@@ -240,4 +244,4 @@ button.chip { font: inherit; font-size: .9rem; cursor: pointer; color: var(--fg)
    would otherwise inherit no font or padding and render as a cramped chip. */
 .primary { border: 0; background: var(--accent); color: #fff; font: inherit;
   font-weight: 600; padding: .6rem 1.1rem; border-radius: 10px; cursor: pointer; }
-#out:has(.addcta) ~ .fab { display: none; }   /* an empty state offering its own Add hides the floating one */
+#out:has(.addcta, .editing) ~ .fab { display: none; }   /* an empty state offers its own Add; an open editor has its Save there */

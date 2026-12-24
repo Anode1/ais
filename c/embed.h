@@ -115,6 +115,13 @@ int   ais_embed_set_value(void *handle, long id, const char *old_value,
 int   ais_embed_set_value_text(void *handle, long id, const char *old_value,
                                const char *text, char *newval, int nvsz);
 
+/* ais_embed_set_value_text for a locked ("aisc:") OLD_VALUE: TEXT is sealed under
+ * PASSPHRASE, which must open OLD_VALUE (-5 when it does not). Two key
+ * derivations, so off the UI isolate. See ais_set_value_locked. */
+int   ais_embed_set_value_locked(void *handle, long id, const char *old_value,
+                                 const char *text, const char *passphrase,
+                                 char *newval, int nvsz);
+
 /* The WHOLE document behind a "blobs/" VALUE, for an editor to start from
  * (ais_embed_display is a bounded preview and may cut the tail). Freshly
  * allocated, free with ais_embed_free(). NULL when VALUE is not a document
@@ -285,7 +292,7 @@ char *ais_embed_keys_many(void *handle, const char *ids);
  * instead of reading blob files, so blob resolution stays in one place. */
 char *ais_embed_display(void *handle, const char *value);
 
-/* Free a buffer returned by ais_embed_recall() / _timeline() / _tags() / _display(). */
+/* Wipe and free a buffer returned by ais_embed_recall() / _timeline() / _tags() / _display(). */
 void  ais_embed_free(char *buf);
 
 /* How many LIVE records the index holds -- the count a front-end shows after a

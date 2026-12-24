@@ -42,6 +42,10 @@ typedef _SetValTextC = Int32 Function(
     Pointer<Void>, Long, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Int32);
 typedef _SetValTextD = int Function(
     Pointer<Void>, int, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, int);
+typedef _SetValLockedC = Int32 Function(Pointer<Void>, Long, Pointer<Utf8>,
+    Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Int32);
+typedef _SetValLockedD = int Function(Pointer<Void>, int, Pointer<Utf8>,
+    Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, int);
 typedef _PullC = Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _PullD = int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _ServeC = Int32 Function(Pointer<Void>, Int32, Pointer<Utf8>);
@@ -121,6 +125,15 @@ class TagRow {
   final String key;
   final int count;
   const TagRow(this.key, this.count);
+}
+
+// Free a native copy of a password or of a secret's text, zeroed first.
+void _wipeFree(Pointer<Utf8> s) {
+  final b = s.cast<Uint8>();
+  for (var i = 0; b[i] != 0; i++) {
+    b[i] = 0;
+  }
+  calloc.free(s);
 }
 
 DynamicLibrary _load() {
@@ -488,7 +501,7 @@ class AisEngine {
     } finally {
       if (k != nullptr) calloc.free(k);
       if (v != nullptr) calloc.free(v);
-      if (p != nullptr) calloc.free(p);
+      if (p != nullptr) _wipeFree(p);
     }
   }
 
@@ -504,7 +517,7 @@ class AisEngine {
       return engineText(r);
     } finally {
       if (v != nullptr) calloc.free(v);
-      if (p != nullptr) calloc.free(p);
+      if (p != nullptr) _wipeFree(p);
       if (r != nullptr) _free(r);
     }
   }
@@ -541,8 +554,8 @@ class AisEngine {
         return fn(Pointer<Void>.fromAddress(addr), k, v, p);
       } finally {
         if (k != nullptr) calloc.free(k);
-        if (v != nullptr) calloc.free(v);
-        if (p != nullptr) calloc.free(p);
+        if (v != nullptr) _wipeFree(v);
+        if (p != nullptr) _wipeFree(p);
       }
     });
   }
@@ -562,7 +575,7 @@ class AisEngine {
         return engineText(r);
       } finally {
         if (v != nullptr) calloc.free(v);
-        if (p != nullptr) calloc.free(p);
+        if (p != nullptr) _wipeFree(p);
         if (r != nullptr) freeFn(r);
       }
     });
@@ -988,6 +1001,33 @@ class AisEngine {
       if (n != nullptr) calloc.free(n);
       calloc.free(out);
     }
+  }
+
+  /// [setValueText] for a locked note: [text] is sealed under [passphrase], which
+  /// must open [oldValue] (-5 when it does not). Off the UI isolate, since it
+  /// derives the key twice (~1s each); the caller holds other writes back.
+  Future<(int, String?)> setValueLockedAsync(
+      int id, String oldValue, String text, String passphrase) {
+    final addr = _h.address;
+    return Isolate.run(() {
+      final fn = _load().lookupFunction<_SetValLockedC, _SetValLockedD>(
+          'ais_embed_set_value_locked');
+      const outSz = 8192; // AIS_SECRET_INLINE_BUF
+      Pointer<Utf8> o = nullptr, n = nullptr, p = nullptr;
+      final out = calloc<Uint8>(outSz).cast<Utf8>();
+      try {
+        o = oldValue.toNativeUtf8();
+        n = text.toNativeUtf8();
+        p = passphrase.toNativeUtf8();
+        final rc = fn(Pointer<Void>.fromAddress(addr), id, o, n, p, out, outSz);
+        return (rc, rc == 0 ? engineText(out) : null);
+      } finally {
+        if (o != nullptr) calloc.free(o);
+        if (n != nullptr) _wipeFree(n);
+        if (p != nullptr) _wipeFree(p);
+        calloc.free(out);
+      }
+    });
   }
 
   /// The WHOLE document behind a `blobs/` [value], for the editor to start

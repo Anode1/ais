@@ -22,6 +22,14 @@ static void ok(const char *label, int cond) {
 #define SEEDED "example.org/venice"
 #define HIT    "document.getElementById('out').innerText.indexOf('" SEEDED "')>=0"
 
+#define RUN(js) cdp_eval_bool(c, "(function(){" js ";return true})()", &(int){0})
+#define EL(id) "document.getElementById('" id "')"
+/* the row showing S, a button of it by its label, and the open editor */
+#define ROWOF(s) "[].filter.call(document.querySelectorAll('#out .hit'),function(r){return r.innerText.indexOf('" s "')>=0})[0]"
+#define PRESS(row, label) "[].filter.call(" row ".querySelectorAll('button'),function(b){return b.textContent==='" label "'})[0].click()"
+#define EDROW "document.querySelector('.hit.editing')"
+#define EDTA "document.querySelector('.hit.editing textarea')"
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);   /* line-buffered: visible under a pipe */
     if (argc < 4) { fprintf(stderr, "usage: %s CHROME_HOST CHROME_PORT SERVER_URL\n", argv[0]); return 2; }
@@ -59,9 +67,9 @@ int main(int argc, char **argv) {
     ok("the count is the timeline's, not the group's", cdp_wait_bool(c,
         "document.getElementById('count').textContent==='4 items'", 3000) == 0);
     cdp_eval_bool(c, "(function(){" DUEROW ".querySelector('.actbtn').click();return true})()", &(int){0});
-    ok("its menu offers Done and Later above edit", cdp_wait_bool(c,
+    ok("its menu offers Done and Later above edit tags", cdp_wait_bool(c,
         "(function(){var b=[].slice.call(" DUEROW ".querySelectorAll('.actmenu .actbtn')).map(function(x){return x.textContent});"
-        "return b.indexOf('Done')>=0&&b.indexOf('Later')===b.indexOf('Done')+1&&b.indexOf('edit')===b.indexOf('Later')+1})()", 3000) == 0);
+        "return b.indexOf('Done')>=0&&b.indexOf('Later')===b.indexOf('Done')+1&&b.indexOf('edit tags')===b.indexOf('Later')+1})()", 3000) == 0);
     /* a row with no due key offers neither */
     ok("a row without a due key offers neither", truthy(c,
         "(function(){var r=[].slice.call(document.querySelectorAll('#out .hit')).filter(function(r){return r.innerText.indexOf('tank-later')>=0})[0];"
@@ -153,7 +161,7 @@ int main(int argc, char **argv) {
     cdp_eval_bool(c, "(function(){document.getElementById('q').value='';return true})()", &(int){0});   /* a save fills the search box */
     /* Edit: the day becomes a chip through the typed token's path, taking the
      * text left in the field with it; a second day replaces the chip */
-    cdp_eval_bool(c, "(function(){openEdit(2,'https://example.org/canal');return true})()", &(int){0});
+    cdp_eval_bool(c, "(function(){openEdit(2);return true})()", &(int){0});
     cdp_wait_bool(c, "document.getElementById('edchips').children.length===2", 5000);
 #define EDCHIPS "[].map.call(document.getElementById('edchips').children,function(x){return x.firstChild.textContent}).join(' ')"
     cdp_eval_bool(c, "(function(){window.__c=" EDCHIPS ";document.getElementById('edtag').value='pending';return true})()", &(int){0});
@@ -336,11 +344,9 @@ int main(int argc, char **argv) {
      * "-KEY" delta by hand -- and prompt() is silently disabled in an installed
      * PWA, so on the app page it did nothing at all. Drive the real thing:
      * open it, drop a key, add a key, save, and assert the DELTA landed. */
-    cdp_eval_bool(c, "(function(){openEdit(2,'https://example.org/canal');return true})()", &(int){0});
+    cdp_eval_bool(c, "(function(){openEdit(2);return true})()", &(int){0});
     ok("edit sheet opens", cdp_wait_bool(c,
         "!document.getElementById('editsheet').hidden", 5000) == 0);
-    ok("it prefills the value", cdp_wait_bool(c,
-        "document.getElementById('edval').value==='https://example.org/canal'", 3000) == 0);
     /* the record's CURRENT keys as chips -- not a blank box to retype */
     ok("it shows the current keys as chips", cdp_wait_bool(c,
         "document.getElementById('edchips').children.length===2", 3000) == 0);
@@ -384,13 +390,24 @@ int main(int argc, char **argv) {
                      &(int){0}) == 0 &&
        cdp_wait_bool(c, "window.__k!==null&&window.__k.indexOf('example.org/canal')>=0", 5000) == 0);
 
-    /* the other half of the sheet: editing the VALUE in place (/api/setvalue),
-     * which keeps the record's id and its timeline slot */
-    cdp_eval_bool(c, "(function(){openEdit(2,'https://example.org/canal');return true})()", &(int){0});
-    ok("edit sheet reopens", cdp_wait_bool(c,
-        "!document.getElementById('editsheet').hidden", 5000) == 0);
-    cdp_eval_bool(c, "(function(){document.getElementById('edval').value='https://example.org/canal-EDITED';"
-                     "document.getElementById('edsave').click();return true})()", &(int){0});
+    /* Edit text: the row's text becomes the editor in the same place, and the
+     * save (/api/setvalue) keeps the record's id and its timeline slot */
+    RUN("setView('timeline')");
+#define VALOF(v) "[].filter.call(document.querySelectorAll('#out .val'),function(w){return w.val==='" v "'})[0]"
+    cdp_wait_bool(c, "!!" VALOF("https://example.org/canal"), 5000);
+    RUN(PRESS(VALOF("https://example.org/canal") ".parentNode", "edit text"));
+    ok("edit text opens an editor in the row, on its text", cdp_wait_bool(c,
+        "!!" EDTA "&&" EDTA ".value==='https://example.org/canal'&&document.activeElement===" EDTA, 5000) == 0);
+    ok("with no sheet over the list", truthy(c, EL("editsheet") ".hidden"));
+    ok("the row's menu and the Add button step aside", truthy(c,
+        "getComputedStyle(" EDROW ".querySelector('.act')).display==='none'&&getComputedStyle(" EL("addbtn") ").display==='none'"));
+    RUN(PRESS(EDROW, "Cancel"));
+    ok("Cancel puts the text back", truthy(c, "!" EDTA "&&!!" VALOF("https://example.org/canal")));
+    RUN("window.__same=" VALOF("https://example.org/canal") ".parentNode;" PRESS("window.__same", "edit text"));
+    cdp_wait_bool(c, "!!" EDTA, 3000);
+    RUN(EDTA ".value='https://example.org/canal-EDITED';" PRESS(EDROW, "Save"));
+    ok("Save shows the new text in the same row", cdp_wait_bool(c,
+        "!" EDTA "&&window.__same.isConnected&&window.__same.innerText.indexOf('canal-EDITED')>=0", 5000) == 0);
     ok("the edited value replaced the old one",
        cdp_eval_bool(c, "(function(){window.__k=null;fetch('/api/get?keys=venice')"
                         ".then(function(r){return r.text()}).then(function(t){window.__k=t});return true})()",
@@ -452,46 +469,46 @@ int main(int argc, char **argv) {
      * the blobs/ path -- /api/doc supplies the body, since the row's preview
      * is bounded), newlines survive the save, and the same record shows the
      * new text after. */
-    ok("edit opens on the note's decoded text", cdp_eval_bool(c,
-        "(function(){var h=document.querySelectorAll('.hit');"
-        "for(var i=0;i<h.length;i++){if(h[i].innerText.indexOf('line two')>=0){"
-        "var bs=h[i].querySelectorAll('button');"
-        "for(var j=0;j<bs.length;j++)if(bs[j].textContent==='edit'){bs[j].click();return true}}}"
-        "return false})()", &(int){0}) == 0 &&
-        cdp_wait_bool(c,
-        "!document.getElementById('editsheet').hidden"
-        "&&document.getElementById('edval').value==='line one\\nline two\\nline three'",
-        5000) == 0);
-    cdp_eval_bool(c, "(function(){document.getElementById('edval').value="
-                     "'line one\\nline 2 EDITED\\nline three\\nline four';"
-                     "edSave();return true})()", &(int){0});
+    RUN(PRESS(ROWOF("line two"), "edit text"));
+    ok("edit text opens on the note's decoded text", cdp_wait_bool(c,
+        "!!" EDTA "&&" EDTA ".value==='line one\\nline two\\nline three'", 5000) == 0);
+    RUN(EDTA ".value='line one\\nline 2 EDITED\\nline three\\nline four';" PRESS(EDROW, "Save"));
     ok("the edited note renders its new lines", cdp_wait_bool(c,
-        "document.getElementById('out').innerText.indexOf('line 2 EDITED')>=0"
+        "!" EDTA "&&document.getElementById('out').innerText.indexOf('line 2 EDITED')>=0"
         "&&document.getElementById('out').innerText.indexOf('line four')>=0", 5000) == 0);
     ok("still as text, not base64", cdp_wait_bool(c,
         "document.getElementById('out').innerText.indexOf('aisdoc:')<0", 3000) == 0);
-    /* The Edit sheet refuses as the Add sheet does: a tag over 255 bytes in
-     * the same sentence, before anything is sent, with the sheet kept open;
-     * and a server refusal (an empty text) shows the server's sentence. */
-    cdp_eval_bool(c, "(function(){window.__alert=null;window.alert=function(m){window.__alert=m};"
-                     "var h=document.querySelectorAll('.hit');"
-                     "for(var i=0;i<h.length;i++){if(h[i].innerText.indexOf('line 2 EDITED')>=0){"
-                     "var bs=h[i].querySelectorAll('button');"
-                     "for(var j=0;j<bs.length;j++)if(bs[j].textContent==='edit'){bs[j].click();return true}}}"
-                     "return false})()", &(int){0});
+    /* Another way out than Cancel asks first when the text differs, and a
+     * refresh of the view on screen waits for the editor. */
+    RUN("window.__cf=0;window.confirm=function(m){window.__cf=m;return false};" PRESS(ROWOF("line 2 EDITED"), "edit text"));
+    cdp_wait_bool(c, "!!" EDTA, 5000);
+    RUN(EDTA ".value+='!';setView(view)");
+    ok("a refresh leaves an edited note alone, unasked", truthy(c, "!!" EDTA "&&window.__cf===0"));
+    RUN("setView('tags')");
+    ok("leaving the view asks, and No stays", truthy(c, "window.__cf==='Discard your changes?'&&!!" EDTA "&&view==='timeline'"));
+    cdp_key(c, "Escape");
+    ok("Escape keeps an edited note", truthy(c, "!!" EDTA));
+    /* a server refusal shows the server's sentence and keeps the editor */
+    RUN("window.__alert=null;window.alert=function(m){window.__alert=m};edOpen.old='not-the-old-value';" PRESS(EDROW, "Save"));
+    ok("a refused text edit shows the server's sentence", cdp_wait_bool(c,
+        "window.__alert==='Couldn\\'t update the text.'", 5000) == 0);
+    ok("and keeps the editor open with the text", truthy(c, "!!" EDTA "&&/line four!$/.test(" EDTA ".value)&&!" EDTA ".readOnly"));
+    RUN(EDTA ".value='  ';window.__alert=null;" PRESS(EDROW, "Save"));
+    ok("a blank text is refused", truthy(c, "window.__alert==='Type something first.'&&!!" EDTA));
+    RUN(EDTA ".value=edOpen.orig+'!';window.confirm=function(){return true};setView('tags')");
+    ok("Yes discards and goes", cdp_wait_bool(c, "view==='tags'&&!" EDTA, 3000) == 0);
+    RUN("setView('timeline')");
+    ok("and the note kept its text", cdp_wait_bool(c,
+        "!!" ROWOF("line 2 EDITED") "&&" ROWOF("line 2 EDITED") ".innerText.indexOf('four!')<0", 5000) == 0);
+    /* The Edit tags sheet refuses as the Add sheet does: a tag over 255 bytes in
+     * the same sentence, before anything is sent, with the sheet kept open. */
+    RUN("window.__alert=null;" PRESS(ROWOF("line 2 EDITED"), "edit tags"));
     cdp_wait_bool(c, "!document.getElementById('editsheet').hidden", 5000);
     cdp_eval_bool(c, "(function(){document.getElementById('edtag').value=new Array(131).join('\u0436');"
                      "edSave();return true})()", &(int){0});
     ok("an over-long tag in Edit is refused, in those words", cdp_wait_bool(c,
         "window.__alert==='One of your tags is too long (max 255 letters, fewer in other alphabets).'", 3000) == 0);
     ok("and the Edit sheet stays open", cdp_wait_bool(c,
-        "!document.getElementById('editsheet').hidden", 3000) == 0);
-    cdp_eval_bool(c, "(function(){edTags.pop();edChips();window.__alert=null;"
-                     "edOldVal='not-the-old-value';document.getElementById('edval').value='line one\\nline 2 EDITED\\nline three\\nline four\\nline five';"
-                     "edSave();return true})()", &(int){0});
-    ok("a refused text edit shows the server's sentence", cdp_wait_bool(c,
-        "window.__alert==='Couldn\\'t update the text.'", 5000) == 0);
-    ok("and keeps the Edit sheet open", cdp_wait_bool(c,
         "!document.getElementById('editsheet').hidden", 3000) == 0);
     cdp_eval_bool(c, "(function(){document.getElementById('editsheet').hidden=true;return true})()", &(int){0});
     ok("and it is still ONE record",
@@ -506,7 +523,7 @@ int main(int argc, char **argv) {
      * server-side, so if the crypto module is not built there is nothing to
      * drive -- say so rather than fail a build that never had the feature. */
     cdp_eval_bool(c, "(function(){window.__e=null;fetch('/api/put?keys=wifi&enc=1',"
-                     "{method:'POST',body:'pw123\\nwifi-Staff-2026'})"
+                     "{method:'POST',body:'pw123\\nwifi-Staff-2026\\nguest-Lobby-7'})"
                      ".then(function(r){return r.text()}).then(function(t){window.__e=t});return true})()",
                   &(int){0});
     cdp_wait_bool(c, "window.__e!==null", 5000);
@@ -543,6 +560,8 @@ int main(int argc, char **argv) {
             "return false})()", &(int){0}) == 0 &&
             cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('wifi-Staff-2026')>=0",
                           5000) == 0);
+        ok("a multi-line secret keeps its line breaks", truthy(c,
+            "document.getElementById('out').innerText.indexOf('wifi-Staff-2026\\nguest-Lobby-7')>=0"));
         /* and offers to copy what was revealed -- the ciphertext row has no copy */
         ok("the revealed value can be copied", cdp_wait_bool(c,
             "document.getElementById('out').innerText.indexOf('copy')>=0", 3000) == 0);
@@ -553,10 +572,83 @@ int main(int argc, char **argv) {
         ok("the unlocked row keeps its menu", truthy(c,
             "(function(){var h=" SECROW ";return !!h&&h.querySelectorAll('.act').length===1&&!!h.querySelector('.meta')"
             "&&h.querySelector('.act').textContent.indexOf('edit')>=0&&h.querySelector('.act').textContent.indexOf('delete')>=0})()"));
+        /* unlocked, its row menu is an ordinary note's; locked, it has neither
+         * copy nor edit text */
+#define MENU(row) "(function(r){var m=r.querySelector('.act .actbtn'),b=r.querySelector('.actmenu');b.hidden=true;m.click();" \
+                  "var s=[].filter.call(b.children,function(x){return x.style.display!=='none'}).map(function(x){return x.textContent}).join();m.click();return s})(" row ")"
+        ok("an unlocked note's menu is an ordinary note's", truthy(c,
+            MENU(SECROW) "===" MENU(ROWOF("line 2 EDITED")) "&&/^copy,edit text,edit tags,/.test(" MENU(SECROW) ")"));
+        RUN("editVal(" SECROW ".querySelector('.val'))");
+        ok("and its edit text opens the unlocked text", cdp_wait_bool(c, "!!" EDTA "&&" EDTA ".value==='wifi-Staff-2026\\nguest-Lobby-7'", 3000) == 0);
+        RUN(PRESS(EDROW, "Cancel"));
+        /* editing it: the text it was opened to, in the same place, saved under
+         * the same password with no second prompt */
+        RUN(PRESS(SECROW, "edit text"));
+        ok("an unlocked note opens in the editor, lines kept", cdp_wait_bool(c,
+            "!!" EDTA "&&" EDTA ".value==='wifi-Staff-2026\\nguest-Lobby-7'", 3000) == 0);
+        RUN(PRESS(EDROW, "Cancel"));
+        ok("Cancel leaves it unlocked as it was", truthy(c, "!" EDTA "&&" SECROW ".innerText.indexOf('wifi-Staff-2026\\nguest-Lobby-7')>=0"));
+        RUN("window.__old=" SECROW ".querySelector('.val').val;" PRESS(SECROW, "edit text"));
+        cdp_wait_bool(c, "!!" EDTA, 3000);
+        RUN(EDTA ".value='wifi-Staff-2026\\nguest-Lobby-8';" PRESS(EDROW, "Save"));
+        ok("Save shows the new text, still unlocked", cdp_wait_bool(c,
+            "!" EDTA "&&!!" SECROW "&&" SECROW ".innerText.indexOf('wifi-Staff-2026\\nguest-Lobby-8')>=0", 9000) == 0);
+        RUN("window.__k=null;fetch('/api/get?keys=wifi').then(function(r){return r.text()}).then(function(t){window.__k=t.trim()})");
+        ok("the store holds one new locked value, never the text", cdp_wait_bool(c,
+            "window.__k!==null&&/^\\d+\\|aisc:[^\\n]+$/.test(window.__k)&&window.__k.indexOf(window.__old)<0", 5000) == 0);
+        RUN("window.__k=null;fetch('/api/reveal',{method:'POST',body:'pw123\\n'+" SECROW ".querySelector('.val').val}).then(function(r){return r.text()}).then(function(t){window.__k=t})");
+        ok("and the same password opens it", cdp_wait_bool(c, "window.__k==='wifi-Staff-2026\\nguest-Lobby-8'", 9000) == 0);
+        /* when it locks (GUI.md). The clocks are moved, never waited for;
+         * HIDE stands in for a tab going to the background. */
+#define SVAL "document.querySelector('.hit[data-id=\"'+window.__sid+'\"] .val')"
+#define SOPEN "(!!opW&&" SVAL ".innerText.indexOf('guest-Lobby-8')>=0)"
+#define SLOCKED "(opW===null&&!" SVAL ".open&&" SVAL ".innerText.indexOf('guest-Lobby')<0&&" SVAL ".innerText.indexOf('Unlock')>=0)"
+#define UNLOCK "[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Unlock'})[0].click();" \
+               SVAL ".querySelector('input').value='pw123';[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Show'})[0].click()"
+#define HIDE(on) "Object.defineProperty(document,'hidden',{value:" on ",configurable:true});document.dispatchEvent(new Event('visibilitychange'))"
+        RUN("window.__sid=opW.parentNode.dataset.id;opT=Date.now()-299000;opTick()");
+        ok("untouched under 5 minutes it stays open", truthy(c, SOPEN));
+        RUN("opT=Date.now()-300000;opTick()");
+        ok("from 5 minutes it is locked, text and password gone", truthy(c, SLOCKED));
+        RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
+        RUN(HIDE("true") ";opHid-=119000;" HIDE("false"));
+        ok("back from another tab under 2 minutes it is open", truthy(c, SOPEN));
+        RUN(HIDE("true") ";opHid-=120000;" HIDE("false"));
+        ok("from 2 minutes it is locked", truthy(c, SLOCKED));
+        /* unsaved changes: hidden, not lost, and no password held */
+        RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
+        RUN("editVal(" SVAL ")"); cdp_wait_bool(c, "!!" EDTA, 3000);
+        ok("a locked note's editor has no spelling check", truthy(c, EDTA ".spellcheck===false"));
+        RUN(EDTA ".value='guest-Lobby-8 DRAFT';opT=Date.now()-300000;opTick()");
+        ok("a time limit hides unsaved changes and says they are kept", truthy(c,
+            SLOCKED "&&" SVAL ".innerText.indexOf('locked, unsaved changes kept')>=0&&edOpen.pp===null&&edOpen.t===null&&!" EDTA));
+        RUN("setView('timeline')");
+        ok("a refresh of the view waits for them", truthy(c, "edOpen.stale===true&&" SLOCKED));
+        RUN("edOpen.stale=false;window.__q=null;window.confirm=function(m){window.__q=m;return false};setView('tags')");
+        ok("another view asks before it drops them", truthy(c, "window.__q==='Discard your changes?'&&view!=='tags'&&edOpen.hid===true"));
+        RUN(UNLOCK);
+        ok("Unlock puts the editor back with them", cdp_wait_bool(c, "!!" EDTA "&&" EDTA ".value==='guest-Lobby-8 DRAFT'&&edOpen.pp==='pw123'", 9000) == 0);
+        RUN(PRESS(EDROW, "Cancel"));
+        ok("and Cancel returns to the stored text", truthy(c, SOPEN "&&" SVAL ".innerText.indexOf('DRAFT')<0"));
+        /* leaving it */
+        RUN("editVal(" ROWOF("line 2 EDITED") ".querySelector('.val'))");
+        ok("editing another note locks it", cdp_wait_bool(c, "!!" EDTA "&&" SLOCKED, 3000) == 0);
+        RUN(PRESS(EDROW, "Cancel"));
+        RUN(UNLOCK ";[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='cancel'})[0].click();"
+            "window.__k=null;fetch('/api/reveal',{method:'POST',body:'pw123\\n'+" SVAL ".val}).then(function(){setTimeout(function(){window.__k=1},300)})");
+        ok("cancel while Unlock is working leaves it locked", cdp_wait_bool(c, "window.__k===1", 9000) == 0 && truthy(c, SLOCKED));
+        RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
+        RUN("delRec(window.__sid)");
+        ok("deleting it locks it at once", truthy(c, SLOCKED));
+        RUN("document.getElementById('toastundo').click()");
+        RUN(UNLOCK); ok("Undo returns it, locked, and it opens again", cdp_wait_bool(c, SOPEN, 9000) == 0);
+        RUN("window.__w=opW");
         cdp_eval_bool(c, "(function(){setView('timeline');return true})()", &(int){0});
+        ok("another view locks it at once", truthy(c, "opW===null&&!window.__w.open"));
         cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('Unlock')>=0", 3000);
         cdp_eval_bool(c, "(function(){var b=[].slice.call(document.querySelectorAll('#out .hit button')).filter(function(b){return b.textContent==='Unlock'})[0];b.click();"
                          "var x=[].slice.call(document.querySelectorAll('#out .hit button')).filter(function(b){return b.textContent==='cancel'})[0];x.click();return true})()", &(int){0});
+        ok("a locked note's menu has neither copy nor edit text", truthy(c, "/^edit tags,/.test(" MENU(ROWOF("locked")) ")"));
         ok("Unlock then cancel leaves one lock and one menu", cdp_wait_bool(c,
             "(function(){var h=[].slice.call(document.querySelectorAll('#out .hit')).filter(function(r){return r.innerText.indexOf('locked')>=0})[0];"
             "return !!h&&h.querySelectorAll('.act').length===1&&(h.innerText.match(/locked/g)||[]).length===1})()", 3000) == 0);
@@ -829,12 +921,12 @@ int main(int argc, char **argv) {
     cdp_key(c, "Escape");
     ok("so does Escape", cdp_wait_bool(c, "document.getElementById('sheet').hidden===true", 3000) == 0);
     /* the Edit sheet follows the same rule */
-    cdp_eval_bool(c, "(function(){openEdit(2,'https://example.org/canal-EDITED');return true})()", &(int){0});
+    cdp_eval_bool(c, "(function(){openEdit(2);return true})()", &(int){0});
     ok("the Edit sheet is open", cdp_wait_bool(c, "document.getElementById('editsheet').hidden===false&&edTags.length>0", 3000) == 0);
-    cdp_eval_bool(c, "(function(){document.getElementById('edval').value+='x';return true})()", &(int){0});
+    cdp_eval_bool(c, "(function(){document.getElementById('edtag').value='x';return true})()", &(int){0});
     cdp_key(c, "Escape");
-    ok("Escape keeps an edited record", cdp_wait_bool(c, "document.getElementById('editsheet').hidden===false", 500) == 0);
-    cdp_eval_bool(c, "(function(){var e=document.getElementById('edval');e.value=e.value.slice(0,-1);return true})()", &(int){0});
+    ok("Escape keeps an edited tag list", cdp_wait_bool(c, "document.getElementById('editsheet').hidden===false", 500) == 0);
+    cdp_eval_bool(c, "(function(){document.getElementById('edtag').value='';return true})()", &(int){0});
     cdp_key(c, "Escape");
     ok("and closes an unedited one", cdp_wait_bool(c, "document.getElementById('editsheet').hidden===true", 3000) == 0);
 
@@ -1079,8 +1171,6 @@ int main(int argc, char **argv) {
      * loads at once (100), 7 of them carry a second tag, and the page asks in
      * requests of gdPage ids, lowered here so that both loops run three times.
      * setTimeout is wrapped to read the Undo window without waiting it out. */
-#define RUN(js) cdp_eval_bool(c, "(function(){" js ";return true})()", &(int){0})
-#define EL(id) "document.getElementById('" id "')"
 #define ASK(keys) RUN("window.__k=null;fetch('/api/get?keys=" keys "').then(function(r){return r.text()}).then(function(t){window.__k=t})")
 #define GONE(keys) RUN("window.__k=null;(function p(){fetch('/api/get?keys=" keys "').then(function(r){return r.text()})" \
                        ".then(function(t){if(t.trim()==='')window.__k='gone';else window.__st0.call(window,p,100)})})()")

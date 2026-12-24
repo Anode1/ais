@@ -90,6 +90,14 @@ long ais_put_value(ais *a, const char *keys, const char *value);
 int  ais_set_value_text(ais *a, long id, const char *old_value, const char *text,
                         char *newval, size_t nvsz);
 
+/* ais_set_value_text for a LOCKED value: OLD_VALUE is the stored inline "aisc:"
+ * marker, PASSPHRASE must open it, and TEXT is sealed under the same
+ * PASSPHRASE. NEWVAL gets the new marker. Codes as above, plus -5 when
+ * PASSPHRASE does not open OLD_VALUE; -1 also for a blank TEXT, one over
+ * AIS_SECRET_INLINE_MAX, and a build without crypto. */
+int  ais_set_value_locked(ais *a, long id, const char *old_value, const char *text,
+                          const char *passphrase, char *newval, size_t nvsz);
+
 /* Is S[0..len) storable-as-text for an EDITOR: no NUL, valid UTF-8. A document
  * failing this (binary import, another encoding) must not be offered for text
  * editing -- a browser or UTF-16 string layer would substitute replacement

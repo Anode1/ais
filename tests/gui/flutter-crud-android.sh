@@ -1,6 +1,6 @@
 #!/bin/sh
 # flutter-crud-android.sh -- the everyday loop, driven through the REAL app on a
-# device: ADD a record, CHANGE its tags, DELETE it, then a record under an
+# device: ADD a record, CHANGE its tags and its text, DELETE it, then a record under an
 # elapsed due key: the DUE group heads Recent and Done clears it. Each step is
 # asserted against the app's own index rather than against the screen, except
 # the Due group itself, which only the screen can show.
@@ -15,7 +15,7 @@
 # fields), never by fixed screen coordinates, so a layout change cannot silently
 # stop this from asserting anything.
 #
-# DESTRUCTIVE ONLY OF ITS OWN RECORDS: it adds two records with unique markers,
+# DESTRUCTIVE ONLY OF ITS OWN RECORDS: it adds three records with unique markers,
 # edits, clears and deletes those, and touches nothing else on the device.
 # AIS_DUE_SHOT=PATH keeps a screenshot with the Due group on screen.
 #
@@ -38,7 +38,9 @@ command -v flutter >/dev/null 2>&1 || { echo "  SKIP no flutter SDK"; exit 77; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/ais_crud.XXXXXX")
 booted_here=""
 cleanup() {
-    [ -n "$booted_here" ] && kill "$booted_here" 2>/dev/null
+    # killing an emulator is a power cut: sync first, or the index's last lines
+    # come back as zeros and the next run fails on them
+    [ -n "$booted_here" ] && { "$ADB" shell sync; kill "$booted_here"; } 2>/dev/null
     rm -rf "$work"
     return 0
 }
@@ -239,6 +241,25 @@ store | grep "$MARK" | grep -q "$TAG2" && ok "update: the new tag is on the reco
 store | grep "$MARK" | grep -q "$TAG1" && ok "update: and the old tag survived it" \
                                        || bad "update: the old tag was lost"
 
+# --- UPDATE (text) -----------------------------------------------------------
+# The row opens Details, the pencil turns the text into a field in the same
+# place, and Save puts the page back to reading the new text.
+tap_text "content-desc=\"$MARK" 5 || { echo "  FAIL the row did not open"; exit 1; }
+sleep 2
+tap_text 'content-desc="Edit text"' 5 || { echo "  FAIL no 'Edit text' on Details"; exit 1; }
+sleep 2
+type_into 1 "edited" || { echo "  FAIL could not type into the editor"; exit 1; }
+[ -z "${AIS_EDIT_SHOT:-}" ] || "$ADB" exec-out screencap -p > "$AIS_EDIT_SHOT" 2>/dev/null || true
+tap_text 'content-desc="Save"' 5 || { echo "  FAIL no Save in the editor"; exit 1; }
+sleep 3
+store | grep -q "${MARK}edited" && ok "edit: the new text is in the index" \
+                                || bad "edit: the text did not change"
+xml=$(ui_dump)
+printf '%s' "$xml" | grep -qF 'content-desc="Details' && printf '%s' "$xml" | grep -qF "${MARK}edited" \
+    && ok "edit: and Details reads it back in place" || bad "edit: Details does not show the new text"
+"$ADB" shell input keyevent KEYCODE_BACK >/dev/null 2>&1
+sleep 2
+
 # --- DELETE ------------------------------------------------------------------
 # Press Delete and then LEAVE, inside the Undo window. The engine must have been
 # told by the time the app is out of the foreground: a delete that waited for
@@ -261,6 +282,54 @@ tomb_after=$(tomb | grep -c . || true)
 sleep 10
 ui_dump | grep -q "$MARK" && bad "delete: the record is back after a restart" \
                           || ok "delete: and it is still gone after a restart"
+
+# --- LOCKED ------------------------------------------------------------------
+# A locked note, unlocked and edited on Details: Save locks it again, and while
+# it is open the window refuses screenshots. AIS_ANDROID_AWAY=1 also leaves the
+# app for the two minutes that lock it (GUI.md).
+LTAG="locktag$$"
+secure() { "$ADB" shell dumpsys window windows 2>/dev/null | tr -d '\r' |
+           awk -v p="$PKG/" '/Window #/ { w = index($0, p) } w && /fl=/ { print }' | grep -q SECURE; }
+secret() { tap_field "$1" || return 1; sleep 2; "$ADB" shell input text pw77 >/dev/null 2>&1; sleep 1; }
+unlock() { tap_text 'content-desc="Unlock"' 5 && sleep 2 && secret 1 && "$ADB" shell input keyevent KEYCODE_ENTER && sleep 5; }
+tap_text 'Add something' 3 || tap_text 'Add' 5 || { echo "  FAIL no Add control for the locked note"; exit 1; }
+sleep 3
+type_into 1 "LOCKED-$$" || { echo "  FAIL could not type the locked note"; exit 1; }
+type_into 2 "$LTAG" || { echo "  FAIL could not type its tag"; exit 1; }
+tap_text 'Lock with a password' 5 || { echo "  FAIL no lock switch"; exit 1; }
+sleep 2
+secret 3 && secret 4 || { echo "  FAIL no password fields"; exit 1; }
+tap_text 'content-desc="Save"' 5 || { echo "  FAIL no Save for the locked note"; exit 1; }
+sleep 6
+old=$(store | grep "$LTAG" || true)
+case $old in *aisc:*) ok "locked: the note is stored locked" ;; *) bad "locked: the note is not stored locked" ;; esac
+tap_text "$LTAG" 5 && sleep 2 && unlock || { echo "  FAIL could not unlock"; exit 1; }
+ui_dump | grep -qF "LOCKED-$$" && ok "locked: Unlock shows it on Details" || bad "locked: Unlock did not show it"
+secure && ok "locked: open, the window is private" || bad "locked: open, the window is not private"
+tap_text 'content-desc="Edit text"' 5 || { echo "  FAIL no Edit text on the unlocked note"; exit 1; }
+sleep 2
+type_into 1 "edited" || { echo "  FAIL could not type into the locked note"; exit 1; }
+if [ -n "${AIS_ANDROID_AWAY:-}" ]; then
+    "$ADB" shell input keyevent KEYCODE_HOME >/dev/null 2>&1; sleep 20
+    "$ADB" shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3
+    ui_dump | grep -qF "LOCKED-$$" && ok "locked: 20 s in another app leaves it open" || bad "locked: 20 s in another app locked it"
+    "$ADB" shell input keyevent KEYCODE_HOME >/dev/null 2>&1; sleep 122
+    "$ADB" shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3
+    xml=$(ui_dump)
+    printf '%s' "$xml" | grep -qF 'unsaved changes kept' && ! printf '%s' "$xml" | grep -qF "LOCKED-$$" \
+        && ok "locked: 2 minutes away hide it, with its changes" || bad "locked: 2 minutes away did not lock it"
+    secure && bad "locked: the window stayed private" || ok "locked: and the window is ordinary again"
+    unlock || { echo "  FAIL could not unlock the kept changes"; exit 1; }
+fi
+tap_text 'content-desc="Save"' 5 || { echo "  FAIL no Save in the locked editor"; exit 1; }
+sleep 6
+new=$(store | grep "$LTAG" | tail -1)
+case $new in *aisc:*) [ "$new" != "$old" ] ;; *) false ;; esac \
+    && ok "locked: Save stored it locked again" || bad "locked: Save did not store it locked"
+ui_dump | grep -qF "LOCKED-${$}edited" && ok "locked: and Details reads the new text" || bad "locked: Details does not show the new text"
+store | grep -qF "LOCKED-$$" && bad "locked: its text is in the store" || ok "locked: its text never reached the store"
+tap_text 'content-desc="More"' 5 && sleep 2 && tap_text 'Delete' 5 || { echo "  FAIL could not delete the locked note"; exit 1; }
+sleep 9
 
 # --- DUE ---------------------------------------------------------------------
 # A record under an elapsed due key heads Recent as the "Due" group (GUI.md),

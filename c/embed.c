@@ -150,6 +150,14 @@ int ais_embed_set_value_text(void *handle, long id, const char *old_value,
                               newval, nvsz > 0 ? (size_t)nvsz : 0);
 }
 
+int ais_embed_set_value_locked(void *handle, long id, const char *old_value,
+                               const char *text, const char *passphrase,
+                               char *newval, int nvsz)
+{
+    return ais_set_value_locked((ais *)handle, id, old_value, text, passphrase,
+                                newval, nvsz > 0 ? (size_t)nvsz : 0);
+}
+
 char *ais_embed_doc_read(void *handle, const char *value)
 {
     char *body;
@@ -416,6 +424,8 @@ char *ais_embed_display(void *handle, const char *value)
 
 void ais_embed_free(char *buf)
 {
+    if (buf != NULL)
+        secret_wipe(buf, strlen(buf));     /* it may be a revealed secret */
     free(buf);
 }
 

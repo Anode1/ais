@@ -3530,6 +3530,40 @@ static void test_embed_encrypted(void)
     CHECK(clear == NULL, "embed-crypt: wrong passphrase reveals nothing");
     ais_embed_free(clear);
 
+    /* editing a locked note: the same record, still locked, under the same password */
+    {
+        char now[AIS_LINE_MAX], *big;
+        int rc = ais_embed_set_value_locked(h, id, marker, "hunter3\nline two", "nope",
+                                            now, sizeof now);
+        CHECK(rc == -5 && now[0] == '\0', "embed-crypt: edit under a wrong passphrase is refused");
+        CHECK(ais_embed_set_value_locked(h, id, marker, " \n", "correct horse", NULL, 0) == -1,
+              "embed-crypt: edit to a blank text is refused");
+        CHECK(ais_embed_set_value_locked(h, id, "plain", "x", "correct horse", NULL, 0) == -5,
+              "embed-crypt: a value that is not locked is refused");
+        big = calloc(1, AIS_SECRET_INLINE_MAX + 2);
+        if (big != NULL)
+            memset(big, 'x', AIS_SECRET_INLINE_MAX + 1);
+        CHECK(big != NULL && ais_embed_set_value_locked(h, id, marker, big, "correct horse", NULL, 0) == -1,
+              "embed-crypt: edit past the inline limit is refused");
+        free(big);
+        r = ais_embed_recall(h, "gmail", 0);
+        CHECK(r != NULL && strstr(r, marker) != NULL, "embed-crypt: a refused edit changes nothing");
+        ais_embed_free(r);
+
+        rc = ais_embed_set_value_locked(h, id, marker, "hunter3\nline two", "correct horse",
+                                        now, sizeof now);
+        CHECK(rc == 0 && strncmp(now, "aisc:", 5) == 0 && strcmp(now, marker) != 0,
+              "embed-crypt: edit returns the new marker");
+        r = ais_embed_recall(h, "gmail", 0);
+        CHECK(r != NULL && atol(r) == id && strstr(r, now) != NULL && strstr(r, marker) == NULL &&
+              strstr(r, "hunter3") == NULL, "embed-crypt: same record, the old marker gone, no cleartext");
+        ais_embed_free(r);
+        clear = ais_embed_reveal(now, "correct horse");
+        CHECK(clear != NULL && strcmp(clear, "hunter3\nline two") == 0,
+              "embed-crypt: the edited secret opens with the same passphrase, lines kept");
+        ais_embed_free(clear);
+    }
+
     ais_embed_close(h);
     scratch_rm(dir);
 }
