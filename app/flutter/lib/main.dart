@@ -1669,7 +1669,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     if (_dir.isEmpty) return '';
     try {
       final f = File('${_dir}_project');
-      return f.existsSync() ? f.readAsStringSync().trim() : '';
+      return f.existsSync() ? foldKey(f.readAsStringSync().trim()) : '';
     } catch (_) {
       return '';
     }
@@ -1751,11 +1751,12 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     if (_project.isEmpty || keys.isEmpty) return keys;
     return keys
         .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty && t != _project)
+        .where((t) => t.isNotEmpty && foldKey(t) != _project)
         .join(' ');
   }
 
-  bool _filedUnderKeys(String keys, String tag) => (' $keys ').contains(' $tag ');
+  bool _filedUnderKeys(String keys, String tag) =>
+      ' ${foldKey(keys)} '.contains(' $tag ');
   bool _filedUnder(int id, String tag) => _filedUnderKeys(_keysFor(id), tag);
 
   String get _searchHint => _project.isEmpty
@@ -3515,11 +3516,11 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     _tagFilter = null;
   }
 
-  // The loaded row of another tag named as TYPED (ASCII case aside), if any.
+  // The loaded row of another tag named as TYPED (case aside), if any.
   TagRow? _tagNamed(String typed, {required String not}) {
-    final f = asciiLower(typed);
+    final f = foldKey(typed);
     for (final t in _tagsAll) {
-      if (t.key != not && asciiLower(t.key) == f) return t;
+      if (t.key != not && foldKey(t.key) == f) return t;
     }
     return null;
   }
@@ -3533,20 +3534,21 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             old: old, existing: (typed) => _tagNamed(typed, not: old)));
     if (to == null || !mounted) return;
     final joins = _tagNamed(to, not: old) != null;
+    final key = foldKey(to);
     _deferGroup(_GroupOp(
       said: 'Renamed $old to $to',
       seconds: 5,
       hideTag: old,
-      showAs: joins ? null : to,
+      showAs: joins ? null : key,
       now: () => widget.renameHook?.call(old, to) ?? _ais?.renameTag(old, to) ?? -1,
       later: () async =>
           widget.renameHook?.call(old, to) ?? await _ais?.renameTagAsync(old, to) ?? -1,
       done: (n) {
         if (n < 0) return;
-        _retag(old, joins ? null : to);
+        _retag(old, joins ? null : key);
         if (old == _project) {
-          _project = to;
-          _storeProject(to);
+          _project = key;
+          _storeProject(key);
         }
       },
       problem: (n) => n < 0 ? "Couldn't rename that tag." : null,
@@ -4830,11 +4832,10 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   (String, List<TagRow>)? _tagFilter;
   String _tagsTyped = ''; // what was typed while ON the Tags view
   List<TagRow> _filteredTags(String text) {
-    final p = text.trim().toLowerCase();
+    final p = foldKey(text.trim());
     final cached = _tagFilter;
     if (cached != null && cached.$1 == p) return cached.$2;
-    final out =
-        _tagsAll.where((t) => t.key.toLowerCase().startsWith(p)).toList();
+    final out = _tagsAll.where((t) => t.key.startsWith(p)).toList();
     _tagFilter = (p, out);
     return out;
   }
@@ -5173,13 +5174,13 @@ class _TagSuggestRowState extends State<TagSuggestRow> {
   @override
   Widget build(BuildContext context) {
     final tok = TagSuggestRow._token(widget.controller.text);
-    final low = tok.toLowerCase();
+    final low = foldKey(tok);
     // A tag already typed in full has nothing left to complete.
     final tags = tok.isEmpty
         ? const <String>[]
         : _hits
             .where((t) =>
-                t != tok && (tok == _tok || t.toLowerCase().startsWith(low)))
+                t != tok && (tok == _tok || t.startsWith(low)))
             .take(TagSuggestRow._max)
             .toList();
     if (tags.isEmpty) return const SizedBox.shrink();
@@ -5276,7 +5277,8 @@ class _AddSheetState extends State<AddSheet> {
   String get _keysOut {
     final p = widget.project, t = _keysCtrl.text;
     if (p.isEmpty || _projOut) return t;
-    final has = t.replaceAll(',', ' ').split(RegExp(r'\s+')).contains(p);
+    final has =
+        foldKey(t).replaceAll(',', ' ').split(RegExp(r'\s+')).contains(p);
     return has ? t : '$p $t';
   }
 

@@ -520,6 +520,12 @@ int main(int argc, char **argv) {
        cdp_wait_bool(c, "window.__d2!==null&&window.__d2.split('\\n')"
                         ".filter(function(s){return s.length}).length===1", 5000) == 0);
 
+    /* the same sum over every letter as the engine's test (c/tests.c) */
+    ok("the page folds a tag's letters as the engine does", truthy(c,
+       "(function(){var s=0n;for(var i=0;i<0x3000;i++)"
+       "s=(s*31n+BigInt(foldKey(String.fromCharCode(i)).codePointAt(0)))&0xFFFFFFFFn;"
+       "return s===1221838772n})()"));
+
     /* ---- secrets -------------------------------------------------------
      * An encrypted record is opaque until a passphrase is given. Encryption is
      * server-side, so if the crypto module is not built there is nothing to
@@ -1115,12 +1121,14 @@ int main(int argc, char **argv) {
     ok("'Search all items' does", cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('proj-item-2')>=0", 5000) == 0);
     cdp_eval_bool(c, "(function(){openSheet();return true})()", &(int){0});
     ok("the chip is back on the next Add", cdp_wait_bool(c, "!document.getElementById('vkchip').hidden&&!vkOut", 3000) == 0);
-    cdp_eval_bool(c, "(function(){document.getElementById('v').value='proj-item-3';document.getElementById('vk').value='trip gamma';save();return true})()", &(int){0});
+    /* what the page sends: the server lists a doubled tag once */
+    RUN("window.__pf=window.fetch;window.__k='';window.fetch=function(u,o){var m=/\\/api\\/put\\?keys=([^&]*)/.exec(''+u);"
+        "if(m)window.__k=decodeURIComponent(m[1]);return window.__pf.call(window,u,o)}");
+    cdp_eval_bool(c, "(function(){document.getElementById('v').value='proj-item-3';document.getElementById('vk').value='Trip gamma';save();return true})()", &(int){0});
     ok("saved with the project typed by hand", cdp_wait_bool(c,
         "document.getElementById('sheet').hidden&&document.getElementById('out').innerText.indexOf('proj-item-3')>=0", 5000) == 0);
-    cdp_eval_bool(c, "(function(){var r=[].slice.call(document.querySelectorAll('#out .hit')).filter(function(r){return r.innerText.indexOf('proj-item-3')>=0})[0];"
-                     "window.__k='';fetch('/api/keys?id='+r.dataset.id).then(function(x){return x.text()}).then(function(t){window.__k=t.trim()});return true})()", &(int){0});
-    ok("it carries the project tag once", cdp_wait_bool(c, "window.__k==='trip gamma'||window.__k==='gamma trip'", 5000) == 0);
+    ok("it carries the project tag once", cdp_wait_bool(c, "window.__k==='Trip gamma'", 5000) == 0);
+    RUN("window.fetch=window.__pf");
 
     /* Leaving: the cross, the chip's menu, Backspace twice; each undoable */
     cdp_eval_bool(c, "(function(){document.getElementById('pleave').click();return true})()", &(int){0});
@@ -1149,6 +1157,8 @@ int main(int argc, char **argv) {
 
     /* Persistence: a reload keeps the project and opens on its Recent */
     cdp_eval_bool(c, "(function(){location.hash='';return true})()", &(int){0});
+    /* as a release up to 0.3.48 kept it after a rename to "Trip" */
+    cdp_eval_bool(c, "(function(){localStorage.setItem('ais.project:'+lib,'Trip');return true})()", &(int){0});
     ok("reload", cdp_navigate(c, url) == 0);
     ok("the project survives a reload", cdp_wait_bool(c, "typeof proj!=='undefined'&&proj==='trip'&&!document.getElementById('pchip').hidden", 5000) == 0);
     ok("and Recent opens inside it", cdp_wait_bool(c, CANAL "&&!(" HIT ")", 5000) == 0);
@@ -1531,13 +1541,13 @@ int main(int argc, char **argv) {
     RUN("projApply('target')");
     cdp_wait_bool(c, "!!document.querySelector('.tagrow.proj')&&!!" TAGROW("target"), 5000);
     RUN(RNITEM("target") ".click()");
-    TYPE("final");
+    TYPE("Финал");                     /* the tag's name is in small letters */
     RUN(EL("rsgo") ".click()");
     ok("inside the Undo window the project keeps its name", truthy(c, "proj==='target'"));
     RUN("delFlush()");
     ok("renaming the project's tag renames the project", cdp_wait_bool(c,
-        "proj==='final'&&localStorage.getItem('ais.project:'+lib)==='final'&&" EL("pname") ".textContent==='final'"
-        "&&!!document.querySelector('.tagrow.proj')&&document.querySelector('.tagrow.proj .taglink').textContent==='final'", 5000) == 0);
+        "proj==='финал'&&localStorage.getItem('ais.project:'+lib)==='финал'&&" EL("pname") ".textContent==='финал'"
+        "&&!!document.querySelector('.tagrow.proj')&&document.querySelector('.tagrow.proj .taglink').textContent==='финал'", 5000) == 0);
     /* Escape closes the sheet; Enter in the field is Rename, when Rename is on */
     RUN(RNITEM("gt2") ".click()");
     cdp_wait_bool(c, EL("rsheet") ".hidden===false", 3000);
@@ -1565,15 +1575,15 @@ int main(int argc, char **argv) {
     ok("and the held rename lands", GONE("gt1") == 0 && cdp_wait_bool(c, "window.__k==='gone'", 5000) == 0
         && ASK("gt9") == 0 && cdp_wait_bool(c, "window.__k!==null&&window.__k.indexOf('zebratext one')>=0", 5000) == 0);
     /* a refusal: the sentence, the old name back in the list, the project too */
-    cdp_wait_bool(c, "!!" TAGROW("final"), 5000);
+    cdp_wait_bool(c, "!!" TAGROW("финал"), 5000);
     RUN("window.fetch=function(u,o){if((''+u).indexOf('/api/rename-tag')===0)return Promise.resolve(new Response('cannot rename\\n',{status:400}));"
-        "return window.__of.call(window,u,o)};" RNITEM("final") ".click()");
+        "return window.__of.call(window,u,o)};" RNITEM("финал") ".click()");
     TYPE("zzz");
     RUN(EL("rsgo") ".click();delFlush()");
     ok("a refused rename says so", cdp_wait_bool(c,
         "!" EL("toast") ".hidden&&" EL("toast") ".firstChild.textContent==='Couldn\\'t rename that tag.'", 5000) == 0);
     ok("and the list and the project keep the old name", cdp_wait_bool(c,
-        "proj==='final'&&!!" TAGROW("final") "&&!" TAGROW("zzz"), 5000) == 0);
+        "proj==='финал'&&!!" TAGROW("финал") "&&!" TAGROW("zzz"), 5000) == 0);
     RUN("window.fetch=window.__of;window.setTimeout=window.__st0;projApply('');" EL("q") ".value='';setView('timeline')");
 
     /* the first-run screen carries "Import bookmarks", and it opens the same

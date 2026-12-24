@@ -85,6 +85,10 @@ char *store_side_gets(char *buf, size_t sz, FILE *fp);
  * skip, is first cut off, so the new line does not join it. NULL on error. */
 FILE *store_side_append(const char *path);
 
+/* Close a file that was written: 0 only when all of it was. A write that failed
+ * earlier empties the buffer, and fclose alone then answers 0 for a cut file. */
+int store_side_close(FILE *fp);
+
 /* Read one line into BUF. 1 = a whole line, 0 = EOF, -1 = the line was longer
  * than the buffer, whose remainder is DROPPED rather than handed back. fgets
  * alone cannot say which happened: under it an over-long line comes back as TWO

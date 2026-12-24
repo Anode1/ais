@@ -230,7 +230,7 @@ static const char PAGE[] =
 "<span id=ver class=cap hidden></span></div></div>"
 "<div class=searchrow><span id=pchip class=pchip hidden>" "<svg viewBox='0 0 24 24' width=16 height=16 aria-hidden=true><path d='M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z'/></svg>"
 "<button id=pname class=pname aria-haspopup=menu aria-expanded=false></button><button id=pleave class=px aria-label='Leave project'>&#x2715;</button></span>"
-"<input id=q type=search placeholder='type tags to filter' autocomplete=off autofocus>"
+"<input id=q type=search placeholder='type tags to filter' autocomplete=off autocapitalize=off autofocus>"
 "<button id=seg-recall class=getbtn>Search</button>"
 "<div id=pmenu class=pop role=menu hidden><button id=pswitch role=menuitem>Switch project</button>"
 "<button id=pleave2 role=menuitem>Leave project</button><span class=cap>Kept on this device</span></div></div>"
@@ -274,7 +274,7 @@ static const char PAGE[] =
 "<textarea id=v rows=3 aria-label='Text' placeholder='A link, a note, a number...'></textarea>"
 "<div id=vkwrap class=tagfield><span id=vkchip class=pchip hidden>" "<svg viewBox='0 0 24 24' width=16 height=16 aria-hidden=true><path d='M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z'/></svg>"
 "<span id=vkname class=pname></span><button id=vkout class=px aria-label='Leave this item out of the project'>&#x2715;</button></span>"
-"<input id=vk aria-label='Tags' placeholder='Tags'>" CALBTN("vkcal") CALDATE("vkdate") "</div>"
+"<input id=vk aria-label='Tags' placeholder='Tags' autocapitalize=off>" CALBTN("vkcal") CALDATE("vkdate") "</div>"
 "<p class=hint>Separate with spaces</p>"
 "<div id=vksuggest class=chips></div>"   /* tag-autocomplete chips for #vk */
 "<label class=switch><input id=enc type=checkbox role=switch> Lock with a password</label>"
@@ -289,7 +289,7 @@ static const char PAGE[] =
 /* Edit tags: a chip editor (Flutter parity) */
 "<div id=editsheet hidden><div class=card><h2>Edit tags</h2>"
 "<div id=edchips class=chips></div>"
-"<div class=calw><input id=edtag aria-label='Tags' placeholder='Add a tag (space or comma to add)'>" CALBTN("edcal") CALDATE("eddate") "</div>"
+"<div class=calw><input id=edtag aria-label='Tags' placeholder='Add a tag (space or comma to add)' autocapitalize=off>" CALBTN("edcal") CALDATE("eddate") "</div>"
 "<div id=edsuggest class=chips></div>"   /* tag-autocomplete chips for #edtag */
 "<div class=actions><button id=edcancel class=ghost>Cancel</button><button id=edsave class=primary>Save</button></div>"
 "</div></div>"
@@ -383,7 +383,7 @@ static const char PAGE[] =
 "function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}"
 "function projKey(){return 'ais.project:'+lib}"
 "function projStore(k){try{if(k)localStorage.setItem(projKey(),k);else localStorage.removeItem(projKey())}catch(e){}}"
-"function projLoad(){try{proj=localStorage.getItem(projKey())||''}catch(e){proj=''}projRender()}"
+"function projLoad(){try{proj=foldKey(localStorage.getItem(projKey())||'')}catch(e){proj=''}projRender()}"
 "function projRender(){$('pchip').hidden=!proj;$('pname').textContent=proj;$('vkname').textContent=proj;"
 "$('q').placeholder=proj?'more tags':'type tags to filter';$('vkchip').hidden=!proj||vkOut;"
 "$('pchip').classList.remove('sel');$('vkchip').classList.remove('sel')}"
@@ -397,7 +397,7 @@ static const char PAGE[] =
 /* the engine has no empty tag: a project whose items are all gone ends */
 "function projEnded(){var old=proj;proj='';projStore('');projRender();note('Nothing left in '+old+'. The project ended.');setView(view)}"
 /* inside a project a row's tag line does not repeat the project */
-"function metaKeys(ks){if(!proj)return ks;return ks.split(' ').filter(function(t){return t!=proj}).join(' ')}"
+"function metaKeys(ks){if(!proj)return ks;return ks.split(' ').filter(function(t){return foldKey(t)!=proj}).join(' ')}"
 /* a 4 s notice with no Undo, skipped while a delete's Undo owns the toast */
 "function note(t){if(delTimer)return;$('toast').firstChild.textContent=t;$('toastundo').hidden=true;$('toast').hidden=false;setTimeout(function(){if(!delTimer)hideToast()},4000)}"
 /* once a range is set the Date chip names it: 12-20 Aug, From 3 Sep */
@@ -818,7 +818,8 @@ static const char PAGE[] =
  * pages. The ids are taken once, before the confirm, so the number asked about
  * is the number that goes. Items found only by their text are not in the set. */
 "var gdPage=500,gd=null,gdPend=false,gdStale=false,gdBusy=Promise.resolve();"
-"function lowerA(s){return s.replace(/[A-Z]/g,function(c){return c.toLowerCase()})}"
+/* two spellings of one tag, as the engine folds a key (key_fold_cp) */
+"function foldKey(s){return s.replace(/[A-Z\\u00C0-\\u012F\\u0131-\\u0239\\u023B-\\u023D\\u023F-\\u024F\\u0370-\\u052F\\u1E00-\\u1E9D\\u1E9F-\\u1EFF]/g,function(c){return c.toLowerCase()})}"
 /* the tag matches on screen: the rows above "Found in the text" */
 "function grpRows(){var a=[],c=$('out').children,i;"
 "for(i=0;i<c.length&&c[i].id!='vsep';i++)if(c[i].classList.contains('hit')&&c[i].dataset.id&&c[i].style.display!='none')a.push(c[i]);"
@@ -846,7 +847,7 @@ static const char PAGE[] =
 "if(view!='recall'||!rcQ)return;"
 "var g=viewGen,q=rcQ,or=rcOr,pj=rcProj,keys=pj&&!or?pj+' '+q:q;"
 /* the tags the query names, each once ("Trip" and "trip" are one tag) */
-"var names={},nk=0;keys.split(' ').forEach(function(k){k=lowerA(k);if(k&&!names[k]){names[k]=1;nk++}});"
+"var names={},nk=0;keys.split(' ').forEach(function(k){k=foldKey(k);if(k&&!names[k]){names[k]=1;nk++}});"
 "var ids=[],seen={},m=0,after=0,lost=false,was=$('count').textContent;$('count').textContent='Counting';"
 "try{for(;;){var L=await grpLines('/api/get?keys='+encodeURIComponent(keys)+or+'&count='+gdPage+(after>0?'&after='+after:''));"
 "if(!L.length)break;"
@@ -896,27 +897,27 @@ static const char PAGE[] =
 "var rnKey='';"
 "function tagOne(s){return !!s&&!/[\\s,|]/.test(s)&&s.charAt(0)!='-'&&ulen(s)<=255}"
 "function tagRowOf(k,fold){var row=null;"
-"[].forEach.call(document.querySelectorAll('.taglink'),function(b){if(fold?lowerA(b.textContent)==lowerA(k):b.textContent==k)row=b.parentNode});"
+"[].forEach.call(document.querySelectorAll('.taglink'),function(b){if(fold?foldKey(b.textContent)==foldKey(k):b.textContent==k)row=b.parentNode});"
 "return row}"
-"function rnCheck(){var v=$('rsname').value.trim(),one=tagOne(v),same=lowerA(v)==lowerA(rnKey),t='';"
+"function rnCheck(){var v=$('rsname').value.trim(),one=tagOne(v),same=foldKey(v)==foldKey(rnKey),t='';"
 "if(v&&!one)t='One tag: no space, comma or |, and no leading -.';"
 "else if(one&&!same)tgAll.forEach(function(ln){var p=ln.indexOf('|'),c=ln.slice(0,p),k=ln.slice(p+1);"
-"if(c!==''&&lowerA(k)==lowerA(v))t=k+' already has '+c+' item'+(+c==1?'':'s')+'. The items tagged '+rnKey+' join them.'});"
+"if(c!==''&&foldKey(k)==foldKey(v))t=k+' already has '+c+' item'+(+c==1?'':'s')+'. The items tagged '+rnKey+' join them.'});"
 "$('rshelp').textContent=t;$('rshelp').hidden=!t;$('rsgo').disabled=!one||same}"
 "function openRename(k){delFlush();rnKey=k;$('rstitle').textContent='Rename '+k;$('rsname').value=k;rnCheck();"
 "$('rsheet').hidden=false;$('rsname').focus();$('rsname').select()}"
 "function closeRename(){$('rsheet').hidden=true;rnKey=''}"
 "function rnName(row,k){row.querySelector('.taglink').lastChild.textContent=k;row.querySelector('.tagmenu').setAttribute('aria-label','Actions for '+k)}"
 "function renameGo(){if($('rsgo').disabled)return;var k=rnKey,nw=$('rsname').value.trim();closeRename();delFlush();toastClaim();"
-"var row=tagRowOf(k),other=tagRowOf(nw,true);"
+"var row=tagRowOf(k),other=tagRowOf(nw,true),nk=foldKey(nw);"
 /* until the commit the row still acts for the old name: a tap on its name
  * searches the new one, any other tap settles the rename first */
 "var trap=function(e){e.stopPropagation();e.preventDefault();if(e.target.closest('.taglink')){$('q').value=nw;setView('recall')}else delFlush()};"
-"if(row){if(other&&other!=row)row.style.display='none';else rnName(row,nw);row.addEventListener('click',trap,true)}"
+"if(row){if(other&&other!=row)row.style.display='none';else rnName(row,nk);row.addEventListener('click',trap,true)}"
 "$('toast').firstChild.textContent='Renamed '+k+' to '+nw;"
 /* the project follows its tag, and returns to the old name when the engine refuses */
-"delCommit=function(){if(row)row.removeEventListener('click',trap,true);var was=k==proj;if(was){proj=nw;projStore(nw);projRender()}"
-"var bad=function(){if(was&&proj==nw){proj=k;projStore(k);projRender()}"
+"delCommit=function(){if(row)row.removeEventListener('click',trap,true);var was=k==proj;if(was){proj=nk;projStore(nk);projRender()}"
+"var bad=function(){if(was&&proj==nk){proj=k;projStore(k);projRender()}"
 "Promise.resolve(view=='tags'?loadTags():null).then(function(){grpSay(\"Couldn't rename that tag.\")})};"
 "fetch('/api/rename-tag?keys='+encodeURIComponent(k)+'&to='+encodeURIComponent(nw),{method:'POST'})"
 ".then(function(r){return r.text().then(function(t){if(!r.ok||t.indexOf('renamed')!=0)bad();else if(view=='tags')loadTags()})},bad)};"
@@ -952,7 +953,7 @@ static const char PAGE[] =
 "async function save(){var v=$('v').value.trim();if(!v){alert('Type something first.');return}var k=normkeys($('vk').value);"
 /* the project's chip is one of the tags unless its cross was tapped; typed by
  * hand it counts once */
-"if(proj&&!vkOut&&(k?k.split(' '):[]).indexOf(proj)<0)k=(proj+' '+k).trim();"
+"if(proj&&!vkOut&&foldKey(k).split(' ').indexOf(proj)<0)k=(proj+' '+k).trim();"
 "if(v.indexOf('\\0')>=0){alert(nulMsg);return}"
 "var enc=$('enc').checked,pp=$('pp').value,pp2=$('pp2').value;"
 "if(enc&&!pp){alert('Enter a password to lock it.');return}"
@@ -984,7 +985,7 @@ static const char PAGE[] =
 "else if(proj&&vkOut)note('Saved outside '+proj);"
 "if(syncFolderSaved())syncFolderRun(true)}"
 /* Tag autocomplete (Flutter parity): up to 6 existing tags beginning with the
- * token being typed, busiest first and ASCII case-insensitive, as
+ * token being typed, busiest first and case-insensitive, as
  * /api/tags?prefix=&count=6 returns them; the engine reads only the index
  * shard the prefix lives in. Tokens split on spaces/commas; an empty token
  * suggests nothing. The fetch waits for 100 ms without typing, so fast typing

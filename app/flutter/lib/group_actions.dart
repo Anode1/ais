@@ -2,20 +2,24 @@
 // (a search's results) and Rename tag (a Tags row). Pure, so the tests run
 // without an engine. The contract is mirrored by the web page and the PWA.
 
-/// ASCII letters lowered, as the engine folds a key: Trip and trip are one tag.
-String asciiLower(String s) {
-  final b = StringBuffer();
-  for (final c in s.codeUnits) {
-    b.writeCharCode(c >= 0x41 && c <= 0x5a ? c + 0x20 : c);
-  }
-  return b.toString();
-}
+/// [s] as the engine folds a key (key_fold_cp): Trip and trip, Рим and рим are
+/// one tag.
+String foldKey(String s) => s.replaceAllMapped(
+    RegExp('[A-Z\u00C0-\u012F\u0131-\u0239\u023B-\u023D\u023F-\u024F'
+        '\u0370-\u052F\u1E00-\u1E9D\u1E9F-\u1EFF]'),
+    (m) {
+  final c = m[0]!.codeUnitAt(0);
+  // Dart's own table is older than these: U+037F, and Cyrillic from U+0524
+  if (c == 0x37F) return '\u03F3';
+  if (c >= 0x524 && c <= 0x52F) return String.fromCharCode(c | 1);
+  return m[0]!.toLowerCase();
+});
 
 /// How many distinct tags a search names.
 int queryTagCount(String sent) => sent
     .split(RegExp(r'\s+'))
     .where((t) => t.isNotEmpty)
-    .map(asciiLower)
+    .map(foldKey)
     .toSet()
     .length;
 
@@ -55,7 +59,7 @@ enum RenameCheck { ok, same, notOneTag }
 /// key of at most 255 bytes, no blank, comma or '|', no leading '-', and not
 /// [old] itself after folding.
 RenameCheck renameCheck(String old, String typed) {
-  if (typed.isEmpty || asciiLower(typed) == asciiLower(old)) return RenameCheck.same;
+  if (typed.isEmpty || foldKey(typed) == foldKey(old)) return RenameCheck.same;
   if (typed.startsWith('-') ||
       RegExp(r'[\s,|]').hasMatch(typed) ||
       typed.runes.any((r) => r == 0xa0 || r == 0x2028 || r == 0x2029) ||

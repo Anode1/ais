@@ -310,26 +310,14 @@ Each is understood, loses no data, and is left for a stated reason.
   and it waits for a second request. The web page also refuses a plain note
   over 64 KB, which the app files as a document.
 
-- **A capital letter outside ASCII makes a different key.** `key_encode`
-  lowercases ASCII only, so `Рецепт` and `рецепт` are two tags, and voice input
-  capitalises the first word. The English user never meets this. Tag completions already match across
-  the two (`key_fold_cp`, the fold table in `key.c`). The fix for storage is that
-  table in `key_encode`,
-  the same table in `find.c`, and recall reading a posting under both names
-  when they differ, since an index written before the change files `Рецепт`
-  under `idx/Р/`. The store is untouched, the format version stays, an older
-  binary keeps working on the same folder, and `--compact` re-files the old
-  names. Left until the iOS release is out. The UI itself stays English; a
-  translation is a separate piece of work, wanted only when a request or the
-  install figures name a country.
+- **An ASCII letter followed by a non-ASCII one shards by half a character.**
+  `key_prefix` takes two bytes when the first character is ASCII, so `hôtel`
+  files under `h` and the first byte of `ô`. APFS refuses such a name, so on
+  macOS and iOS the tag should fail to file; not tried on a device. The fix is
+  the whole second character in `key_prefix` there.
 
-- **An ASCII letter followed by a cased non-ASCII letter shards by bytes.**
-  `key_prefix` takes two bytes when the first character is ASCII, so `aé` and
-  `aÉ` file under two shards, each named by half a UTF-8 sequence, and a tag
-  completion typed one way does not see a key stored the other way. Rare: it
-  needs a key that mixes scripts in its first two letters. The fix is a
-  two-character prefix in `key_prefix`, which changes where such keys are filed,
-  so it comes with `--compact` re-filing them and a note in LAYOUT.md.
+- **The UI is English only.** A translation is wanted when a request or the install
+  figures name a country.
 
 - **An edit reaches a device that predates v0.3.21 as a second record.** The
   `E|` verb that carries an in-place edit is skipped by an older build, which

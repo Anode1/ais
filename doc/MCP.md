@@ -57,7 +57,7 @@ alike.
 | Tool | Arguments | Rows by default | Answers |
 | --- | --- | --- | --- |
 | `recall` | `keys`, `match` (`all`, the default, or `any`), `limit` | 200 | `id\|value` per line |
-| `find` | `text`, `limit` | 50 | `id\|value` per line, values holding TEXT (case folded over ASCII) |
+| `find` | `text`, `limit` | 50 | `id\|value` per line, values holding TEXT (case folded) |
 | `tags` | `limit` | 200 | `count\|key` per line, busiest first |
 | `timeline` | `count`, or `limit` for the same thing | 20 | `id\|timestamp\|keys\|value` per line, newest first |
 | `due` | none | 20 | `id\|timestamp\|keys\|value` per line, oldest saved first: the records under a `due:YYYY[-MM[-DD]]` key whose day has come |
@@ -68,8 +68,8 @@ number past 1000 is a tool error naming the range: nothing is clamped, because a
 model cannot tell a rewritten limit from the one it asked for. An argument no
 tool has is refused naming the ones it takes, since an invented `since` on
 `timeline` would otherwise be answered with the whole index and read as filtered.
-`match` is `all` or `any` and nothing else. Keys fold case over ASCII only, in
-recall as in find, so `café` and `CAFÉ` are two different keys.
+`match` is `all` or `any` and nothing else. Keys fold case, in recall as in
+find: `café` and `CAFÉ` are one key, `cafe` is another.
 
 ## What comes back
 

@@ -38,10 +38,19 @@ void main() {
     expect(queryWords(' work  trip italy ', any: false), 'work trip italy');
     expect(queryWords('trip italy', any: true), 'trip or italy');
     expect(queryTagCount('trip Trip italy'), 2);
-    expect(queryTagCount('Рецепт рецепт'), 2); // only ASCII folds
+    expect(queryTagCount('Рецепт рецепт'), 1);
     expect(deleteAllProblem(42, 42), isNull);
     expect(deleteAllProblem(40, 42), "Couldn't delete 2 of 42 items.");
     expect(deleteAllProblem(-1, 3), "Couldn't delete 3 of 3 items.");
+  });
+
+  // The same sum over every letter as the engine's test (c/tests.c).
+  test('foldKey is the fold of the engine', () {
+    var sum = 0;
+    for (var c = 0; c < 0x3000; c++) {
+      sum = (sum * 31 + foldKey(String.fromCharCode(c)).runes.single) & 0xFFFFFFFF;
+    }
+    expect(sum, 1221838772);
   });
 
   // The set that is asked about: each record once though a record with two
@@ -228,18 +237,18 @@ void main() {
       await settle(tester);
       await tester.pump(const Duration(seconds: 6)); // its own toast goes
       await openDialog(tester);
-      await tester.enterText(field(), 'trip');
+      await tester.enterText(field(), 'Рим'); // the tag's name is in small letters
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
       await settle(tester);
       expect(find.widgetWithText(ListTile, 'trp'), findsNothing);
-      expect(find.widgetWithText(ListTile, 'trip'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'рим'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
       await tester.pump(const Duration(seconds: 1));
-      expect(renamed, [('trp', 'trip')]);
+      expect(renamed, [('trp', 'Рим')]);
       expect(find.widgetWithText(ListTile, 'trp'), findsNothing);
       await tester.tap(find.descendant(
-          of: find.widgetWithText(ListTile, 'trip'),
+          of: find.widgetWithText(ListTile, 'рим'),
           matching: find.byIcon(Icons.more_vert)));
       await settle(tester);
       expect(find.text('Leave project'), findsOneWidget);

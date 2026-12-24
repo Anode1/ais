@@ -119,6 +119,14 @@ already noted for skew, and the same fix answers both: a logical clock, or per-a
 tags (an OR-Set), so ordering stops depending on wall time at all. Until then a re-save is
 reliable at human timescales and unreliable at machine ones.
 
+**A `K|` for one of two spellings.** A release up to 0.3.48 holds `Рим` and `рим` for
+two keys, which are one here (LAYOUT.md, "Releases up to 0.3.48"). It can take one
+off and leave the other on, by a rename or to clean up a double, now or years ago. Its
+stream then has a `K|` for a key that the record's `A|` line above still shows, and
+the importer skips that `K|` (`shown_note` in feed.c). A stream written since never
+holds both. `K|` and `T|` leave here in the spelling the record has, the name the
+older release files it under.
+
 ## The stream is extensible only because import REFUSES what it does not know
 
 `--import` skips a line whose first field is a short uppercase token followed by a

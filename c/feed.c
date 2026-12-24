@@ -404,6 +404,45 @@ static int is_ctime_line(const char *l)
     return l[0] == 'C' && l[1] == '|' && strchr(l + 2, '|') != NULL;
 }
 
+/* The keys outside ASCII that a stream's A| lines carry, "hash|key" each. A release up
+ * to 0.3.48 takes off one spelling of a key and leaves the other on: its K| then names
+ * a key the A| above it still shows, and says nothing here, where they are one. A
+ * stream written since never holds both. */
+static void shown_note(FILE **f, const char *value, const char *keys)
+{
+    char tok[AIS_KEY_MAX], enc[AIS_KEY_MAX], h[17];
+    size_t n;
+
+    if (!key_beyond_ascii(keys) || (*f == NULL && (*f = ais_tmpfile()) == NULL))
+        return;
+    content_hash(value, h);
+    for (; *keys != '\0'; keys += n) {
+        keys += strspn(keys, " \t");
+        n = strcspn(keys, " \t");
+        if (n == 0 || n >= sizeof tok)
+            continue;
+        memcpy(tok, keys, n);
+        tok[n] = '\0';
+        if (key_beyond_ascii(tok) && key_encode(tok, enc, sizeof enc) == 0)
+            fprintf(*f, "%s|%s\n", h, enc);
+    }
+}
+
+static int shown_has(FILE *f, const char *hash, const char *key)
+{
+    char enc[AIS_KEY_MAX], want[AIS_KEY_MAX + 20], line[AIS_KEY_MAX + 20];
+    int found = 0;
+
+    if (f == NULL || !key_beyond_ascii(key) || key_encode(key, enc, sizeof enc) != 0)
+        return 0;
+    snprintf(want, sizeof want, "%.16s|%s\n", hash, enc);
+    rewind(f);
+    while (!found && fgets(line, sizeof line, f) != NULL)
+        found = (strcmp(line, want) == 0);
+    fseek(f, 0, SEEK_END);
+    return found;
+}
+
 /* The body of feed_import_from_map, reporting through N/SKIPPED instead of
  * stderr: the foreign importers (import.c) fold their own skip counts into one
  * report. Returns the records put, or -1 when the input was refused whole (a
@@ -423,6 +462,7 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
     int  edstate = 0;                        /* 0 not loaded, 1 loaded, -1 failed */
     ais_att_fact patt[AIS_ATT_BATCH];     /* T| facts likewise (ais_merge_attach_many) */
     int  natt = 0;
+    FILE *shown = NULL;                   /* shown_note's, on the first such key */
     long n = 0;
     int  warned_old = 0;      /* say "this is the old format" once, not per line */
     char cts[AIS_TS_MAX], chash[17];      /* one pending C| (a raised A|'s true time) */
@@ -602,6 +642,7 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
                         continue;
                     }
                 }
+                shown_note(&shown, v, k);
                 ats = ts[0] ? ts : NULL;
                 v = (char *)feed_remap_value(map, v, vbuf, sizeof vbuf);
                 /* A copy stamped before an edit this index knows about is the
@@ -684,7 +725,8 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
             if (h != NULL && k != NULL) {
                 *h++ = '\0';                           /* ts | */
                 *k++ = '\0';                           /* hash | key */
-                ais_merge_detach(a, h, k, ts);
+                if (!shown_has(shown, h, k))
+                    ais_merge_detach(a, h, k, ts);
                 continue;
             }
         }
@@ -767,6 +809,8 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
                             "        use: ais --sync-folder DIR\n");
             if (spool != NULL)
                 fclose(spool);
+            if (shown != NULL)
+                fclose(shown);
             if (edstate == 1)
                 edits_mem_free(&edmem);
             return -1;
@@ -828,6 +872,8 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
         ais_merge_attach_many(a, patt, natt);
     if (spool != NULL)
         fclose(spool);
+    if (shown != NULL)
+        fclose(shown);
     if (edstate == 1)
         edits_mem_free(&edmem);
     if (lost > 0) {

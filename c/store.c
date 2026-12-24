@@ -209,7 +209,7 @@ int store_write_version(const ais *a)
     if (fp == NULL)
         return -1;
     fprintf(fp, "%d\n", AIS_FORMAT_VERSION);
-    if (fclose(fp) != 0)
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -417,7 +417,7 @@ int store_save_next_id(const ais *a)
     if (fp == NULL)
         return -1;
     fprintf(fp, "%ld\n", a->next_id);
-    if (fclose(fp) != 0)
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -499,7 +499,7 @@ int store_append(const ais *a, long id, const char *ts,
         fprintf(fp, "%ld|%s|%s|%s\n", id, ts, keys, value);   /* v2 */
     else
         fprintf(fp, "%ld|%s|%s\n", id, keys, value);          /* legacy */
-    if (fclose(fp) != 0)
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -579,6 +579,13 @@ FILE *store_side_append(const char *path)
     }
     if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
     return fp;
+}
+
+int store_side_close(FILE *fp)
+{
+    int bad = ferror(fp);
+
+    return (fclose(fp) != 0 || bad) ? -1 : 0;
 }
 
 int store_read_line(char *buf, size_t sz, FILE *fp)
@@ -793,7 +800,7 @@ int off_append(const ais *a, long offset)
     if (fp == NULL)
         return -1;
     off_write(fp, offset);
-    if (fclose(fp) != 0)
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -1009,7 +1016,7 @@ int multi_append(const ais *a, long id)
     }
     fseek(fp, 0, SEEK_END);
     fprintf(fp, "%ld\n", id);
-    if (fclose(fp) != 0)
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -1087,7 +1094,7 @@ int multi_heal(ais *a)
     if (h.out != NULL) {
         rc = store_each_record(a, heal_line, &h);
         at = ftell(h.out);
-        if (fclose(h.out) != 0 || at < 0)
+        if (store_side_close(h.out) != 0 || at < 0)
             rc = -1;
         if (rc == 0 && at == 0) {            /* no such record: no file */
             remove(newp);

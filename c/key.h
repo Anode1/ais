@@ -18,10 +18,19 @@
 /* the longest shard name (4 bytes of one character) plus its NUL */
 #define AIS_PREFIX_MAX 5
 
-/* Encode KEY into OUT (size OUTSZ): lowercase ASCII; space, control, 0x7F, '|',
- * '/', '\' and a leading '.' all map to '_'. Truncates to fit OUT (always
- * NUL-terminated). Returns 0 on success, -1 if KEY encodes empty (nothing to file under). */
+/* Encode KEY into OUT (size OUTSZ): lowercase (key_fold_cp); space, control, 0x7F,
+ * '|', '/', '\' and a leading '.' all map to '_'. As many bytes as KEY, truncated to
+ * fit OUT (always NUL-terminated). Returns 0 on success, -1 if KEY encodes empty
+ * (nothing to file under). */
 int key_encode(const char *key, char *out, size_t outsz);
+
+/* The name releases up to 0.3.48 gave KEY: ASCII lowercased alone. The two differ
+ * for a key with any other capital, which such a release still sends in a sync and
+ * an index it wrote is filed under. */
+int key_encode_v1(const char *key, char *out, size_t outsz);
+
+/* Has S a byte outside ASCII? Only such a key can differ between the two. */
+int key_beyond_ascii(const char *s);
 
 /* The shard directory name for an encoded key: two characters for ASCII, and
  * for anything else the whole FIRST character, 2 to 4 bytes. Never a partial
@@ -45,19 +54,12 @@ int key_fsdecode(const char *name, char *out, size_t outsz);
 int key_fsname_win(const char *enc, char *out, size_t outsz);
 int key_fsdecode_win(const char *name, char *out, size_t outsz);
 
-/* Case folding for MATCHING a typed prefix against stored keys. key_encode
- * lowercases ASCII only, so a stored key keeps its non-ASCII case and a phone
- * keyboard capitalises the first letter it types; a completion must meet
- * both. The table covers ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic;
- * everything else folds to itself. key_utf8_cp decodes one character (an
- * invalid byte decodes as itself, length 1); key_utf8_put encodes one, up to
- * four bytes, returning the length. key_upper_cp is the inverse of the fold,
- * for the other spelling of a first letter. key_fold_prefix is 1 when KEY
- * begins with PREFIX under the fold, both encoded. */
+/* One character. key_utf8_cp decodes it (an invalid byte decodes as itself, length
+ * 1); key_utf8_put encodes one, up to four bytes, returning the length. key_fold_cp
+ * is the small letter of a capital: ASCII, and every Latin, Greek and Cyrillic one
+ * whose small letter takes as many bytes; everything else is itself. */
 unsigned long key_utf8_cp(const char *s, int *len);
 int key_utf8_put(unsigned long c, char *out);
 unsigned long key_fold_cp(unsigned long c);
-unsigned long key_upper_cp(unsigned long c);
-int key_fold_prefix(const char *key, const char *prefix);
 
 #endif /* AIS_KEY_H */

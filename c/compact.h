@@ -45,6 +45,11 @@ void sts_effective(const ais *a, long id, const char *line_ts, char *out, size_t
  * definition). Call once at open. 1 = recovered, 0 = nothing to do, -1 = error. */
 int compact_recover(ais *a);
 
+/* Bring an index written by a release up to 0.3.48, which lowercased only ASCII in
+ * a key, to key_encode's names: idx/ and ktomb. Call once at open. A listing of idx/
+ * and a read of ktomb when there is nothing to do. 0, or -1. */
+int compact_refold(ais *a);
+
 /* Stream each tomb entry (id, ts, hash) through CB (ts/hash "" for a legacy v1
  * entry). Returns 0, the callback's stop code, or -1 on error. */
 typedef int (*tomb_cb)(long id, const char *ts, const char *hash, void *ctx);

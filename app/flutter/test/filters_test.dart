@@ -8,7 +8,7 @@ import 'package:ais/main.dart';
 
 const cloud = [
   TagRow('recipe', 9),
-  TagRow('Record', 4),
+  TagRow('record', 4),
   TagRow('home', 3),
   TagRow('hotel', 1),
 ];
@@ -98,7 +98,7 @@ void main() {
     }
     await type(tester, 'REC');
     expect(find.widgetWithText(ListTile, 'recipe'), findsOneWidget);
-    expect(find.widgetWithText(ListTile, 'Record'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'record'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'home'), findsNothing);
     expect(find.widgetWithText(ListTile, 'hotel'), findsNothing);
     expect(find.text('2 results'), findsNothing); // still on Tags

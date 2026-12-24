@@ -49,4 +49,11 @@ int post_next(post_stream *s);
 /* Close the stream's file. Safe to call repeatedly. */
 void post_close(post_stream *s);
 
+/* Re-file every posting whose name key_encode no longer gives, as an index written
+ * by a release up to 0.3.48 has for a key with a capital outside ASCII. ALL 0 looks
+ * only inside shards that begin with such a capital: one listing of idx/. DRY
+ * answers 1 when there is anything to look inside, and changes nothing. Under the
+ * writer lock unless DRY. 0, or -1 when one could not be moved; the others are. */
+int post_refold(const ais *a, int all, int dry);
+
 #endif /* AIS_POST_H */

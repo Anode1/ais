@@ -193,8 +193,9 @@ and does not do:
   device that edited it.
 - **Both devices name the same tag.** With a different tag, or with an ordinary
   Sync on one side, the two do not connect and nothing is sent. A tag in
-  another case is the same tag for Latin letters (`Shop`, `shop`) and a
-  different one otherwise (`Рецепт`, `рецепт`).
+  another case is the same tag (`Shop`, `shop`). With a device on 0.3.48 or
+  older that holds for the letters A to Z only: type the tag in small letters
+  on both.
 - A `due:` tag cannot be synced this way.
 
 For a one-time handover, put a new tag on the items first (`for-alex`) and sync

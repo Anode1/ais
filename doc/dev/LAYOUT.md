@@ -260,9 +260,14 @@ than 100000 above the rest is two that an earlier release ran together, and does
 not count.
 
 ### idx/<p>/<key>: posting lists, sorted by construction
-`<key>` is the encoded key (ASCII letters lowercased, other bytes kept; space,
+`<key>` is the encoded key (letters lowercased, other bytes kept; space,
 control, DEL, `|`, `/`, `\` and a leading `.` -> `_`, so it is one store field
-and one safe path component). The file is that
+and one safe path component). The letters are ASCII and every Latin, Greek and
+Cyrillic capital whose small letter takes as many bytes in UTF-8, by the table in
+`key.c` (`key_fold_cp`), never by the locale: `İ`, `Ⱥ`, `Ⱦ` and `ẞ` stay, and a
+Greek final `ς` is not `σ`. The
+three front ends fold the same letters (`foldKey`), and one checksum over the
+table is in the test of each. The file is that
 one key's list of record ids, one per line, ascending. `<p>` is a short
 NAVIGABLE prefix of the key: an ASCII first byte takes the first two
 characters (one for a one-character key), a non-ASCII first byte takes the
@@ -271,7 +276,7 @@ whole first character, never a partial UTF-8 sequence: `idx/ap/apple`,
 until a three-byte character showed what that means: the directory name was half
 a character, which Linux stores happily and APFS refuses, so on macOS and iOS the
 posting was never written and the key recalled nothing.
-Because the key IS the filename and the encoding maps one byte to one byte, a
+Because the key IS the filename and the encoding keeps the length, a
 key is capped at 255 bytes (`AIS_KEY_NAME_MAX`, POSIX `NAME_MAX`): every write
 path refuses a longer one before the store line is written, since a posting that
 cannot be opened would leave the record in the store, in `--timeline` and in
@@ -280,12 +285,9 @@ failing, so an index written before the refusal rebuilds rather than failing
 forever.
 The prefix keeps the index human-walkable: `ls idx/ap/` shows keys beginning
 with `ap`, and it is what `ais_tags_prefix` (a tag field's completions) reads: one
-shard for a prefix of two characters or more (two when a non-ASCII first letter
-has another case, since keys keep that case on disk; one again on a
-case-insensitive disk, where the two names are one directory), the shards sharing the
+shard for a prefix of two characters or more, the shards sharing the
 letter for one, so a keystroke costs the keys that share the prefix, not the index.
-Matching folds case with `key_fold_cp` (ASCII, Latin-1, Latin Extended-A, Greek,
-Cyrillic). No hashing: keys are human words, kept as themselves (git shards by a
+No hashing: keys are human words, kept as themselves (git shards by a
 hash prefix because its keys are hashes; ours are words). (If a prefix bucket
 ever grows large, split it adaptively by the next character.) Each key being its
 own small file is also why sync is cheap: `rsync` transfers only the keys that
@@ -293,6 +295,24 @@ changed and its log names them, where a single binary blob resends on any change
 Per-key sharding is chosen for corruption-resilience too: a smashed shard costs
 only its keys while the rest of the index still answers, the same reason the
 store is plain text (damage stays local).
+
+Releases up to 0.3.48 lowercased ASCII only, so `Рецепт` and `рецепт` were two
+keys. `ais_open` merges such postings once (`compact_refold`, under the writer
+lock) and writes the empty file `idx/.fold`; compaction writes it with the tree it
+builds. With `.fold` present an open lists `idx/`, for a shard that begins with a
+capital, and reads `ktomb`: an older release on the same folder has written there
+since. A key it filed there with a capital further in (`новыйГод`) is listed and
+finds nothing until the next compaction. That release's compaction drops `.fold`
+with the rest of `idx/`, and the next open here merges again. On the same folder it
+finds such a tag typed in small letters. The KEYS field keeps the spelling as typed,
+and a listing shows a key held in two spellings once.
+
+`ktomb` and `katt` name a key in the spelling the record has, by which an older
+release knows it, and compare it folded. For that release a removal of `Рецепт` left
+`рецепт` on. For this one it is the key that is off, so an entry it writes for a key
+outside ASCII has a `0` before the id (`06|ts|hash|Рецепт`), which every release
+reads as the same number. `compact_refold` settles an entry without it: dropped when
+the record still has the key in a spelling no entry names, else given the `0`.
 
 On Windows the file name is not the key when the key holds one of the six
 bytes NTFS refuses in a name (`: < > " ? *`): each becomes the private-use
@@ -529,7 +549,7 @@ the duration of one mutating op. The model, and `next_id` under it:
 ## Module map (one concept per file; see STYLE.md)
 
     common.h       shared limits/types (AIS_LINE_MAX, AIS_KEY_MAX, ...)
-    key.c/.h       key encoding (ASCII lower; space, ctrl, DEL, | / \, leading . -> '_')
+    key.c/.h       key encoding (lowercase; space, ctrl, DEL, | / \, leading . -> '_')
                    + the navigable prefix
     store.c/.h     append-only store: append/stream records, monotonic id,
                    resolve by id, value->id scan for idempotency
@@ -538,7 +558,7 @@ the duration of one mutating op. The model, and `next_id` under it:
     merge.c/.h     the k-way streaming merge (AND/OR) over sorted id streams
     compact.c/.h   tombstones, the ktomb/katt/edits logs, the mts/sts slots, and
                    compaction
-    find.c/.h      substring search over values (ASCII case folding, streaming)
+    find.c/.h      substring search over values (case folded, streaming)
     due.c          reminders: which due:DATE keys have elapsed on a given day, and
                    their live records through ais_get (nothing of its own on disk)
     stats.c/.h     live records, keys and tombstones, counted in one pass

@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>   /* the two case shards of a prefix: one directory on a case-insensitive disk */
 
 #include "ais.h"
 #include "compact.h"
@@ -53,6 +52,8 @@ int ais_open(ais *a, const char *dir)
      * silently under-report. Put the staged tree back before anyone reads. */
     if (compact_recover(a) < 0)
         debug("could not recover a staged idx/ in '%s'", dir);
+    if (compact_refold(a) < 0)
+        debug("could not re-file the keys of an older release in '%s'", dir);
     if (multi_heal(a) < 0)
         debug("could not rebuild a damaged multi in '%s'", dir);
     debug("opened index '%s', next_id=%ld", a->dir, a->next_id);
@@ -159,7 +160,7 @@ static int seek_record(ais *a, struct add_lookup *L)
 }
 
 /* Is TOK (LEN bytes) a key this index can file? A posting is the file
- * idx/<p>/<key> and key_encode maps one byte to one byte, so the name on disk is
+ * idx/<p>/<key> and key_encode keeps the length, so the name on disk is
  * exactly LEN bytes; past AIS_KEY_NAME_MAX post_append's fopen fails, the
  * posting is never written, and the record ends up in the store under no tag. A
  * detach token ("-key") is measured by the key it names. */
@@ -308,10 +309,27 @@ postings:
             if (!had) {
                 /* stamp the detach with the record's (ts, value-hash) so it can
                  * propagate as a K| key-tombstone in the merge stream (I1). */
-                char kts[AIS_TS_MAX], khash[17];
+                char kts[AIS_TS_MAX], khash[17], enc[AIS_KEY_MAX], one[AIS_KEY_MAX], e[AIS_KEY_MAX];
+                const char *q = L.keys;
+                int named = 0;
                 del_stamp(a, id, kts, sizeof kts, khash);
-                if (ktomb_append(a, id, kts, khash, k) != 0)
+                /* In each spelling the line has: a release up to 0.3.48 holds
+                 * them for keys of their own and takes off the one it is told. */
+                if (key_beyond_ascii(k) && key_encode(k, enc, sizeof enc) == 0) {
+                    L.id = id;
+                    if (!have_line_keys && seek_record(a, &L) != 0)
+                        return -1;
+                    have_line_keys = 1;
+                    while (keys_next(&q, one, sizeof one) == 1)
+                        if (key_encode(one, e, sizeof e) == 0 && strcmp(e, enc) == 0) {
+                            if (ktomb_append(a, id, kts, khash, one) != 0)
+                                return -1;
+                            named = 1;
+                        }
+                }
+                if (!named && ktomb_append(a, id, kts, khash, k) != 0)
                     return -1;
+                active = 1;          /* for the same key after it: "-Trip trip" */
             }
             if (katt_here && katt_forget(a, id, k) != 0)
                 return -1;                           /* it is no longer attached */
@@ -328,6 +346,7 @@ postings:
             if (attach_ts == NULL && !line_carries_keys &&
                 katt_note(a, id, tok) != 0)
                 return -1;      /* a local attach to a record that already existed */
+            katt_here = 1;
         }
     }
     return 0;
@@ -801,11 +820,7 @@ static int store_rewrite_line(ais *a, long id, const char *keys, const char *ts)
         fclose(out); remove(newp);
         return -1;
     }
-    /* Not `fflush(out) != 0 || fclose(out) != 0`: short-circuiting on a failed
-     * fflush (ENOSPC, EIO) would return with the stream still open, and remove()
-     * on an open file fails outright on Windows, leaving store.new behind. */
-    if (fflush(out) != 0) { fclose(out); remove(newp); return -1; }
-    if (fclose(out) != 0) { remove(newp); return -1; }
+    if (store_side_close(out) != 0) { remove(newp); return -1; }
     if (rename(newp, storep) != 0) { remove(newp); return -1; }
 
     /* "off" now holds stale byte offsets; it is a pure accelerator that
@@ -1205,12 +1220,8 @@ static int set_value_core(ais *a, long id, const char *old_value, const char *ol
         remove(newp);
         return -1;
     }
-    if (fflush(out) != 0) {                /* rename below is atomic; no fsync, matching compact.c */
-        fclose(out);
-        remove(newp);
-        return -1;
-    }
-    if (fclose(out) != 0) { remove(newp); return -1; }
+    /* rename below is atomic; no fsync, matching compact.c */
+    if (store_side_close(out) != 0) { remove(newp); return -1; }
     if (rename(newp, storep) != 0) { remove(newp); return -1; }
 
     /* "off" is indexed by id and holds byte offsets: every line past the edited
@@ -2003,7 +2014,6 @@ int ais_merge_detach(ais *a, const char *hash, const char *key, const char *ts)
 {
     struct mdel_ctx M;
     char att[AIS_TS_MAX];
-
     int rc = 0;
 
     if (a == NULL || hash == NULL || key == NULL || ts == NULL)
@@ -2293,32 +2303,28 @@ cleanup:
     return rc;
 }
 
-/* Write KEYS minus any key detached from ID (per ktomb) into OUT (size OUTSZ).
+/* Write KEYS minus any key detached from ID (per ktomb, when FILTER) into OUT (size
+ * OUTSZ), and minus a second spelling of one: a release up to 0.3.48 kept both.
  * Tokens are space-separated, order preserved; truncates to fit (display use).
- * Only called when the ktomb is active. Returns 0/-1. */
-static int keys_visible(ais *a, long id, const char *keys, char *out, size_t outsz)
+ * Returns 0/-1. */
+static int keys_visible(ais *a, long id, const char *keys, int filter,
+                        char *out, size_t outsz)
 {
     char buf[AIS_LINE_MAX];
     char *tok, *save;
-    size_t used = 0;
-    int n;
 
     if (snprintf(buf, sizeof(buf), "%s", keys) >= (int)sizeof(buf))
         return -1;
     out[0] = '\0';
     for (tok = strtok_r(buf, " \t", &save); tok != NULL;
          tok = strtok_r(NULL, " \t", &save)) {
-        int t = ktomb_contains(a, id, tok);
+        int t = filter ? ktomb_contains(a, id, tok) : 0;
         if (t < 0)
             return -1;
         if (t == 1)
             continue;                          /* detached: hide */
-        n = snprintf(out + used, outsz - used, "%s%s", used ? " " : "", tok);
-        if (n < 0)
-            return -1;
-        if (used + (size_t)n >= outsz)
+        if (keys_union(out, outsz, tok) < 0)
             break;                             /* truncate to fit */
-        used += (size_t)n;
     }
     return 0;
 }
@@ -2346,8 +2352,8 @@ static int dump_line(long id, const char *ts, const char *keys,
         return -1;
     if (t != 0)
         return 0;
-    if (D->filter) {
-        if (keys_visible(D->a, id, keys, vis, sizeof(vis)) != 0)
+    if (D->filter || key_beyond_ascii(keys)) {
+        if (keys_visible(D->a, id, keys, D->filter, vis, sizeof(vis)) != 0)
             return -1;
         k = vis;
     }
@@ -2416,8 +2422,8 @@ static int tl_emit_one(long id, const char *ts, const char *keys,
 
     if (!tl_in_range(ts, e->from, e->to))
         return 0;                            /* out of range: skip, do not count */
-    if (e->filter) {
-        if (keys_visible(e->a, id, keys, vis, sizeof(vis)) != 0)
+    if (e->filter || key_beyond_ascii(keys)) {
+        if (keys_visible(e->a, id, keys, e->filter, vis, sizeof(vis)) != 0)
             return -1;
         k = vis;
     }
@@ -2940,9 +2946,6 @@ static void tag_top_insert(struct tag_entry *top, int *n, int cap,
 
     if (*n == cap && tag_cmp(e, &top[cap - 1]) >= 0)
         return;                           /* no better than the worst kept */
-    for (i = 0; i < *n; i++)
-        if (strcmp(top[i].key, e->key) == 0)
-            return;                       /* seen: the same shard read twice */
     i = (*n < cap) ? (*n)++ : cap - 1;    /* a free slot, or the worst's */
     while (i > 0 && tag_cmp(e, &top[i - 1]) < 0) {
         top[i] = top[i - 1];
@@ -2951,8 +2954,8 @@ static void tag_top_insert(struct tag_entry *top, int *n, int cap,
     top[i] = *e;
 }
 
-/* One shard idx/<p>/: every key in it that begins with ENC under key_fold_cp
- * and still has a live record goes through tag_top_insert. */
+/* One shard idx/<p>/: every key in it that begins with ENC and still has a live
+ * record goes through tag_top_insert. */
 static void tags_prefix_dir(const ais *a, const char *pdir, const char *enc,
                             const struct tomb_ids *tomb,
                             struct tag_entry *top, int *n, int cap)
@@ -2970,7 +2973,7 @@ static void tags_prefix_dir(const ais *a, const char *pdir, const char *enc,
             continue;
         if (key_fsdecode(ke->d_name, e.key, sizeof(e.key)) != 0)
             continue;                     /* not a name this platform wrote */
-        if (!key_fold_prefix(e.key, enc))
+        if (strncmp(e.key, enc, strlen(enc)) != 0)
             continue;
         if (snprintf(kpath, sizeof(kpath), "%s/%s", pdir, ke->d_name)
                 >= (int)sizeof(kpath))
@@ -3025,35 +3028,13 @@ int ais_tags_prefix(ais *a, const char *prefix, int count, ais_tag_cb cb, void *
         }
         closedir(idx);
     } else {
-        /* Two characters or more, or a non-ASCII first character: the same shard
-         * post_path files the key in (the prefix of its on-disk name). A
-         * non-ASCII first letter keeps its case on disk, so its other spelling
-         * is a second shard: typed "ре" must find "Рецепт". */
-        char alt[AIS_KEY_MAX], pre2[AIS_PREFIX_MAX];
-        struct stat s1, s2;
-        unsigned long c0, c1;
-        int l0, have1;
+        /* Two characters or more, or a non-ASCII first character: the shard
+         * post_path files the key in (the prefix of its on-disk name). */
         if (key_fsname(enc, fs, sizeof(fs)) != 0 || key_prefix(fs, pre, sizeof(pre)) != 0)
             return -1;
         if (snprintf(pdir, sizeof(pdir), "%s/%s", idxdir, pre) >= (int)sizeof(pdir))
             return -1;
         tags_prefix_dir(a, pdir, enc, tomb, top, &n, count);
-        have1 = (stat(pdir, &s1) == 0);
-        c0 = key_utf8_cp(enc, &l0);
-        c1 = (key_fold_cp(c0) != c0) ? key_fold_cp(c0) : key_upper_cp(c0);
-        if (c1 != c0 && c0 >= 0x80 && plen - (size_t)l0 + 4 < sizeof(alt)) {
-            int l1 = key_utf8_put(c1, alt);
-            memcpy(alt + l1, enc + l0, plen - (size_t)l0 + 1);   /* with the NUL */
-            /* On a case-insensitive disk (macOS, Windows) idx/Р/ and idx/р/ are
-             * one directory: the same inode, skip it. Windows reports no inode;
-             * there tag_top_insert drops the second reading of each key. */
-            if (key_fsname(alt, fs, sizeof(fs)) == 0 && key_prefix(fs, pre2, sizeof(pre2)) == 0 &&
-                strcmp(pre2, pre) != 0 &&
-                snprintf(pdir, sizeof(pdir), "%s/%s", idxdir, pre2) < (int)sizeof(pdir) &&
-                !(have1 && stat(pdir, &s2) == 0 && s1.st_ino != 0 &&
-                  s1.st_dev == s2.st_dev && s1.st_ino == s2.st_ino))
-                tags_prefix_dir(a, pdir, enc, tomb, top, &n, count);
-        }
     }
 
     for (i = 0; i < n; i++) {

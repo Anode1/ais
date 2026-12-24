@@ -323,7 +323,7 @@ class AisEngine {
   }
 
   /// Content search: the records whose VALUE contains [needle] (a plain
-  /// substring, ASCII case ignored), for a "forgot the key" fallback.
+  /// substring, case ignored), for a "forgot the key" fallback.
   List<Hit> find(String needle) {
     Pointer<Utf8> n = nullptr, p = nullptr;
     try {
@@ -420,8 +420,8 @@ class AisEngine {
     }
   }
 
-  /// The busiest [count] (1..32) tags beginning with [prefix], ASCII
-  /// case-insensitive. The engine reads only the shard the prefix lives in, so
+  /// The busiest [count] (1..32) tags beginning with [prefix], in
+  /// any case. The engine reads only the shard the prefix lives in, so
   /// this costs by the keys sharing the prefix, not by the index.
   List<TagRow> tagsPrefix(String prefix, {int count = 6}) {
     Pointer<Utf8> pf = nullptr, p = nullptr;

@@ -295,7 +295,7 @@ tags=$("$AIS" -f "$TT" --tags)
 ok    "tags: the shared key is listed"          "shared"    "$tags"
 ok    "tags: busiest first (shared, count 2)"   "2  shared" "$(printf '%s\n' "$tags" | head -1)"
 ok    "tags PREFIX: the keys beginning so"        "2  shared" "$("$AIS" -f "$TT" --tags sh)"
-ok    "tags PREFIX: ASCII case-insensitive"      "2  shared" "$("$AIS" -f "$TT" --tags SH)"
+ok    "tags PREFIX: case-insensitive"      "2  shared" "$("$AIS" -f "$TT" --tags SH)"
 ok    "tags PREFIX: one letter spans shards"     "beta"      "$("$AIS" -f "$TT" --tags b)"
 okempty "tags PREFIX: no key starts so -> empty"   "$("$AIS" -f "$TT" --tags zz)"
 tl=$("$AIS" -f "$TT" --timeline)
@@ -2038,14 +2038,14 @@ ok      "mcp: count and limit disagreeing is refused"      "timeline takes count
 mout=$(mcp '{"jsonrpc":"2.0","id":60,"method":"tools/call","params":{"name":"timeline","arguments":{"count":2,"limit":2}}}')
 okempty "mcp: the same number under both names is fine"    "$(printf '%s' "$mout" | grep -o 'isError')"
 
-# The fold is ASCII, and a request line has a size the client meets first.
+# Keys fold case, and a request line has a size the client meets first.
 mout=$(mcprw '{"jsonrpc":"2.0","id":61,"method":"tools/list"}')
-ok      "mcp: recall says the fold is ASCII only"          "keys fold ASCII case" "$mout"
-ok      "mcp: save says the same"                          "Keys fold ASCII case" "$mout"
+ok      "mcp: recall says keys fold case"                  "keys fold case" "$mout"
+ok      "mcp: save says the same"                          "Keys fold case" "$mout"
 ok      "mcp: and save names the request line's size"      "at most 65535 bytes" "$mout"
 ok      "mcp: and where a bigger document goes instead"    "ais --doc" "$mout"
 mout=$(mcprw '{"jsonrpc":"2.0","id":62,"method":"initialize","params":{}}')
-ok      "mcp: the instructions say the fold is ASCII"      "Keys fold ASCII case" "$mout"
+ok      "mcp: and so do the instructions"                  "Keys fold case" "$mout"
 
 mrc=0
 "$AIS" -f "$MI" --mcp bogus >/dev/null 2>&1 || mrc=$?

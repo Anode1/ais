@@ -56,7 +56,7 @@ char *ais_embed_recall_page(void *handle, const char *keys, int or_mode,
                             long after, int count);
 
 /* Content search: recall records whose VALUE contains NEEDLE (a plain substring,
- * ASCII case ignored). Same "id|value\n" line format as ais_embed_recall.
+ * case ignored). Same "id|value\n" line format as ais_embed_recall.
  * Returns a newly allocated, NUL-terminated buffer (empty string if nothing
  * matches); free with ais_embed_free(). NULL on bad args / OOM. */
 char *ais_embed_find(void *handle, const char *needle);
@@ -261,9 +261,8 @@ char *ais_embed_tags(void *handle);
 char *ais_embed_tags_page(void *handle, long after_count, const char *after_key,
                           int count);
 
-/* The busiest COUNT tags beginning with PREFIX as "count|key\n" lines, case
- * folded for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic: what a tag
- * field completes from per keystroke. Reads only
+/* The busiest COUNT tags beginning with PREFIX, in any case, as "count|key\n"
+ * lines: what a tag field completes from per keystroke. Reads only
  * the shards a match can live in, so it costs by the keys sharing the prefix,
  * not by the index. COUNT is 1..AIS_TAGS_PREFIX_MAX (32). Free with
  * ais_embed_free(). "" when nothing starts so; NULL only on bad args /

@@ -16,7 +16,7 @@
 #define AIS_KEY_MAX      512   /* one encoded key (a path component)    */
 
 /* The longest key this index can FILE. A posting is the file idx/<p>/<key> and
- * key_encode maps one byte to one byte, so the name on disk is exactly as long
+ * key_encode keeps the length, so the name on disk is exactly as long
  * as the key. 255 is NAME_MAX on every filesystem AIS runs on (ext4, APFS,
  * NTFS), so a longer key cannot be written as a posting at all: the record
  * would sit in the store, in --timeline and in --export, under no tag. Refused

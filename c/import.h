@@ -65,7 +65,7 @@ long import_bookmarks(ais *a, const char *path);
 long import_keep(ais *a, const char *dir);
 
 /* Append NAME's whitespace-separated word tokens to KEYS (a space-separated
- * list), each normalized as the engine files it (key_encode: ASCII lowercase,
+ * list), each normalized as the engine files it (key_encode: lowercase,
  * unsafe characters fold to '_'); a token already present, or one that encodes
  * empty, is dropped. 0, or -1 when a token would not fit (KEYS unchanged). */
 int import_keys_add(char *keys, size_t ksz, const char *name);

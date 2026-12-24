@@ -152,5 +152,53 @@ else
     echo "  note: the two old documents landed in different seconds -- clash not exercised"
 fi
 
+# --- capitals outside ASCII: two tags up to v0.3.48, one now --------------------
+# (skipped by itself when the old binary already folds them)
+H="$W/h"; mkdir "$H"
+"$OLD" -f "$H" -v "cap"  Москва trip >/dev/null 2>&1
+"$OLD" -f "$H" -v "low"  москва >/dev/null 2>&1
+"$OLD" -f "$H" -v "renamed" Рим >/dev/null 2>&1
+"$OLD" -f "$H" -v "untagged" Киев rest >/dev/null 2>&1
+if [ "$("$OLD" -f "$H" Москва 2>/dev/null | grep -c .)" = 1 ]; then
+    "$OLD" -f "$H" --update 3 -- рим -Рим >/dev/null 2>&1
+    "$OLD" -f "$H" --update 4 -- -Киев >/dev/null 2>&1
+    rows() { "$1" -f "$2" "$3" 2>/dev/null | cut -d'|' -f2 | sort | tr '\n' ' '; }
+    for when in opened compacted; do
+        okeq "capitals, $when: either spelling finds both notes" "cap low /cap low " \
+             "$(rows "$NEW" "$H" Москва)/$(rows "$NEW" "$H" москва)"
+        okeq "capitals, $when: a tag the old build renamed is on" "renamed " "$(rows "$NEW" "$H" рим)"
+        okeq "capitals, $when: a tag the old build removed is off" "" "$(rows "$NEW" "$H" Киев)"
+        "$NEW" -f "$H" --compact -y >/dev/null 2>&1
+    done
+    okeq "capitals: the old build finds them by the small letters" "cap low " "$(rows "$OLD" "$H" москва)"
+    "$OLD" -f "$H" -v "from the old build" Берлин >/dev/null 2>&1
+    okeq "capitals: what the old build files later is found" "from the old build " "$(rows "$NEW" "$H" берлин)"
+    "$OLD" -f "$H" --compact -y >/dev/null 2>&1
+    okeq "capitals: and after the old build compacted" "cap low " "$(rows "$NEW" "$H" москва)"
+
+    # a mesh of one updated device and one that is not
+    P="$W/p"; Q="$W/q"; FF="$W/capfolder"; mkdir "$P" "$Q" "$FF"
+    both() { "$NEW" -f "$P" -y --sync-folder "$FF" >/dev/null 2>&1
+             "$OLD" -f "$Q" -y --sync-folder "$FF" >/dev/null 2>&1; }
+    "$NEW" -f "$P" -v "from new" Вена >/dev/null 2>&1
+    "$OLD" -f "$Q" -v "from old" Прага >/dev/null 2>&1
+    both; both
+    okeq "capitals mesh: the updated device has both" "from new /from old " \
+         "$(rows "$NEW" "$P" вена)/$(rows "$NEW" "$P" прага)"
+    okeq "capitals mesh: the old device has both" "from new /from old " \
+         "$(rows "$OLD" "$Q" Вена)$(rows "$OLD" "$Q" вена)/$(rows "$OLD" "$Q" Прага)"
+    sleep 1
+    qid=$("$OLD" -f "$Q" Прага 2>/dev/null | cut -d'|' -f1)
+    "$OLD" -f "$Q" --update "$qid" -- прага -Прага >/dev/null 2>&1
+    both; both; both
+    okeq "capitals mesh: a rename on the old device keeps the tag here" "from old " "$(rows "$NEW" "$P" прага)"
+    okeq "capitals mesh: and there" "from old " "$(rows "$OLD" "$Q" прага)"
+    n1="$("$NEW" -f "$P" --dump 2>/dev/null | sort)"; both; both
+    okeq "capitals mesh: it settles" "$n1" "$("$NEW" -f "$P" --dump 2>/dev/null | sort)"
+    both; "$NEW" -f "$Q" -y --sync-folder "$FF" >/dev/null 2>&1; both
+    okeq "capitals mesh: the laggard updates and nothing is lost" "from new /from old " \
+         "$(rows "$NEW" "$Q" Вена)/$(rows "$NEW" "$Q" Прага)"
+fi
+
 echo "  ---- upgrade: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

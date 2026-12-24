@@ -227,6 +227,29 @@ static void test_key_encode(void)
     CHECK(key_encode("a\\b", out, sizeof(out)) == 0 && strcmp(out, "a_b") == 0,
           "key_encode '\\' -> '_' (path safety)");
     CHECK(key_encode("", out, sizeof(out)) == -1, "key_encode empty -> -1");
+    CHECK(key_encode("МОСКВА", out, sizeof(out)) == 0 && strcmp(out, "москва") == 0 &&
+          key_encode("CAFÉ-Éclair", out, sizeof(out)) == 0 && strcmp(out, "café-éclair") == 0 &&
+          key_encode("Ștefan ΆΡΗΣ Ấm", out, sizeof(out)) == 0 && strcmp(out, "ștefan_άρησ_ấm") == 0,
+          "key_encode lowercases Cyrillic, Latin and Greek capitals");
+    CHECK(key_encode("İẞ日本", out, sizeof(out)) == 0 && strcmp(out, "İẞ日本") == 0,
+          "key_encode keeps a letter whose small one has another length, and one without case");
+    CHECK(key_encode("\xC4x\xC1\x81\xD0", out, sizeof(out)) == 0 &&
+          strcmp(out, "\xC4x\xC1\x81\xD0") == 0, "key_encode keeps bytes that are no UTF-8");
+    CHECK(key_encode_v1("CAFÉ Москва", out, sizeof(out)) == 0 && strcmp(out, "cafÉ_Москва") == 0,
+          "key_encode_v1: the older name, ASCII lowercased alone");
+    {   /* the whole table: the sum is over Unicode's own data, as in the pages'
+         * test (cdptest.c) and the app's (group_actions_test.dart) */
+        unsigned long c, sum = 0;
+        int same = 1;
+        for (c = 0; c < 0x3000; c++) {
+            unsigned long f = key_fold_cp(c);
+            char a[4], b[4];
+            sum = (sum * 31 + f) & 0xFFFFFFFFul;
+            same = same && key_fold_cp(f) == f && key_utf8_put(c, a) == key_utf8_put(f, b);
+        }
+        CHECK(sum == 1221838772ul, "fold: every letter as Unicode's lowercase has it");
+        CHECK(same, "fold: a folded letter folds to itself and keeps its length");
+    }
 }
 
 /* A key becomes a filename, so 255 bytes is the wall. Past it post_append could
@@ -1571,6 +1594,304 @@ static void test_untag_key(void)
     scratch_rm(dir);
 }
 
+/* What an index made by a release up to 0.3.48 holds: one posting per spelling, in
+ * id order (on a disk that ignores case the spellings share the file). */
+static void old_post(const char *dir, const char *shard, const char *name, long id)
+{
+    char p[AIS_PATH_MAX];
+    FILE *f;
+
+    snprintf(p, sizeof p, "%s/idx", dir);
+    mkdir(p, 0777);
+    snprintf(p, sizeof p, "%s/idx/%s", dir, shard);
+    mkdir(p, 0777);
+    snprintf(p, sizeof p, "%s/idx/%s/%s", dir, shard, name);
+    f = fopen(p, "a");
+    if (f != NULL) {
+        fprintf(f, "%ld\n", id);
+        fclose(f);
+    }
+}
+
+static void old_file(const char *dir, const char *name, const char *text, const char *mode)
+{
+    char p[AIS_PATH_MAX];
+    FILE *f;
+
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    f = fopen(p, mode);
+    if (f != NULL) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+/* Has the file NAME of the index at DIR this TEXT in it? */
+static int file_has(const char *dir, const char *name, const char *text)
+{
+    char p[AIS_PATH_MAX], buf[4096];
+    size_t n = 0;
+    FILE *f;
+
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    f = fopen(p, "r");
+    if (f != NULL) {
+        n = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+    }
+    buf[n] = '\0';
+    return strstr(buf, text) != NULL;
+}
+
+/* The spellings an older release kept apart become one key at the first open: found
+ * under any of them, a removed one stays removed, one renamed to another spelling
+ * stays on, and it holds after a compaction. */
+static void test_an_older_index_is_refiled(void)
+{
+    const char *dir = "/tmp/ais_ut_refold";
+    ais a;
+    struct idvec v;
+    struct tagvec t;
+    struct stat st;
+    int round;
+
+    scratch_rm(dir);
+    mkdir(dir, 0777);
+    old_file(dir, "store",
+             "1|2026-01-01T00:00:00Z|Москва trip|one\n"
+             "2|2026-01-01T00:00:00Z|москва|two\n"
+             "3|2026-01-01T00:00:00Z|Москва москва МОСКВА|three\n"
+             "4|2026-01-01T00:00:00Z|Рим рим|renamed to the small one\n"
+             "5|2026-01-01T00:00:00Z|лион Лион|renamed to the capital one\n"
+             "6|2026-01-01T00:00:00Z|Киев x|untagged\n"
+             "7|2026-01-01T00:00:00Z|nescafÉ|behind an ASCII letter\n", "w");
+    old_file(dir, "ktomb",
+             "4|2026-02-01T00:00:00Z|1111111111111111|Рим\n"
+             "5|2026-02-01T00:00:00Z|2222222222222222|лион\n"
+             "6|2026-02-01T00:00:00Z|3333333333333333|Киев\n"
+             "6|2026-02-01T00:00:00Z|3333333333333333|plain\n", "w");
+    old_file(dir, "katt",
+             "4|2026-02-01T00:00:00Z|1111111111111111|рим\n"
+             "5|2026-02-01T00:00:00Z|2222222222222222|Лион\n", "w");
+    old_post(dir, "М", "Москва", 1);  old_post(dir, "tr", "trip", 1);
+    old_post(dir, "м", "москва", 2);  old_post(dir, "М", "Москва", 3);
+    old_post(dir, "М", "МОСКВА", 3);  old_post(dir, "м", "москва", 3);
+    old_post(dir, "р", "рим", 4);     old_post(dir, "Л", "Лион", 5);
+    old_post(dir, "x", "x", 6);       old_post(dir, "ne", "nescafÉ", 7);
+
+    for (round = 0; round < 2; round++) {      /* the first open, then compacted */
+        CHECK(ais_open(&a, dir) == 0, "refold: the older index opens");
+        query(&a, AIS_AND, &v, 1, "Москва");
+        { long w[3] = {1, 2, 3}; CHECK(ids_eq(&v, w, 3), "refold: one spelling finds all"); }
+        query(&a, AIS_AND, &v, 2, "мОСКВА", "trip");
+        { long w[1] = {1}; CHECK(ids_eq(&v, w, 1), "refold: with another tag too"); }
+        query(&a, AIS_AND, &v, 1, "рим");
+        CHECK(v.n == 1, "refold: a tag renamed to its small spelling is on");
+        query(&a, AIS_AND, &v, 1, "лион");
+        CHECK(v.n == 1, "refold: a tag renamed to its capital spelling is on");
+        query(&a, AIS_AND, &v, 1, "киев");
+        CHECK(v.n == 0, "refold: a removed tag stays removed");
+        query(&a, AIS_AND, &v, 1, "NESCAFÉ");
+        CHECK(v.n == 1, "refold: a capital inside the key");
+        CHECK(ktomb_contains(&a, 6, "Киев") == 1 && ktomb_contains(&a, 6, "plain") == 1 &&
+              ktomb_contains(&a, 4, "рим") == 0 && ktomb_contains(&a, 5, "лион") == 0,
+              "refold: ktomb keeps what is off, and nothing that is on");
+        CHECK(file_has(dir, "ktomb", "06|2026-02-01T00:00:00Z|3333333333333333|Киев\n") &&
+              !file_has(dir, "ktomb", "06|2026-02-01T00:00:00Z|3333333333333333|plain\n"),
+              "refold: an entry says which release it speaks for");
+        t.n = 0;
+        ais_tags_prefix(&a, "м", 6, collect_tag, &t);
+        CHECK(t.n == 1 && strcmp(t.t[0].key, "москва") == 0 && t.t[0].count == 3,
+              "refold: one tag, each record counted once");
+        CHECK(ais_compact(&a) == 0 && stat("/tmp/ais_ut_refold/idx/.fold", &st) == 0,
+              "refold: it compacts, into a tree that needs no second look");
+        ais_close(&a);
+    }
+    CHECK(ais_open(&a, dir) == 0 && stat("/tmp/ais_ut_refold/idx/.fold", &st) == 0,
+          "refold: the tree is marked once it is done");
+    /* an older release beside this one files a new spelling into the marked tree */
+    old_post(dir, "П", "Прага", 7);
+    ais_close(&a);
+    ais_open(&a, dir);
+    query(&a, AIS_AND, &v, 1, "прага");
+    CHECK(v.n == 1, "refold: a capital shard is noticed later too");
+    ais_close(&a);
+    /* and takes a tag off there, which it holds under the old name */
+    old_file(dir, "ktomb", "1|2026-03-01T00:00:00Z|4444444444444444|Москва\n", "a");
+    ais_open(&a, dir);
+    query(&a, AIS_AND, &v, 1, "москва");
+    { long w[2] = {2, 3}; CHECK(ids_eq(&v, w, 2), "refold: its removal counts at the next open"); }
+    CHECK(ais_rename_key(&a, "Москва", "москва") == -1, "refold: a rename to the same key is refused");
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* A change of a tag's capitals only, as the three front ends send it, on an index
+ * that holds no removed tag yet: the tag stays, through a compaction too. */
+static void test_a_respelled_tag_stays(void)
+{
+    static const char *const as[][3] = {
+        { "Trip hotel", "-Trip trip", "trip" }, { "Рим hotel", "-рим Рим", "рим" } };
+    const char *dir = "/tmp/ais_ut_respell";
+    ais a;
+    struct idvec v;
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        scratch_rm(dir);
+        ais_open(&a, dir);
+        ais_put(&a, as[i][0], "note");
+        CHECK(ais_update(&a, 1, as[i][1]) >= 0, "respell: the edit is taken");
+        CHECK(ktomb_contains(&a, 1, as[i][2]) == 0, "respell: the tag is not marked removed");
+        CHECK(ais_compact(&a) == 0, "respell: compacts");
+        query(&a, AIS_AND, &v, 2, as[i][2], "hotel");
+        CHECK(v.n == 1, "respell: the record keeps the tag");
+        ais_close(&a);
+    }
+    scratch_rm(dir);
+}
+
+/* An older index whose idx/ was deleted, compacted: a removed tag stays removed. One
+ * key as long as a file name can be does not keep the others from being re-filed. */
+static void test_an_older_index_without_idx(void)
+{
+    const char *dir = "/tmp/ais_ut_refold2";
+    char big[2][255], line[800];
+    ais a;
+    struct idvec v;
+    int i, round;
+
+    for (i = 0; i < 127; i++) {
+        memcpy(big[0] + 2 * i, "Ж", 2);
+        memcpy(big[1] + 2 * i, "ж", 2);
+    }
+    big[0][254] = big[1][254] = '\0';
+    for (round = 0; round < 2; round++) {
+        scratch_rm(dir);
+        mkdir(dir, 0777);
+        snprintf(line, sizeof line, "1|2026-01-01T00:00:00Z|Киев x|one\n"
+                 "2|2026-01-01T00:00:00Z|Рим %s|two\n3|2026-01-01T00:00:00Z|%s|three\n", big[0], big[1]);
+        old_file(dir, "store", line, "w");
+        old_file(dir, "ktomb", "1|2026-02-01T00:00:00Z|3333333333333333|Киев\n", "w");
+        if (round == 1) {
+            old_post(dir, "x", "x", 1);      old_post(dir, "Р", "Рим", 2);
+            old_post(dir, "Ж", big[0], 2);   old_post(dir, "ж", big[1], 3);
+        }
+        ais_open(&a, dir);
+        if (round == 0)
+            CHECK(ais_compact(&a) == 0, "refold: an index with no idx/ compacts");
+        query(&a, AIS_AND, &v, 1, "киев");
+        CHECK(v.n == 0, "refold: the removed tag is not filed again");
+        query(&a, AIS_AND, &v, 1, "рим");
+        CHECK(v.n == 1, "refold: the other tags are filed");
+        query(&a, AIS_AND, &v, 1, big[0]);
+        CHECK(v.n == 2, "refold: the longest key is merged too");
+        CHECK(ais_update(&a, 2, strcat(strcpy(line, "-"), big[0])) >= 0 &&
+              (query(&a, AIS_AND, &v, 1, big[0]), v.n == 1), "refold: and can be taken off");
+        ais_close(&a);
+    }
+    scratch_rm(dir);
+}
+
+/* What a release up to 0.3.48 sends of a tag it holds in two spellings, which are one
+ * key here. Its A| shows what is on there, so its K| of the other spelling takes
+ * nothing off; a K| of the one it had does. Read twice, as a shared folder is. */
+static void test_an_older_release_syncs_spellings(void)
+{
+    static const struct { const char *here, *there, *facts; int on; const char *what; } as[] = {
+        { "Рим", "рим", "K|2026-03-01T00:00:00Z|%s|Рим\nT|2026-03-01T00:00:00Z|%s|рим\n", 1,
+          "a rename in one second" },
+        { "Рим", "рим", "K|2026-03-01T00:00:01Z|%s|Рим\nT|2026-03-01T00:00:00Z|%s|рим\n", 1,
+          "a rename over two" },
+        { "Рим", "Рим", "K|2026-03-01T00:00:00Z|%s|рим\n", 1, "the small spelling removed" },
+        { "Рим", "x", "K|2026-03-01T00:00:00Z|%s|Рим\n", 0, "the tag removed" },
+        { "рим", "x", "K|2026-03-01T00:00:00Z|%s|Рим\n", 0, "the tag removed, typed otherwise here" } };
+    const char *dir = "/tmp/ais_ut_oldsync";
+    char h[17], facts[400], out[4096];
+    ais a;
+    struct idvec v;
+    size_t i, n;
+    int again;
+    FILE *f;
+
+    content_hash("note", h);
+    for (i = 0; i < sizeof as / sizeof as[0]; i++) {
+        scratch_rm(dir);
+        ais_open(&a, dir);
+        ais_put_at(&a, as[i].here, "note", "2026-01-01T00:00:00Z");
+        snprintf(facts, sizeof facts, as[i].facts, h, h);
+        for (again = 0; again < 2; again++) {
+            f = tmpfile();
+            fprintf(f, "A|2026-01-01T00:00:00Z|%s|note\n%s", as[i].there, facts);
+            rewind(f);
+            feed_import_from(&a, f);
+            fclose(f);
+        }
+        ais_compact(&a);
+        query(&a, AIS_AND, &v, 1, "рим");
+        CHECK(v.n == as[i].on, as[i].what);
+        ais_close(&a);
+    }
+
+    /* and what this one sends it: the attach and the removal under the name it has */
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_put(&a, "Рим x", "note");
+    ais_update(&a, 1, "Вена");
+    ais_update(&a, 1, "-рим");
+    f = tmpfile();
+    feed_export(&a, f);
+    rewind(f);
+    n = fread(out, 1, sizeof out - 1, f);
+    out[n] = '\0';
+    fclose(f);
+    CHECK(strstr(out, "|Вена\n") != NULL && strstr(out, "|вена") == NULL, "old sync: a T| as typed");
+    CHECK(strstr(out, "|Рим\n") != NULL && strstr(out, "|рим") == NULL, "old sync: a K| as the note has it");
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* A tag held in two spellings is listed once, whether or not any tag was removed. */
+static void test_two_spellings_are_listed_once(void)
+{
+    const char *dir = "/tmp/ais_ut_listed";
+    char out[256];
+    ais a;
+    size_t n;
+    int i;
+    FILE *f;
+
+    scratch_rm(dir);
+    mkdir(dir, 0777);
+    old_file(dir, "store", "1|2026-01-01T00:00:00Z|Рим рим x|note\n", "w");
+    ais_open(&a, dir);
+    for (i = 0; i < 2; i++) {
+        f = tmpfile();
+        ais_dump(&a, f);
+        rewind(f);
+        n = fread(out, 1, sizeof out - 1, f);
+        out[n] = '\0';
+        fclose(f);
+        CHECK(strcmp(out, i == 0 ? "Рим x -v note\n" : "Рим -v note\n") == 0, "listed once");
+        ais_update(&a, 1, "-x");
+    }
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* A file cut short by a full disk is not taken for a whole one. */
+static void test_a_failed_write_is_noticed(void)
+{
+    FILE *f = fopen("/dev/full", "w");
+    int i;
+
+    if (f == NULL)
+        return;                              /* Linux has it */
+    for (i = 0; i < 20000; i++)
+        fputs("line\n", f);
+    CHECK(store_side_close(f) != 0, "a failed write is noticed at the close");
+}
+
 /* ---- find: value substring; key ignored; tombstoned records drop out ---- */
 static void test_find(void)
 {
@@ -1599,6 +1920,13 @@ static void test_find(void)
     CHECK(ais_find(&a, "trip", fp) == 0, "find 'trip' -> 0 matches");
     rewind(fp); got = fread(buf, 1, sizeof(buf) - 1, fp); buf[got] = '\0'; fclose(fp);
     CHECK(got == 0, "find: key text is not matched");
+
+    ais_put(&a, "words", "Рецепт: CAFÉ \xA9");
+    fp = tmpfile();
+    CHECK(ais_find(&a, "рецепт: café", fp) == 1 && ais_find(&a, "РЕЦЕПТ", fp) == 1,
+          "find: any case outside ASCII too");
+    CHECK(ais_find(&a, "©", fp) == 0, "find: a stray byte is not the letter with its number");
+    fclose(fp);
 
     CHECK(ais_del(&a, 3) == 0, "find: del id 3 -> 0");
     fp = tmpfile();
@@ -2441,55 +2769,26 @@ static void test_tags_prefix(void)
         CHECK(v.n == 1 && strcmp(v.t[0].key, "network") == 0,
               "tags_prefix: an oversized tomb still hides the dead-only key");
     }
-    /* non-ASCII case: keys keep it on disk (two shards; one on a case-insensitive
-     * disk, where the lookup must not read it twice), completions fold it */
+    /* a capital outside ASCII is folded in the key and in the prefix */
     ais_put(&a, "Рецепт", "capitalised by the keyboard");
     ais_put(&a, "рецепт2 рис", "typed lower");
     ais_put(&a, "Éclair éclat", "Latin-1 both ways");
+    ais_put(&a, "xÉa Xéb", "an ASCII letter first");
     v.n = 0;
     ais_tags_prefix(&a, "ре", 6, collect_tag, &v);
     CHECK(v.n == 2, "tags_prefix: lower Cyrillic prefix finds both cases");
     v.n = 0;
-    ais_tags_prefix(&a, "Ре", 6, collect_tag, &v);
-    CHECK(v.n == 2, "tags_prefix: capitalised Cyrillic prefix finds both cases");
-    v.n = 0;
     ais_tags_prefix(&a, "РЕЦЕП", 6, collect_tag, &v);
     CHECK(v.n == 2, "tags_prefix: the fold covers the whole prefix");
     v.n = 0;
-    ais_tags_prefix(&a, "р", 6, collect_tag, &v);
-    CHECK(v.n == 3, "tags_prefix: one Cyrillic letter spans both case shards");
+    ais_tags_prefix(&a, "Р", 6, collect_tag, &v);
+    CHECK(v.n == 3, "tags_prefix: one Cyrillic letter");
     v.n = 0;
     ais_tags_prefix(&a, "éc", 6, collect_tag, &v);
     CHECK(v.n == 2, "tags_prefix: Latin-1 folds too");
-    /* a case-insensitive disk (macOS, Windows) makes idx/Р/ and idx/р/ ONE
-     * directory, which the CI runner's APFS showed: every Cyrillic key came back
-     * twice. A symlink stands in for that disk here; the lookup reads the
-     * directory once (same inode) and would drop a repeat anyway. */
-    {
-        const char *d2 = "/tmp/ais_ut_tagsprefix_ci";
-        ais b;
-        char cmd[AIS_PATH_MAX * 2];
-        scratch_rm(d2);
-        CHECK(ais_open(&b, d2) == 0, "tags_prefix(ci): scratch index opens");
-        ais_put(&b, "Рецепт Рис", "both capitalised: one shard");
-        snprintf(cmd, sizeof cmd, "ln -s '%s/idx/Р' '%s/idx/р'", d2, d2);
-        CHECK(system(cmd) == 0, "tags_prefix(ci): the lower-case shard is the upper-case one");
-        v.n = 0;
-        ais_tags_prefix(&b, "ре", 6, collect_tag, &v);
-        CHECK(v.n == 1 && strcmp(v.t[0].key, "Рецепт") == 0,
-              "tags_prefix(ci): one directory under two names is read once");
-        v.n = 0;
-        ais_tags_prefix(&b, "р", 6, collect_tag, &v);
-        CHECK(v.n == 2, "tags_prefix(ci): a one-letter prefix is not doubled either");
-        ais_close(&b);
-        scratch_rm(d2);
-    }
-    CHECK(key_fold_cp(0x401) == 0x451 && key_upper_cp(0x451) == 0x401, "fold: Ё <-> ё");
-    CHECK(key_fold_cp(0x3A3) == 0x3C3 && key_fold_cp(0x3A2) == 0x3A2, "fold: Σ -> σ, the gap stays");
-    CHECK(key_fold_cp(0x139) == 0x13A && key_fold_cp(0x138) == 0x138, "fold: Ĺ -> ĺ, ĸ alone");
-    CHECK(key_fold_cp(0xD7) == 0xD7 && key_upper_cp(0xF7) == 0xF7, "fold: × and ÷ are not letters");
-    CHECK(key_fold_prefix("x\xff", "X\xff") == 1 && key_fold_prefix("ab", "abc") == 0,
-          "fold_prefix: a stray byte compares as itself; a longer prefix fails");
+    v.n = 0;
+    ais_tags_prefix(&a, "XÉ", 6, collect_tag, &v);
+    CHECK(v.n == 2, "tags_prefix: and behind an ASCII letter");
 
     /* the embed seam: same rows as "count|key" lines */
     {
@@ -6337,13 +6636,13 @@ static void test_shard_prefix_is_a_whole_character(void)
     scratch_rm(dir);
 }
 
-/* Key encoding must not ask the LOCALE anything. ctype.h answers differently for
- * bytes >= 0x80 depending on libc and locale -- macOS in a UTF-8 locale calls
- * 0x80-0x9F control, glibc in the C locale does not -- and those are exactly the
- * UTF-8 continuation bytes in Cyrillic. The same key then encoded to two
- * different names on two devices, so recall missed and a mesh filed one key
- * twice. */
-static void test_key_encoding_is_ascii_only(void)
+/* Key encoding must not ask the LOCALE anything, case included (key_fold_cp).
+ * ctype.h answers differently for bytes >= 0x80 depending on libc and locale --
+ * macOS in a UTF-8 locale calls 0x80-0x9F control, glibc in the C locale does not --
+ * and those are exactly the UTF-8 continuation bytes in Cyrillic. The same key then
+ * encoded to two different names on two devices, so recall missed and a mesh filed
+ * one key twice. */
+static void test_key_encoding_asks_no_locale(void)
 {
     char enc[AIS_KEY_MAX];
 
@@ -6351,8 +6650,8 @@ static void test_key_encoding_is_ascii_only(void)
           "keyenc: a Cyrillic key survives byte for byte");
     CHECK(key_encode("MiXeD", enc, sizeof enc) == 0 && strcmp(enc, "mixed") == 0,
           "keyenc: ASCII still folds to lower case");
-    CHECK(key_encode("Ключ", enc, sizeof enc) == 0 && strcmp(enc, "Ключ") == 0,
-          "keyenc: and a non-ASCII capital is left alone, as documented");
+    CHECK(key_encode("Ключ", enc, sizeof enc) == 0 && strcmp(enc, "ключ") == 0,
+          "keyenc: and so does a Cyrillic capital");
     {   /* every byte from 0x80 to 0x9F passes through unchanged */
         char in[34], want[34];
         int i, b;
@@ -9779,6 +10078,12 @@ int main(void)
     printf("stats:\n");
     test_stats();
     printf("find:\n");
+    test_an_older_index_is_refiled();
+    test_an_older_index_without_idx();
+    test_an_older_release_syncs_spellings();
+    test_two_spellings_are_listed_once();
+    test_a_failed_write_is_noticed();
+    test_a_respelled_tag_stays();
     test_find();
     printf("record:\n");
     test_record_fastpath();
@@ -9917,7 +10222,7 @@ int main(void)
     printf("a shard name is a whole character:\n");
     test_shard_prefix_is_a_whole_character();
     printf("key encoding asks the locale nothing:\n");
-    test_key_encoding_is_ascii_only();
+    test_key_encoding_asks_no_locale();
     printf("an export carries only the documents records point at:\n");
     test_export_leaves_orphan_blobs_behind();
     printf("the offset index survives a compaction that drops the top ids:\n");

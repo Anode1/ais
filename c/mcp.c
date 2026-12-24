@@ -1160,8 +1160,7 @@ static const char INSTR_RECALL[] =
     "Recall is exact, not fuzzy. Before giving that answer, retry with match any, then call tags "
     "to see the words they use, which are often a singular or a short form of the word you tried. "
     "Then say plainly that nothing is filed under those keys, and offer to search the values "
-    "with find. Keys fold ASCII case, so there is no point retrying one in another case, "
-    "unless it has letters outside ASCII, which fold nowhere.";
+    "with find. Keys fold case, so there is no point retrying one in another case.";
 
 /* ---- the tool list ------------------------------------------------------
  * Written out rather than generated: the descriptions are what a model reads
@@ -1173,8 +1172,7 @@ static const char TOOLS[] =
     "ssh tunnel; 'what do I have on venice' is recall with the key venice. "
     "Returns one 'id|value' per line. "
     "Keys are the user's vocabulary, not a fixed namespace: call tags first if you do not know them, "
-    "and keys fold ASCII case, so Venice finds venice; nothing else folds, and a key with "
-    "non-ASCII letters matches only as it was filed. "
+    "and keys fold case, so Venice finds venice; an accent is not folded. "
     "A wrong key returns nothing rather than something plausible. "
     "A value starting with 'blobs/' is a document file, named relative to the index directory "
     "given above; one that does not resolve inside that directory comes back withheld. "
@@ -1230,7 +1228,7 @@ static const char TOOL_SAVE[] =
     "that file's path, so recall returns the path and find cannot search the text. "
     "A request line is at most 65535 bytes, so a document larger than about 64 KB is saved "
     "with 'ais --doc' at a terminal, not through this tool. "
-    "Keys fold ASCII case, so a key with non-ASCII letters is filed exactly as it is typed. ";
+    "Keys fold case: Venice and venice are one key. ";
 
 /* The key rule, one of two, then the schema. */
 static const char TOOL_SAVE_ASK[] =

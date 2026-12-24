@@ -14,7 +14,7 @@
 #include "compact.h"
 #include "doc.h"        /* ais_doc_discard: a dropped line's blob goes with it */
 #include "log.h"        /* debug: report a recovered idx/ */
-#include "key.h"      /* ktomb stores and compares keys in key_encode() form */
+#include "key.h"      /* ktomb and katt compare keys in key_encode() form */
 #include "post.h"
 #include "store.h"
 #include "win.h"          /* lstat/mkdir shims on native Windows; empty on POSIX */
@@ -43,7 +43,7 @@ int tomb_append(const ais *a, long id, const char *ts, const char *hash)
     if (fp == NULL)
         return -1;
     fprintf(fp, "%ld|%s|%s\n", id, ts ? ts : "", hash ? hash : "");
-    if (fclose(fp) != 0)
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -224,7 +224,7 @@ int tomb_remove_hash(const ais *a, const char *hash)
         kept++;
     }
     fclose(in);
-    if (fclose(out) != 0) { unlink(tmp); return -1; }
+    if (store_side_close(out) != 0) { unlink(tmp); return -1; }
     if (!removed)   { unlink(tmp); return 0; }
     if (kept == 0)  { unlink(tmp); unlink(path); return 0; }
     if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
@@ -260,7 +260,7 @@ int tomb_remove(const ais *a, long id)
         kept++;
     }
     fclose(in);
-    if (fclose(out) != 0) { unlink(tmp); return -1; }
+    if (store_side_close(out) != 0) { unlink(tmp); return -1; }
     if (!removed)   { unlink(tmp); return 0; }
     if (kept == 0)  { unlink(tmp); unlink(path); return 0; }
     if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
@@ -331,26 +331,55 @@ static long kfile_peek(const char *line, const char **kp, size_t *klen)
     return atol(line);
 }
 
-/* KEY is stored and compared in its key_encode() form throughout this file: that
- * is the identity the postings use, so a detach of "doc" matches a stored "Doc"
- * (under a raw strcmp it does not, and compaction RESURRECTS the removed key),
- * and encoding folds the '|' that would otherwise split the line itself. */
+/* A key outside ASCII in ktomb: did a release up to 0.3.48 write this entry? It held
+ * two spellings for two keys, so its entry takes off the one it names. An entry made
+ * since takes off the key, and has a 0 before the id, which every release reads as
+ * the same number. */
+static int kfile_older(const char *line)
+{
+    const char *k;
+    size_t n;
+
+    return line[0] != '0' && key_beyond_ascii(line) && kfile_peek(line, &k, &n) >= 0 &&
+           n <= AIS_KEY_NAME_MAX && key_beyond_ascii(k);
+}
+
+/* Keys are compared in their key_encode() form throughout this file: that is the
+ * identity the postings use, so a detach of "doc" matches a stored "Doc" (under a raw
+ * strcmp it does not, and compaction RESURRECTS the removed key). They are stored as
+ * key_encode_v1 has them, the name an older release knows the key by when the line
+ * reaches it, in a sync or in a shared folder; either encoding folds the '|' that
+ * would otherwise split the line itself. */
+static int kfile_is(const char *k, size_t klen, const char *enc)
+{
+    char raw[AIS_KEY_MAX], e[AIS_KEY_MAX];
+
+    if (strlen(enc) != klen || klen >= sizeof raw)
+        return 0;                            /* encoding keeps the length */
+    if (memcmp(k, enc, klen) == 0)
+        return 1;
+    memcpy(raw, k, klen);
+    raw[klen] = '\0';
+    return key_beyond_ascii(raw) && key_encode(raw, e, sizeof e) == 0 && strcmp(e, enc) == 0;
+}
+
 static int kfile_append(const ais *a, const char *file, long id, const char *ts,
-                        const char *hash, const char *key)
+                        const char *hash, const char *key, int whole)
 {
     char path[AIS_PATH_MAX];
     char enc[AIS_KEY_MAX];
     FILE *fp;
 
-    if (key_encode(key, enc, sizeof enc) != 0)
+    if (key_encode_v1(key, enc, sizeof enc) != 0)
         return -1;
     if (compact_path(a, file, path, sizeof(path)) != 0)
         return -1;
     fp = store_side_append(path);
     if (fp == NULL)
         return -1;
-    fprintf(fp, "%ld|%s|%s|%s\n", id, ts ? ts : "", hash ? hash : "", enc);
-    if (fclose(fp) != 0)
+    fprintf(fp, "%s%ld|%s|%s|%s\n", whole && key_beyond_ascii(enc) ? "0" : "",
+            id, ts ? ts : "", hash ? hash : "", enc);
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -398,7 +427,8 @@ static int kfile_contains(const ais *a, const char *file, long id, const char *k
 
     while (store_side_gets(line, sizeof(line), fp) != NULL) {
         const char *ts, *h, *k = NULL;
-        if (kfile_parse(line, &ts, &h, &k) == id && k != NULL && strcmp(k, enc) == 0) {
+        if (kfile_parse(line, &ts, &h, &k) == id && k != NULL &&
+            kfile_is(k, strlen(k), enc)) {
             found = 1;
             break;
         }
@@ -407,8 +437,8 @@ static int kfile_contains(const ais *a, const char *file, long id, const char *k
     return found;
 }
 
-/* Like kfile_contains, but also copies the ts of (ID,KEY) into TS (the LAST
- * matching entry = latest append; "" for a legacy no-ts entry). Returns 1 if the
+/* Like kfile_contains, but also copies the ts of (ID,KEY) into TS (the latest;
+ * "" for a legacy no-ts entry). Returns 1 if the
  * pair is recorded, 0 if not, -1 on error. Lets an attach and a detach LWW. */
 static int kfile_lookup(const ais *a, const char *file, long id, const char *key,
                         char *ts, size_t tsz)
@@ -432,9 +462,10 @@ static int kfile_lookup(const ais *a, const char *file, long id, const char *key
 
     while (store_side_gets(line, sizeof(line), fp) != NULL) {
         const char *kts, *h, *k = NULL;
-        if (kfile_parse(line, &kts, &h, &k) == id && k != NULL && strcmp(k, enc) == 0) {
-            found = 1;                        /* keep scanning: last wins */
-            if (ts != NULL && tsz > 0 && kts != NULL) {
+        if (kfile_parse(line, &kts, &h, &k) == id && k != NULL &&
+            kfile_is(k, strlen(k), enc)) {
+            found = 1;                        /* keep scanning: the latest wins */
+            if (ts != NULL && tsz > 0 && kts != NULL && strcmp(kts, ts) > 0) {
                 strncpy(ts, kts, tsz - 1);
                 ts[tsz - 1] = '\0';
             }
@@ -452,14 +483,11 @@ static int kfile_remove(const ais *a, const char *file, long id, const char *key
     char orig[AIS_LINE_MAX];
     char enc[AIS_KEY_MAX];
     FILE *in, *out;
-    size_t elen = 0;
     long kept = 0;
     int removed = 0;
 
     if (key != NULL && key_encode(key, enc, sizeof enc) != 0)
         return -1;
-    if (key != NULL)
-        elen = strlen(enc);
     if (compact_path(a, file, path, sizeof(path)) != 0)
         return -1;
     in = fopen(path, "r");
@@ -480,7 +508,7 @@ static int kfile_remove(const ais *a, const char *file, long id, const char *key
         size_t klen = 0;
         /* matched in place; the line is emitted verbatim, so nothing may write to it */
         if (kfile_peek(orig, &k, &klen) == id && k != NULL &&
-            (key == NULL || (klen == elen && memcmp(k, enc, klen) == 0))) {
+            (key == NULL || kfile_is(k, klen, enc))) {
             removed = 1;
             continue;                                /* drop this pair */
         }
@@ -488,7 +516,7 @@ static int kfile_remove(const ais *a, const char *file, long id, const char *key
         kept++;
     }
     fclose(in);
-    if (fclose(out) != 0) {
+    if (store_side_close(out) != 0) {
         unlink(tmp);
         return -1;
     }
@@ -540,14 +568,14 @@ static int kfile_rehash(const ais *a, const char *file, long id, const char *has
         const char *ts, *h, *k;
         snprintf(work, sizeof work, "%s", orig);
         if (kfile_parse(work, &ts, &h, &k) == id && h[0] != '\0' && strcmp(h, hash) != 0) {
-            fprintf(out, "%ld|%s|%s|%s\n", id, ts, hash, k);
+            fprintf(out, "%s|%s|%s|%s\n", work, ts, hash, k);   /* the id as it was */
             changed = 1;
             continue;
         }
         fputs(orig, out);
     }
     fclose(in);
-    if (fclose(out) != 0) { unlink(tmp); return -1; }
+    if (store_side_close(out) != 0) { unlink(tmp); return -1; }
     if (!changed)         { unlink(tmp); return 0; }
     if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
     return 0;
@@ -566,11 +594,9 @@ static int kfile_replace(const ais *a, const char *file, long id,
     char orig[AIS_LINE_MAX];
     char enc[AIS_KEY_MAX];
     FILE *in, *out;
-    size_t elen;
 
     if (key == NULL || key_encode(key, enc, sizeof enc) != 0)
         return -1;
-    elen = strlen(enc);
     if (compact_path(a, file, path, sizeof(path)) != 0)
         return -1;
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
@@ -585,15 +611,15 @@ static int kfile_replace(const ais *a, const char *file, long id,
         while (store_side_gets(orig, sizeof(orig), in) != NULL) {
             const char *k = NULL;
             size_t klen = 0;
-            if (kfile_peek(orig, &k, &klen) == id && k != NULL &&
-                klen == elen && memcmp(k, enc, klen) == 0)
+            if (kfile_peek(orig, &k, &klen) == id && k != NULL && kfile_is(k, klen, enc))
                 continue;                    /* the entry being replaced */
             fputs(orig, out);
         }
         fclose(in);
     }
+    key_encode_v1(key, enc, sizeof enc);
     fprintf(out, "%ld|%s|%s|%s\n", id, ts ? ts : "", hash ? hash : "", enc);
-    if (fclose(out) != 0) {
+    if (store_side_close(out) != 0) {
         unlink(tmp);
         return -1;
     }
@@ -602,6 +628,171 @@ static int kfile_replace(const ais *a, const char *file, long id,
         return -1;
     }
     return 0;
+}
+
+/* One batch of older entries. ALT is the spellings the record's line has of the same
+ * key, each as that release filed it. */
+#define REFOLD_BATCH 64
+struct refold {
+    int n, left;
+    struct {
+        long id;
+        int seen, off;
+        char ts[AIS_TS_MAX], hash[17], key[AIS_KEY_NAME_MAX + 1], alt[2 * AIS_KEY_NAME_MAX + 2];
+    } e[REFOLD_BATCH];
+};
+
+/* The next of the space-separated keys at *P into TOK, 0 when there is none left. One
+ * too long to be filed is passed over. */
+static int next_key(const char **p, char tok[AIS_KEY_MAX])
+{
+    size_t n;
+
+    do {
+        *p += strspn(*p, " \t");
+        n = strcspn(*p, " \t");
+        if (n > 0 && n <= AIS_KEY_NAME_MAX)
+            memcpy(tok, *p, n);
+        *p += n;
+    } while (n > AIS_KEY_NAME_MAX);
+    tok[n] = '\0';
+    return n > 0;
+}
+
+static int refold_seek(long id, const char *ts, const char *keys, const char *value, void *vp)
+{
+    struct refold *r = vp;
+    char tok[AIS_KEY_MAX], v1[AIS_KEY_MAX], enc[AIS_KEY_MAX];
+    int i;
+
+    (void)ts; (void)value;
+    for (i = 0; i < r->n; i++) {
+        const char *p = keys;
+        char *alt = r->e[i].alt;
+        size_t left = sizeof r->e[i].alt;
+        if (r->e[i].id != id || r->e[i].seen)
+            continue;                        /* the first line carries the keys */
+        r->e[i].seen = 1;
+        r->left--;
+        while (next_key(&p, tok))
+            if (key_encode(tok, enc, sizeof enc) == 0 &&
+                kfile_is(r->e[i].key, strlen(r->e[i].key), enc) &&
+                key_encode_v1(tok, v1, sizeof v1) == 0 && strlen(v1) + 1 < left) {
+                int n = snprintf(alt, left, "%s ", v1);
+                alt += n;
+                left -= (size_t)n;
+            }
+    }
+    return (r->left == 0) ? -2 : 0;          /* nothing left to look for; -1 is an error */
+}
+
+/* One ktomb entry against the batch: which spellings it takes off. */
+static void refold_named(struct refold *r, const char *line)
+{
+    char tok[AIS_KEY_MAX], enc[AIS_KEY_MAX];
+    const char *k, *p;
+    size_t n;
+    long id = kfile_peek(line, &k, &n);
+    int i;
+
+    for (i = 0; i < r->n; i++) {
+        if (r->e[i].id != id)
+            continue;
+        if (line[0] == '0' && key_encode(r->e[i].key, enc, sizeof enc) == 0 && kfile_is(k, n, enc))
+            r->e[i].off = 1;
+        for (p = r->e[i].alt; next_key(&p, tok); )
+            if (strlen(tok) == n && memcmp(k, tok, n) == 0)
+                memset(r->e[i].alt + (p - r->e[i].alt) - n, ' ', n);
+    }
+}
+
+/* Settle the entries of ktomb an older release wrote. One goes when its record still
+ * has the key in a spelling no entry names: they are one key now, and it is on. The
+ * others take the 0 (kfile_older). The posting is made to agree where it may not: ON,
+ * since on a disk that ignores case the two spellings shared one, and OFF in a tree
+ * filed under one key before that release wrote the entry. The records are found a
+ * batch at a time, as ais_merge_attach_many does: an edit of the tags leaves no "off"
+ * to seek by. */
+static int ktomb_refold(ais *a, int on_too, int off_too)
+{
+    char path[AIS_PATH_MAX], tmp[AIS_PATH_MAX], line[AIS_LINE_MAX], tok[AIS_KEY_MAX];
+    struct refold r;
+    FILE *in, *out, *again;
+    int more = 1, i, rc = 0;
+
+    if (compact_path(a, "ktomb", path, sizeof(path)) != 0 ||
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
+        return -1;
+    in = fopen(path, "r");
+    if (in == NULL)
+        return (errno == ENOENT) ? 0 : -1;
+    out = fopen(tmp, "w");
+    if (out == NULL) {
+        fclose(in);
+        return -1;
+    }
+    while (more && rc == 0) {
+        r.n = 0;
+        while (r.n < REFOLD_BATCH && (more = store_side_gets(line, sizeof(line), in) != NULL)) {
+            const char *ts, *h, *k;
+            if (!kfile_older(line)) {
+                fputs(line, out);
+                continue;
+            }
+            r.e[r.n].id = kfile_parse(line, &ts, &h, &k);
+            r.e[r.n].seen = r.e[r.n].off = 0;
+            r.e[r.n].alt[0] = '\0';
+            snprintf(r.e[r.n].ts, sizeof r.e[0].ts, "%s", ts);
+            snprintf(r.e[r.n].hash, sizeof r.e[0].hash, "%s", h);
+            snprintf(r.e[r.n].key, sizeof r.e[0].key, "%s", k);
+            r.n++;
+        }
+        r.left = r.n;
+        if (r.n > 0) {
+            if (store_each_record(a, refold_seek, &r) == -1 || (again = fopen(path, "r")) == NULL)
+                rc = -1;
+            else {
+                while (store_side_gets(line, sizeof(line), again) != NULL)
+                    refold_named(&r, line);
+                fclose(again);
+            }
+        }
+        for (i = 0; i < r.n && rc == 0; i++) {
+            const char *p = r.e[i].alt;
+            int on = !r.e[i].off && next_key(&p, tok);
+
+            if (!on)
+                fprintf(out, "0%ld|%s|%s|%s\n", r.e[i].id, r.e[i].ts, r.e[i].hash, r.e[i].key);
+            if (on && on_too)
+                rc = post_insert(a, r.e[i].key, r.e[i].id);
+            if (!on && off_too)
+                rc = post_remove(a, r.e[i].key, r.e[i].id);
+        }
+    }
+    fclose(in);
+    if (store_side_close(out) != 0 || rc != 0 || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+/* Has ktomb an entry of an older release? 1, 0, -1. */
+static int ktomb_older(const ais *a)
+{
+    char path[AIS_PATH_MAX], line[AIS_LINE_MAX];
+    FILE *fp;
+    int found = 0;
+
+    if (compact_path(a, "ktomb", path, sizeof(path)) != 0)
+        return -1;
+    fp = fopen(path, "r");
+    if (fp == NULL)
+        return (errno == ENOENT) ? 0 : -1;
+    while (!found && store_side_gets(line, sizeof(line), fp) != NULL)
+        found = kfile_older(line);
+    fclose(fp);
+    return found;
 }
 
 static int kfile_active(const ais *a, const char *file)
@@ -622,7 +813,7 @@ static int kfile_active(const ais *a, const char *file)
  * is an append-only log of removals, katt one entry per pair (the time it was last
  * attached), so katt_set replaces rather than appends. */
 int ktomb_append(const ais *a, long id, const char *ts, const char *hash, const char *key)
-{ return kfile_append(a, "ktomb", id, ts, hash, key); }
+{ return kfile_append(a, "ktomb", id, ts, hash, key, 1); }
 int ktomb_each(const ais *a, ktomb_cb cb, void *ctx)  { return kfile_each(a, "ktomb", cb, ctx); }
 int ktomb_contains(const ais *a, long id, const char *key)
 { return kfile_contains(a, "ktomb", id, key); }
@@ -641,7 +832,7 @@ int katt_set(const ais *a, long id, const char *ts, const char *hash, const char
     return kfile_replace(a, "katt", id, ts, hash, key);
 }
 int katt_add(const ais *a, long id, const char *ts, const char *hash, const char *key)
-{ return kfile_append(a, "katt", id, ts, hash, key); }
+{ return kfile_append(a, "katt", id, ts, hash, key, 0); }
 int katt_lookup(const ais *a, long id, const char *key, char *ts, size_t tsz)
 { return kfile_lookup(a, "katt", id, key, ts, tsz); }
 int katt_each(const ais *a, ktomb_cb cb, void *ctx)   { return kfile_each(a, "katt", cb, ctx); }
@@ -662,7 +853,7 @@ int edits_append(const ais *a, const char *ts, const char *hash, const char *val
     if (fp == NULL)
         return -1;
     fprintf(fp, "%s|%s|%s\n", ts, hash, value);
-    if (fclose(fp) != 0)
+    if (store_side_close(fp) != 0)
         return -1;
     return 0;
 }
@@ -745,7 +936,7 @@ int edits_purge(const ais *a)
     if (P.out == NULL) { edits_mem_free(&m); return -1; }
     {
         int ok = (edits_each(a, edits_purge_cb, &P) >= 0 && !P.err);
-        if (fclose(P.out) != 0)
+        if (store_side_close(P.out) != 0)
             ok = 0;
         edits_mem_free(&m);
         if (!ok || rename(newp, path) != 0) { remove(newp); return -1; }
@@ -1181,7 +1372,7 @@ static int slot_forget_dead(const ais *a, const char *file)
         if (fseek(f, (id - 1) * (long)MTS_W, SEEK_SET) != 0 ||
             fwrite(slot, 1, MTS_W, f) != MTS_W) { rc = -1; break; }
     }
-    if (fclose(f) != 0)
+    if (store_side_close(f) != 0)
         rc = -1;
     return rc;
 }
@@ -1254,9 +1445,32 @@ struct compact_ctx {
     int   error;
 };
 
-/* Write KEYS minus any key detached from ID (per ktomb) into OUT. Tokens are
- * space-separated, order preserved. Returns 0, or -1 on error / overflow. */
-static int compact_visible_keys(const ais *a, long id, const char *keys,
+/* Is a key of the LEN bytes at KEYS, space-separated, the same one as TOK? */
+static int compact_has_key(const char *keys, size_t len, const char *tok)
+{
+    char one[AIS_KEY_MAX], have[AIS_KEY_MAX], want[AIS_KEY_MAX];
+    const char *end = keys + len;
+    size_t n;
+
+    if (key_encode(tok, want, sizeof want) != 0)
+        return 0;
+    for (; keys < end; keys += n + 1) {
+        n = strcspn(keys, " ");
+        if (n < sizeof one) {
+            memcpy(one, keys, n);
+            one[n] = '\0';
+            if (key_encode(one, have, sizeof have) == 0 && strcmp(have, want) == 0)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/* Write KEYS into OUT minus any key detached from ID (per ktomb, when FILTER) and
+ * any second spelling of one already written, which only a key outside ASCII has
+ * (releases up to 0.3.48): a posting takes an id once. Tokens
+ * are space-separated, order preserved. Returns 0, or -1 on error / overflow. */
+static int compact_visible_keys(const ais *a, long id, const char *keys, int filter,
                                 char *out, size_t outsz)
 {
     char buf[AIS_LINE_MAX];
@@ -1270,11 +1484,11 @@ static int compact_visible_keys(const ais *a, long id, const char *keys,
     out[0] = '\0';
     for (tok = strtok_r(buf, " \t", &save); tok != NULL;
          tok = strtok_r(NULL, " \t", &save)) {
-        int t = ktomb_contains(a, id, tok);
+        int t = filter ? ktomb_contains(a, id, tok) : 0;
         if (t < 0)
             return -1;
-        if (t == 1)
-            continue;                /* detached: strip permanently */
+        if (t == 1 || (key_beyond_ascii(tok) && compact_has_key(out, used, tok)))
+            continue;                /* detached, or there already: strip permanently */
         n = snprintf(out + used, outsz - used, "%s%s", used ? " " : "", tok);
         if (n < 0 || used + (size_t)n >= outsz)
             return -1;
@@ -1293,7 +1507,6 @@ static int compact_line(long id, const char *ts, const char *keys,
     int t = tomb_contains(c->a, id);
     char keysbuf[AIS_LINE_MAX];
     char fkeys[AIS_LINE_MAX];
-    const char *wkeys = keys;                /* keys to write + re-post */
     char *tok, *save;
     long offset;
     int n;
@@ -1315,19 +1528,16 @@ static int compact_line(long id, const char *ts, const char *keys,
         return 0;
     }
 
-    if (c->filter) {                         /* strip keys detached from this id */
-        if (compact_visible_keys(c->a, id, keys, fkeys, sizeof(fkeys)) != 0) {
-            c->error = 1;
-            return -1;
-        }
-        wkeys = fkeys;
+    if (compact_visible_keys(c->a, id, keys, c->filter, fkeys, sizeof(fkeys)) != 0) {
+        c->error = 1;
+        return -1;
     }
 
     offset = ftell(c->out);                  /* this line's offset in store.new */
     if (ts != NULL && ts[0] != '\0')
-        fprintf(c->out, "%ld|%s|%s|%s\n", id, ts, wkeys, value);
+        fprintf(c->out, "%ld|%s|%s|%s\n", id, ts, fkeys, value);
     else
-        fprintf(c->out, "%ld|%s|%s\n", id, wkeys, value);
+        fprintf(c->out, "%ld|%s|%s\n", id, fkeys, value);
 
     /* Re-index keys once per record, on its FIRST appearance: records are first
      * written in id order, so a record's first line is the one whose id exceeds
@@ -1347,7 +1557,7 @@ static int compact_line(long id, const char *ts, const char *keys,
     c->last_off_id = id;
     c->maxid = id;
 
-    n = snprintf(keysbuf, sizeof(keysbuf), "%s", wkeys);
+    n = snprintf(keysbuf, sizeof(keysbuf), "%s", fkeys);
     if (n < 0 || (size_t)n >= sizeof(keysbuf)) {
         c->error = 1;
         return -1;
@@ -1413,7 +1623,7 @@ static int tomb_keep_hashed_x(ais *a, int purge)
         }
     }
     if (fclose(in) != 0) { fclose(out); remove(tmp); return -1; }
-    if (fflush(out) != 0 || fclose(out) != 0) { remove(tmp); return -1; }
+    if (store_side_close(out) != 0) { remove(tmp); return -1; }
     if (rename(tmp, path) != 0) { remove(tmp); return -1; }
     return 0;
 }
@@ -1447,14 +1657,13 @@ static int ktomb_keep_hashed_x(ais *a, int purge)
              * testable. The key stays: ktomb_contains needs (id,key) to keep
              * suppressing it here, and the key name is in idx/ and the store
              * anyway -- only the EXPORT carried it to other people. */
-            long id = strtol(work, NULL, 10);
-            fprintf(out, "%ld|%s||%s\n", id, ts, k);
+            fprintf(out, "%s|%s||%s\n", work, ts, k);
         } else {
             fputs(line, out);                /* hash-bearing: retain verbatim */
         }
     }
     if (fclose(in) != 0) { fclose(out); remove(tmp); return -1; }
-    if (fflush(out) != 0 || fclose(out) != 0) { remove(tmp); return -1; }
+    if (store_side_close(out) != 0) { remove(tmp); return -1; }
     if (rename(tmp, path) != 0) { remove(tmp); return -1; }
     return 0;
 }
@@ -1490,10 +1699,25 @@ static int katt_keep_attached(ais *a)
         kept++;
     }
     if (fclose(in) != 0) { fclose(out); remove(tmp); return -1; }
-    if (fflush(out) != 0 || fclose(out) != 0) { remove(tmp); return -1; }
+    if (store_side_close(out) != 0) { remove(tmp); return -1; }
     if (kept == 0) { remove(tmp); return (unlink(path) != 0 && errno != ENOENT) ? -1 : 0; }
     if (rename(tmp, path) != 0) { remove(tmp); return -1; }
     return 0;
+}
+
+/* The empty file that says idx/ is filed as key_encode names a key now. */
+static int fold_mark(const ais *a, int set)
+{
+    char mark[AIS_PATH_MAX];
+    struct stat st;
+    FILE *fp;
+
+    if (compact_path(a, "idx/.fold", mark, sizeof(mark)) != 0)
+        return -1;
+    if (!set)
+        return lstat(mark, &st) == 0;
+    fp = fopen(mark, "w");
+    return (fp != NULL) ? fclose(fp) : -1;
 }
 
 static int compact_locked(ais *a)
@@ -1597,7 +1821,7 @@ static int compact_locked(ais *a)
     if (store_each_record(a, compact_line, &c) != 0 || c.error)
         goto cleanup;
 
-    if (fclose(c.out) != 0) {
+    if (store_side_close(c.out) != 0) {
         c.out = NULL;
         goto cleanup;
     }
@@ -1617,16 +1841,17 @@ static int compact_locked(ais *a)
             c.last_off_id++;
         }
     }
-    if (fclose(c.off_out) != 0) {
+    if (store_side_close(c.off_out) != 0) {
         c.off_out = NULL;
         goto cleanup;
     }
     c.off_out = NULL;
-    if (fclose(c.multi_out) != 0) {
+    if (store_side_close(c.multi_out) != 0) {
         c.multi_out = NULL;
         goto cleanup;
     }
     c.multi_out = NULL;
+    fold_mark(a, 1);                         /* no idx/ at all: no key to mark */
 
     if (rename(newpath, storepath) != 0)     /* commit: the store's linearization point */
         goto cleanup;
@@ -1771,4 +1996,27 @@ int compact_recover(ais *a)
     store_wunlock(a);
     debug("recovered idx/ from idx.bak (a compaction was interrupted)");
     return 1;
+}
+
+/* See compact.h. The mark is last, and inside idx/, so a compaction by an older
+ * release takes it away with the tree it rebuilds. */
+int compact_refold(ais *a)
+{
+    char idx[AIS_PATH_MAX];
+    struct stat st;
+    int filed, all, rc = 0;
+
+    if (compact_path(a, "idx", idx, sizeof(idx)) != 0)
+        return -1;
+    filed = (lstat(idx, &st) == 0);
+    all = filed && fold_mark(a, 0) == 0;
+    if (!all && ktomb_older(a) == 0 && (!filed || post_refold(a, 0, 1) == 0))
+        return 0;
+    if (store_wlock(a) != 0)
+        return -1;
+    if ((filed && post_refold(a, all, 0) != 0) || ktomb_refold(a, filed, filed && !all) != 0 ||
+        (all && fold_mark(a, 1) != 0))
+        rc = -1;
+    store_wunlock(a);
+    return rc;
 }

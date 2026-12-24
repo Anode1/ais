@@ -263,8 +263,8 @@ void main() {
 
     testWidgets('typed by hand it counts once', (tester) async {
       await openSheet(tester);
-      await save(tester, 'recipe beta');
-      expect(saved, ['recipe beta']);
+      await save(tester, 'Recipe beta');
+      expect(saved, ['Recipe beta']);
     });
 
     testWidgets('its cross leaves this one item out', (tester) async {
