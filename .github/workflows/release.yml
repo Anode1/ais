@@ -127,7 +127,7 @@ jobs:
           MSYS_NO_PATHCONV: 1       # /DSrcDir and /O are switches, not paths
         run: |
           set -e
-          unzip -q zip/*.zip -d unz
+          7z x -ounz zip/*.zip > /dev/null        # the runner's Git Bash has no unzip since December 2026
           src=$(cygpath -w "$PWD/$(ls -d unz/ais-*/ | head -n1)")   # absolute: Inno resolves a relative one against the .iss
           ver="${GITHUB_REF_NAME#v}"
           iscc "/DSrcDir=$src" "/DAppVersion=$ver" /Odist installer/ais.iss
