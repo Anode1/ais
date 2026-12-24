@@ -4616,6 +4616,41 @@ static void test_a_torn_tomb_id_deletes_no_other_record(void)
     scratch_rm(dt);
 }
 
+/* The newest record deleted and compacted away, then next_id lost: its id is still
+ * in the tomb, and a new record given it would be born deleted. Nor is a cut
+ * counter ("3" of "31", no newline) trusted. */
+static void test_a_lost_next_id_never_reuses_a_deleted_id(void)
+{
+    static const char *left[] = { "", "3" };
+    const char *dn = "/tmp/ais_ut_lost_next_id";
+    size_t i;
+
+    for (i = 0; i < sizeof left / sizeof left[0]; i++) {
+        char path[AIS_PATH_MAX];
+        FILE *f;
+        ais A;
+        long id;
+
+        scratch_rm(dn);
+        ais_open(&A, dn);
+        ais_put(&A, "k", "value one");
+        ais_put(&A, "k", "value two");
+        id = ais_put(&A, "k", "value three");
+        CHECK(ais_del(&A, id) == 0 && ais_compact(&A) == 0, "lost next_id: the newest is gone");
+        ais_close(&A);
+        snprintf(path, sizeof path, "%s/next_id", dn);
+        f = fopen(path, "w");
+        CHECK(f != NULL && fputs(left[i], f) >= 0 && fclose(f) == 0, "lost next_id: damaged");
+        ais_open(&A, dn);
+        CHECK(ais_put(&A, "k", "value four") > id, "lost next_id: the new record has a new id");
+        CHECK(value_present(&A, "value four") == 1, "lost next_id: and is there");
+        CHECK(ais_compact(&A) == 0 && value_present(&A, "value four") == 1,
+              "lost next_id: after compaction too");
+        ais_close(&A);
+    }
+    scratch_rm(dn);
+}
+
 /* Join by NAME, not only by dotted quad: the address readable off another machine
  * is usually a name -- "mylaptop.local" from mDNS, a DHCP name, an /etc/hosts
  * entry. "localhost" is the one name guaranteed to resolve anywhere this runs. */
@@ -9552,6 +9587,7 @@ int main(void)
     test_zeros_from_a_power_cut_cost_no_later_line();
     test_zeros_in_a_posting_list_hide_no_later_id();
     test_a_torn_tomb_id_deletes_no_other_record();
+    test_a_lost_next_id_never_reuses_a_deleted_id();
     test_sync_joins_by_hostname();
     test_count_live_counts_only_live_records();
     test_edit_does_not_resurrect_a_removed_tag();

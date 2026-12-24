@@ -112,7 +112,7 @@ int store_looks_like_ts(const char *p)
  * *keys, *value (pointers into LINE) and returns 0. -1 if malformed. */
 static int store_parse(char *line, long *id, char **ts, char **keys, char **value)
 {
-    char *p, *bar;
+    char *p, *bar, *end;
     size_t len = strlen(line);
 
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
@@ -122,8 +122,8 @@ static int store_parse(char *line, long *id, char **ts, char **keys, char **valu
     if (bar == NULL)
         return -1;
     *bar = '\0';
-    *id = atol(line);
-    if (*id <= 0)
+    *id = strtol(line, &end, 10);
+    if (*id <= 0 || *end != '\0')         /* "12026-12-24T...|": id 1 that lost its bar */
         return -1;
 
     p = bar + 1;                          /* field 2: ts (v2) or keys (v1) */
@@ -230,12 +230,13 @@ static long store_last_line_id(const ais *a)
     if (fp == NULL)
         return 0;
     if (fseek(fp, 0, SEEK_END) != 0 || (size = ftell(fp)) <= 0) { fclose(fp); return 0; }
-    want = (size < (long)sizeof buf) ? size : (long)sizeof buf;
+    want = (size < (long)sizeof buf) ? size : (long)sizeof buf - 1;
     if (fseek(fp, size - want, SEEK_SET) != 0) { fclose(fp); return 0; }
     n = fread(buf, 1, (size_t)want, fp);
     fclose(fp);
     if (n == 0)
         return 0;
+    buf[n] = '\0';
     if (buf[n - 1] == '\n')                  /* ignore the terminator of the last line */
         n--;
     for (i = n; i > 0; i--) {                /* back up to the start of that line */
@@ -259,9 +260,12 @@ int store_load_next_id(ais *a)
         return -1;
     fp = fopen(nidpath, "r");
     if (fp != NULL) {
-        char buf[64];
-        if (fgets(buf, sizeof(buf), fp) != NULL)
-            cached = atol(buf);
+        char buf[64], *end;
+        if (fgets(buf, sizeof(buf), fp) != NULL) {
+            cached = strtol(buf, &end, 10);
+            if (*end != '\n')               /* cut short: "10" for "1000" */
+                cached = 0;
+        }
         fclose(fp);
     }
     /* A cache that is positive can still be WRONG, and wrong in the one direction
@@ -278,9 +282,7 @@ int store_load_next_id(ais *a)
         return 0;
     }
     /* Cache absent, unparseable, or below an id the store holds (see above). Trusting it would reset ids to
-     * 1 and reissue live ones, colliding records silently. The store is the source
-     * of truth: max(id)+1 is never below any durably assigned id, store_append
-     * preceding the cache write. */
+     * 1 and reissue live ones, colliding records silently. */
     {
         long nid = store_recover_next_id(a);
         if (nid < 0)
@@ -484,9 +486,12 @@ int store_append(const ais *a, long id, const char *ts,
     return 0;
 }
 
-char *store_gets(char *buf, size_t sz, FILE *fp)
+char *store_gets(char *buf, size_t sz, FILE *fp, int *zeros)
 {
     size_t len = 0;                  /* bytes kept so far */
+
+    if (zeros != NULL)
+        *zeros = 0;
 
     for (;;) {
         char  *p = buf + len;
@@ -497,9 +502,11 @@ char *store_gets(char *buf, size_t sz, FILE *fp)
             return (len > 0) ? buf : NULL;
         n = strlen(p);
         if ((n > 0 && p[n - 1] == '\n') || n == room - 1)
-            return buf;              /* a line, or a full buffer: no zeros */
+            return buf;              /* a line, or a full buffer: no more zeros */
         if (feof(fp))                /* an unterminated tail, up to its zeros */
             return (len + n > 0) ? buf : NULL;
+        if (zeros != NULL && *zeros == 0)
+            *zeros = (int)(len + n) + 1;
         /* fgets stopped at a newline or filled P: either way no byte before the
          * first newline is left over from an earlier line */
         for (r = n; r < room - 1 && !done; r++)
@@ -514,12 +521,47 @@ char *store_gets(char *buf, size_t sz, FILE *fp)
     }
 }
 
-int store_read_line(char *buf, size_t sz, FILE *fp)
+char *store_side_gets(char *buf, size_t sz, FILE *fp)
 {
+    size_t n;
     int c;
 
-    if (store_gets(buf, sz, fp) == NULL)
+    /* strlen stops at a zero byte, so only a whole line ends at its newline */
+    while (buf[sz - 1] = 'x', fgets(buf, (int)sz, fp) != NULL) {
+        n = strlen(buf);
+        if (n > 0 && buf[n - 1] == '\n')
+            return buf;
+        if (buf[sz - 1] == '\0' && buf[sz - 2] != '\n')     /* BUF filled mid-line */
+            while ((c = fgetc(fp)) != EOF && c != '\n')
+                ;
+    }
+    return NULL;
+}
+
+FILE *store_side_append(const char *path)
+{
+    FILE *fp = fopen(path, "a+");
+    int last;
+
+    if (fp == NULL)
+        return NULL;
+    if (fseek(fp, -1L, SEEK_END) == 0) {     /* fails on an empty file */
+        last = fgetc(fp);
+        if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
+        if (last != EOF && last != '\n')
+            fwrite("\0\n", 1, 2, fp);
+    }
+    return fp;
+}
+
+int store_read_line(char *buf, size_t sz, FILE *fp)
+{
+    int c, zeros;
+
+    if (store_gets(buf, sz, fp, &zeros) == NULL)
         return 0;
+    if (zeros > 0 && buf[0] != '\n' && strcspn(buf, "|") >= (size_t)(zeros - 1))
+        buf[0] = '|';                /* zeros in the id: what is left names another record */
     if (strchr(buf, '\n') != NULL)
         return 1;
     if (feof(fp))                    /* a final line with no trailing newline */
@@ -623,6 +665,23 @@ int store_each_record(const ais *a, store_rec_cb cb, void *ctx)
     return store_each_record_off(a, each_rec_cb, &e);
 }
 
+/* The highest leading id in the side file NAME, or MAX if that is higher. */
+static long side_max_id(const ais *a, const char *name, long max)
+{
+    char path[AIS_PATH_MAX], line[AIS_KEY_MAX + 128];
+    FILE *fp;
+
+    if (store_path(a, name, path, sizeof(path)) != 0 || (fp = fopen(path, "r")) == NULL)
+        return max;
+    while (store_side_gets(line, sizeof line, fp) != NULL) {
+        long id = atol(line);
+        if (id > max)
+            max = id;
+    }
+    fclose(fp);
+    return max;
+}
+
 long store_recover_next_id(const ais *a)
 {
     char path[AIS_PATH_MAX];
@@ -633,10 +692,9 @@ long store_recover_next_id(const ais *a)
     if (store_path(a, "store", path, sizeof(path)) != 0)
         return -1;
     fp = fopen(path, "r");
-    if (fp == NULL)
-        return (errno == ENOENT) ? 1 : -1;   /* empty store -> first id is 1 */
-
-    for (;;) {
+    if (fp == NULL && errno != ENOENT)
+        return -1;
+    while (fp != NULL) {
         long id, here = ftell(fp);
         char *ts, *keys, *val;
         int  r = store_read_line(line, sizeof(line), fp);
@@ -648,7 +706,19 @@ long store_recover_next_id(const ais *a)
         if (id > maxid)
             maxid = id;
     }
-    fclose(fp);
+    if (fp != NULL)
+        fclose(fp);
+    /* A deleted record leaves the store at compaction, and its tomb line stays:
+     * its id given out again is a record born deleted. "off" has one slot per id
+     * ever issued, so its length is the count. */
+    maxid = side_max_id(a, "tomb", maxid);
+    maxid = side_max_id(a, "ktomb", maxid);
+    {
+        struct stat st;
+        if (store_path(a, "off", path, sizeof(path)) == 0 && stat(path, &st) == 0 &&
+            (long)(st.st_size / AIS_OFF_WIDTH) > maxid)
+            maxid = (long)(st.st_size / AIS_OFF_WIDTH);
+    }
     return maxid + 1;
 }
 
@@ -887,7 +957,7 @@ int multi_append(const ais *a, long id)
 
     if (store_path(a, "multi", path, sizeof(path)) != 0)
         return -1;
-    fp = fopen(path, "a");
+    fp = store_side_append(path);
     if (fp == NULL)
         return -1;
     fprintf(fp, "%ld\n", id);
@@ -901,15 +971,16 @@ int multi_contains(const ais *a, long id)
     char path[AIS_PATH_MAX];
     char line[64];
     FILE *fp;
-    int found = 0;
+    int found = 0, zeros;
 
     if (store_path(a, "multi", path, sizeof(path)) != 0)
         return -1;
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* no multi -> none are multi */
-    while (store_gets(line, sizeof(line), fp) != NULL) {
-        if (atol(line) == id) {
+    /* a damaged line may have named ID: a needless yes only costs a full scan */
+    while (store_gets(line, sizeof(line), fp, &zeros) != NULL) {
+        if (atol(line) == id || zeros || strchr(line, '\n') == NULL) {
             found = 1;
             break;
         }

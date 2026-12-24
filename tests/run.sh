@@ -40,6 +40,7 @@ echo "CORE  (engine, cli, ffi, sync, upgrade, pty, 32-bit -- the must-pass gate;
 sub
 layer fail_core "engine (codeut)"       make -C "$root/c" ut
 layer fail_core "ffi stack budget"     sh "$root/tests/stack/run.sh"
+layer fail_core "damaged files"        sh "$root/tests/damage/run.sh"
 layer fail_core "banned names (grep)"  sh "$root/tests/ffi-abi.sh"
 layer fail_core "cli (cliut)"           sh "$root/tests/cli.sh" "$AIS"
 layer fail_core "two-way sync (loopback)" sh "$root/tests/sync.sh" "$AIS"

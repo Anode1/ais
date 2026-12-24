@@ -69,11 +69,22 @@ int store_ts_next_second(const char *ts, char *out, size_t outsz);
 int store_append(const ais *a, long id, const char *ts,
                  const char *keys, const char *value, long *start);
 
-/* fgets for the index's own files, with zero bytes dropped. No line AIS writes
- * holds one, but a power cut can leave a file its new length with zeros for its
- * last bytes; the next line then starts behind them, and to a string function
- * that line is empty. */
-char *store_gets(char *buf, size_t sz, FILE *fp);
+/* fgets with zero bytes dropped, and *ZEROS (may be NULL) set to 1 plus the
+ * place in BUF where the first was, or 0 when there was none. No line AIS writes
+ * holds one, but a power cut can leave a file its new length with zeros for some
+ * of its bytes. */
+char *store_gets(char *buf, size_t sz, FILE *fp, int *zeros);
+
+/* The next WHOLE line of a side file (tomb, ktomb, katt, edits, a posting list):
+ * a line with zeros in it, with no newline, or longer than BUF is skipped. What
+ * is left of a damaged one can name another record ("12" of "123"), a shorter
+ * key or a shorter value. NULL at the end. */
+char *store_side_gets(char *buf, size_t sz, FILE *fp);
+
+/* Open a side file to append one line. A torn end is first closed as a damaged
+ * line (a zero byte and a newline), so the new line does not join it and it does
+ * not turn into a whole one. NULL on error. */
+FILE *store_side_append(const char *path);
 
 /* Read one line into BUF. 1 = a whole line, 0 = EOF, -1 = the line was longer
  * than the buffer, whose remainder is DROPPED rather than handed back. fgets
@@ -107,8 +118,8 @@ typedef int (*store_off_cb)(long id, long off, const char *ts, const char *keys,
  * wrapper over this one, so there is a single scan loop. */
 int store_each_record_off(const ais *a, store_off_cb cb, void *ctx);
 
-/* Recompute next_id = max(id in store) + 1 by one streaming pass. Returns the
- * value (>= 1) on success, -1 on error. */
+/* Recompute next_id: one past the highest id in the store, tomb or ktomb, or the
+ * number of "off" slots if that is higher. Returns the value (>= 1) on success, -1 on error. */
 long store_recover_next_id(const ais *a);
 
 /* --- record fast path: the id->offset index ("off") and multi-line set -----

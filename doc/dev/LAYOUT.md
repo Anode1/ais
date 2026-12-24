@@ -39,12 +39,21 @@ into the store; a tail that did not parse truncated the value silently. Every
 reader of an untrusted line uses `store_read_line` and skips a `-1` whole,
 warning with the byte offset where the line starts.
 
-**Zero bytes are not part of any line.** A power cut can leave a file its new
-length with zeros for its last bytes, and the next append lands behind them.
-Every reader of the store, `tomb`, `ktomb`, `katt`, `edits`, `multi` and the
-posting lists goes through `store_gets`, which drops them: the lines written
-later all read. The line the zeros replaced is lost. In `tomb` a last line with
-no newline and no `|` is an id cut short and names no record.
+**Damage costs the damaged line.** A power cut can leave a file its new length
+with zeros for some of its bytes, a full disk a last line cut short, and what is
+left can name another record (`12` of `123`). So:
+
+- `tomb`, `ktomb`, `katt`, `edits` and the posting lists are read through
+  `store_side_gets`: a line counts when it ends in a newline and holds no zero
+  byte. Appends go through `store_side_append`, which first closes a torn end as
+  a damaged line, so the new line does not join it.
+- `store` keeps a line whose zeros fall in its keys or value, less the zeros, and
+  its last line needs no newline, since a person may edit it by hand. A line whose
+  id is not a plain number, or had a zero in it, is skipped.
+- A damaged line in `multi` makes every record count as multi-value until the next
+  compaction: slower reads, no value hidden.
+
+`tests/damage/` damages every byte of a small index in turn and checks this.
 
 ### store: the source of truth (append-only)
 `id|ts|keys|value`. `id` is a positive integer, assigned monotonically. `ts` is
@@ -234,9 +243,11 @@ record by one seek via `off` (below); a multi-value id falls back to a store
 scan that collects every line bearing that id.
 
 ### next_id: monotonic id counter
-Holds the next id as text. On put: read, use, write back +1. If missing
-(hand-edited store, first run), recovered by one streaming pass over `store`
-taking max(id)+1: bounded memory, one `long`.
+Holds the next id as text. On put: read, use, write back +1. If missing,
+damaged, or not above the store's last id, recovered by one streaming pass: one
+past the highest id in `store`, `tomb` or `ktomb`, or the number of slots in
+`off` if that is higher. A deleted record leaves the store at compaction while
+its tombstone stays, and a new record given its id would be born deleted.
 
 ### idx/<p>/<key>: posting lists, sorted by construction
 `<key>` is the encoded key (ASCII letters lowercased, other bytes kept; space,

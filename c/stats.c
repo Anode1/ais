@@ -52,7 +52,7 @@ static int stats_count_ids(const ais *a, const char *name, long *out)
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* absent -> 0 */
 
-    while (store_gets(line, sizeof(line), fp) != NULL) {
+    while (store_side_gets(line, sizeof(line), fp) != NULL) {
         long id = stats_line_id(line);
         if (id == 0 || id == prev)
             continue;   /* skip blanks and continuation lines of the same id */
@@ -91,7 +91,7 @@ int ais_count_live(const ais *a, long *out)
     if (sf == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* no store -> 0 live records */
 
-    while (store_gets(line, sizeof(line), sf) != NULL) {
+    while (store_gets(line, sizeof(line), sf, NULL) != NULL) {
         long id = stats_line_id(line);
         int  t;
         /* Count an id the FIRST time it appears, by taking only ids ABOVE the

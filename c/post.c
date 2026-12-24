@@ -69,7 +69,7 @@ int post_append(const ais *a, const char *key, long id)
     if (rc != 0)
         return (rc > 0) ? 0 : -1;   /* empty key: nothing to file under */
 
-    fp = fopen(path, "a");
+    fp = store_side_append(path);
     if (fp == NULL)
         return -1;
     fprintf(fp, "%ld\n", id);
@@ -96,7 +96,7 @@ int post_insert(const ais *a, const char *key, long id)
         return post_append(a, key, id);   /* no file yet -> plain append */
 
     /* peek: if every existing id is < ours, an append keeps it sorted */
-    while (store_gets(line, sizeof(line), in) != NULL) {
+    while (store_side_gets(line, sizeof(line), in) != NULL) {
         long v = atol(line);
         if (v == id) { fclose(in); return 0; }   /* already present */
         last = v;
@@ -117,7 +117,7 @@ int post_insert(const ais *a, const char *key, long id)
         fclose(in);
         return -1;
     }
-    while (store_gets(line, sizeof(line), in) != NULL) {
+    while (store_side_gets(line, sizeof(line), in) != NULL) {
         long v = atol(line);
         if (!written && v > id) {
             fprintf(out, "%ld\n", id);
@@ -164,7 +164,7 @@ int post_remove(const ais *a, const char *key, long id)
         fclose(in);
         return -1;
     }
-    while (store_gets(line, sizeof(line), in) != NULL) {
+    while (store_side_gets(line, sizeof(line), in) != NULL) {
         long v = atol(line);
         if (v == id)
             continue;                /* drop this id */
@@ -218,7 +218,7 @@ int post_next(post_stream *s)
         s->alive = 0;
         return 0;
     }
-    if (store_gets(line, sizeof(line), s->fp) == NULL) {
+    if (store_side_gets(line, sizeof(line), s->fp) == NULL) {
         s->alive = 0;
         return 0;
     }
