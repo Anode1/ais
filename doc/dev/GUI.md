@@ -75,6 +75,11 @@ is on the Details page: a pencil in its bar, and the row menu's Edit text opens
 the page already editing. On the web pages the text is in the row itself, so
 the row becomes the editor.
 
+Unlock asks for the password in a field that can show it: the eye in the app,
+**Show** and **Hide** on the web pages, which also say **Caps Lock is on** (a
+phone's keyboard shows that itself). There a wrong password stays in the field,
+selected.
+
 A locked note edits once it is unlocked: Unlock shows the text in the same
 place (the app opens Details for it), and from then on the note has every action
 an ordinary one has. Save locks the
@@ -83,9 +88,10 @@ never stored in the clear, and a locked document (`aisc:@`, made by the CLI)
 stays the CLI's.
 
 Cancel drops the changes at once. Any other way out (Back, another view, another
-search) asks **Discard your changes?** when the text differs. A refused save
-keeps the editor open with the text in it. A refresh behind an edited note, such as
-a folder sync's, waits until the editor closes.
+search, a scanned link or a share arriving, the note deleted or marked Done from
+its other row) asks **Discard your changes?** when the text differs. A refused save
+keeps the editor open with the text in it. A sync's refresh of the list waits while
+a note is edited or unlocked, or its password is being typed.
 
 One locked note is open at a time, and its text and password are held only while
 it is:
@@ -99,11 +105,13 @@ it is:
 The limits compare clock times, and again on return, since timers stall in the
 background. A limit that finds unsaved changes hides them and drops the
 password: the note reads **locked, unsaved changes kept**, and Unlock puts the
-editor back with them. They are in memory only. A save in progress is let finish.
+editor back with them. They are in memory only. A save in progress is let finish:
+until it has, nothing leaves the editor. Leaving the app while Unlock is working
+leaves the note locked.
 While a locked note is open the app keeps its text out of the app switcher
-(`FLAG_SECURE` on Android, which blocks screenshots too; a cover on iOS), and its
-editor turns off spelling, suggestions and keyboard learning where the platform
-allows.
+(`FLAG_SECURE` on Android, which blocks screenshots too; a cover on iOS), its
+editor turns off spelling, suggestions, keyboard learning, autofill and smart
+punctuation where the platform allows, and Copy asks Android not to preview it.
 
 ## The due date helper (the wording, LOCKED)
 

@@ -275,6 +275,7 @@ static const char PAGE[] =
  * a typo in a password nobody can see is the note gone for good. */
 "<div class=pw><input id=pp type=password placeholder='Password' hidden><button type=button class=eye aria-label='Show passwords'>Show</button></div>"
 "<div class=pw><input id=pp2 type=password placeholder='Repeat password' hidden><button type=button class=eye aria-label='Show passwords'>Show</button></div>"
+"<p id=ppcaps class=muted style='font-size:.85rem;margin:.1rem 0 .4rem' hidden>Caps Lock is on</p>"
 "<p id=ppnote class=muted style='font-size:.85rem;margin:.1rem 0 .8rem' hidden>Forget this password and the note is gone for good.</p>"
 "<div class=actions><button id=cancel class=ghost>Cancel</button><button id=save class=primary>Save</button></div>"
 "</div></div>"
@@ -425,24 +426,31 @@ static const char PAGE[] =
 "function showVal(w,v){w.innerHTML='';w.style.whiteSpace='';w.val=v;w.open=null;"
 "if(v.indexOf('aisc:')==0)lockView(w,v);else if(v.indexOf('aisdoc:')==0)fillDoc(w,v);else fillVal(w,v)}"
 "function valSpan(row,v){var w=document.createElement('span');w.className='val';row.appendChild(w);showVal(w,v);if(notHere(v))row.appendChild(awayBadge());return w}"
-"function lockView(w,v){w.innerHTML='';var s=document.createElement('span');s.textContent='\\uD83D\\uDD12 locked'+(edOpen&&edOpen.hid&&edOpen.w===w?', unsaved changes kept ':' ');s.style.color='var(--muted)';"
+"function lockView(w,v){w.innerHTML='';var am=w.parentNode.querySelector('.actmenu');if(am)am.hidden=true;"   /* it may offer copy and edit text */
+"var s=document.createElement('span');s.textContent='\\uD83D\\uDD12 locked'+(edOpen&&edOpen.hid&&edOpen.w===w?', unsaved changes kept ':' ');s.style.color='var(--muted)';"
 "var b=document.createElement('button');b.className='actbtn';b.textContent='Unlock';"
 "b.onclick=function(){if(edOpen&&edOpen.w!==w&&(edOpen.pp||edOpen.hid)&&!edLeave())return;revealSecret(w,v)};w.appendChild(s);w.appendChild(b)}"
 /* inline password field, not prompt(): prompt() is silently disabled in an
  * installed PWA / app window. */
 "async function revealSecret(node,v){node.innerHTML='';"
 "var i=document.createElement('input');i.type='password';i.placeholder='Password';i.autocomplete='off';i.style.cssText='font:inherit;padding:.2rem .4rem';"
-"var b=document.createElement('button');b.className='actbtn';b.textContent='Show';b.style.marginLeft='.4rem';"
-"var x=document.createElement('button');x.className='actbtn';x.textContent='cancel';x.style.marginLeft='.4rem';x.onclick=function(){lockView(node,v)};"
+"function bt(t,f){var b=document.createElement('button');b.className='actbtn';b.textContent=t;b.style.marginLeft='.4rem';b.onclick=f;return b}"
+"function no(){lockView(node,v);rfDo()}"
+"var sh=bt('Show',function(){var on=i.type=='password';i.type=on?'text':'password';sh.textContent=on?'Hide':'Show';sh.setAttribute('aria-label',on?'Hide password':'Show password');i.focus()});sh.setAttribute('aria-label','Show password');"
 "var er=document.createElement('span');er.className='muted';er.style.marginLeft='.4rem';"
+"var cl=document.createElement('span');cl.className='muted';cl.style.marginLeft='.4rem';cl.textContent=$('ppcaps').textContent;cl.hidden=true;capsWatch(i,cl);"
 /* a wrong password keeps the field, so the retry is one more try, not a restart */
 "async function go(){var pp=i.value;if(!pp)return;"
 "var r=await fetch('/api/reveal',{method:'POST',body:pp+'\\n'+v});var t=await r.text();"
 "if(!i.isConnected)return;"   /* cancelled, or the list moved on, while it opened */
-"if(!t){i.value='';er.textContent='Wrong password. Try again.';i.focus();return}"
+"if(!t){er.textContent='Wrong password. Try again.';i.focus();i.select();return}"
+"while(edOpen&&edOpen.sav)await new Promise(function(r){setTimeout(r,50)});"   /* that save ends first */
+"if(!i.isConnected||edOpen&&edOpen.w!==node&&(edOpen.pp||edOpen.hid)&&!edLeave())return;"
 "openView(node,t,pp)}"
-"b.onclick=go;i.onkeydown=function(e){if(e.key==='Enter')go();else if(e.key==='Escape')lockView(node,v)};"
-"node.appendChild(i);node.appendChild(b);node.appendChild(x);node.appendChild(er);i.focus()}"
+"i.onkeydown=function(e){if(e.key==='Enter')go();else if(e.key==='Escape')no()};"
+"[i,sh,bt('Unlock',go),bt('cancel',no),er,cl].forEach(function(n){node.appendChild(n)});i.focus()}"
+/* a hidden password typed under Caps Lock looks like any other */
+"function capsWatch(i,n){var f=function(e){if(e.getModifierState)n.hidden=!e.getModifierState('CapsLock')};i.addEventListener('keydown',f);i.addEventListener('keyup',f)}"
 /* the unlocked note: copy and edit text, then its text. The span's .open keeps
  * the text and PP, for the row menu and for the edit to lock the text again,
  * until opLock. An edit that a time limit hid comes back instead. */
@@ -456,11 +464,16 @@ static const char PAGE[] =
  * and password. Unsaved changes stay in the detached textarea (edOpen.hid)
  * until Unlock or a Discard. */
 "var opW=null,opT=0,opHid=0,opTm=0,opAway=120000,opIdle=300000;"
-"function opLock(){var w=opW,e=edOpen,s=false;if(!w)return;"
+"function opLock(){var w=opW,e=edOpen;if(!w)return;"
 "if(e&&e.w===w&&e.ta.isConnected){if(e.sav)return;"
-"if(edDirty()){e.hid=true;e.pp=e.t=e.orig=null}else{edOpen=null;w.parentNode.classList.remove('editing');s=e.stale}}"
-"opW=null;clearInterval(opTm);showVal(w,w.val);if(s)setView(view)}"
-"function opTick(){var n=Date.now();if(opW&&(opHid?n-opHid>=opAway:n-opT>=opIdle))opLock()}"
+"if(edDirty()){e.hid=true;e.pp=e.t=e.orig=null}else{edOpen=null;w.parentNode.classList.remove('editing')}}"
+"opW=null;clearInterval(opTm);showVal(w,w.val)}"
+/* A sync's reload of the list waits (rfW) while a note is unlocked or edited or
+ * a password is being typed; whatever ends that calls rfDo. */
+"var rfW=false;"
+"function refresh(){rfW=true;rfDo()}"
+"function rfDo(){if(rfW&&!opW&&!edOpen&&!$('out').querySelector('.val input'))setView(view)}"
+"function opTick(){var n=Date.now();if(opW&&(opHid?n-opHid>=opAway:n-opT>=opIdle)){opLock();rfDo()}}"
 /* its row left the screen: deleted, or its group redrawn */
 "function opGone(){if(opW&&!opW.getClientRects().length)opLock()}"
 "['pointerdown','pointermove','keydown','input','wheel','scroll'].forEach(function(k){document.addEventListener(k,function(){opTick();opT=Date.now()},{capture:true,passive:true})});"
@@ -472,27 +485,29 @@ static const char PAGE[] =
  * compares equal. */
 "var edOpen=null;"
 "function edDirty(){return !!edOpen&&(!!edOpen.hid||edOpen.ta.isConnected&&edOpen.ta.value!==edOpen.orig)}"
-"function edLeave(){if(edDirty()&&!confirm('Discard your changes?'))return false;if(edOpen&&(edOpen.hid||edOpen.ta.isConnected))edClose(edOpen);edOpen=null;return true}"
+/* a save in progress ends first: its refusal needs the editor */
+"function edLeave(){if(edOpen&&edOpen.sav)return false;if(edDirty()&&!confirm('Discard your changes?'))return false;if(edOpen&&(edOpen.hid||edOpen.ta.isConnected))edClose(edOpen);edOpen=null;return true}"
 "function edClose(e){edOpen=null;e.w.parentNode.classList.remove('editing');if(e.pp)openView(e.w,e.t,e.pp);else showVal(e.w,e.w.val)}"
-"async function editVal(w){if(!edLeave())return;if(opW!==w)opLock();var v=w.val,old=v,t=w.open&&w.open.t,pp=w.open&&w.open.pp;"
+"function edSame(id){return !edOpen||edOpen.w.parentNode.dataset.id!=id||edLeave()}"   /* the note's other row may hold the editor */
+"async function editVal(w){if(w.val.indexOf('aisc:')==0&&!w.open)return;if(!edLeave())return;if(opW!==w)opLock();var v=w.val,old=v,t=w.open&&w.open.t,pp=w.open&&w.open.pp;"
 "if(!pp){t=v;if(v.indexOf('aisdoc:')==0){old=docPath(v);var r=null;try{r=await fetch('/api/doc?v='+encodeURIComponent(old))}catch(x){}"
-"if(!r||!r.ok){alert('This note can\\'t be edited here.');return}t=await r.text();if(!edLeave())return}}"
+"if(!r||!r.ok){alert('This note can\\'t be edited here.');return}t=await r.text();if(!w.isConnected||!edLeave())return;if(opW!==w)opLock()}}"
 "var ta=document.createElement('textarea');ta.rows=1;ta.setAttribute('aria-label','Text');ta.value=t;"
 "if(pp){ta.spellcheck=false;ta.autocomplete='off';ta.setAttribute('autocorrect','off')}"   /* some send the text out */
 "var b=document.createElement('div'),no=document.createElement('button'),ok=document.createElement('button');b.className='actions';"
 "no.className='ghost';no.textContent='Cancel';ok.className='primary';ok.textContent='Save';b.appendChild(no);b.appendChild(ok);"
 "var e=edOpen={w:w,ta:ta,orig:ta.value,old:old,t:t,pp:pp,b:b,busy:function(y){e.sav=ok.disabled=no.disabled=ta.readOnly=y}};"
-"no.onclick=function(){var s=e.stale;edClose(e);if(s)setView(view)};ok.onclick=function(){edPut(e)};"
-"ta.onkeydown=function(k){if(k.key==='Escape'&&!edDirty())no.onclick()};"
+"no.onclick=function(){edClose(e);rfDo()};ok.onclick=function(){edPut(e)};"
+"ta.onkeydown=function(k){if(k.key==='Escape'&&ta.isConnected&&!edDirty())no.onclick()};"
 "ta.oninput=function(){var y=window.scrollY;ta.style.height='auto';ta.style.height=ta.scrollHeight+2+'px';window.scrollTo(0,y)};"
 "edMount(e);ta.setSelectionRange(0,0)}"
 "function edMount(e){var w=e.w;w.innerHTML='';w.style.whiteSpace='';w.appendChild(e.ta);w.appendChild(e.b);w.parentNode.classList.add('editing');e.ta.oninput();e.ta.focus({preventScroll:true})}"
 /* A refusal shows the server's sentence and keeps the editor. On success every
  * row that shows this value (Due lists it twice) is repainted in place. */
-"async function edPut(e){var nv=e.ta.value,id=e.w.parentNode.dataset.id,was=e.w.val;"
+"async function edPut(e){function no(){edClose(e);rfDo()}var nv=e.ta.value,id=e.w.parentNode.dataset.id,was=e.w.val;"
 "if(!nv.trim()){alert('Type something first.');return}"
 "if(nv.indexOf('\\0')>=0){alert(nulMsg);return}"
-"if(nv===e.orig){edClose(e);if(e.stale)setView(view);return}"
+"if(nv===e.orig){no();return}"
 "if(e.pp&&ulen(nv)>6000){alert(lockMsg);return}"
 "e.busy(true);var r,t;"
 "try{r=await fetch('/api/setvalue?id='+id+(e.pp?'&enc=1':''),{method:'POST',body:(e.pp?e.pp+'\\n':'')+e.old+'\\n'+nv});t=await r.text()}catch(x){r=null}"
@@ -500,7 +515,7 @@ static const char PAGE[] =
 "if(!r||!r.ok){alert(r?t.trim():'Couldn\\'t reach AIS. Check it is still running, then try again.');return}"
 "var now=t.split('\\n')[1];e.orig=nv;e.t=nv;"
 "[].forEach.call(document.querySelectorAll('.hit[data-id=\"'+id+'\"] .val'),function(w){if(w!==e.w&&w.val===was)showVal(w,now)});"
-"e.w.val=now;if(edOpen===e)edClose(e);if(e.stale)setView(view)}"
+"e.w.val=now;if(edOpen===e)no()}"
 "var nulMsg='The text has a hidden character AIS can\\'t store. Retype it and save again.',"
 "lockMsg='A locked note holds about 6000 letters, fewer in other alphabets. Split it, or save it without a password.';"
 "window.addEventListener('beforeunload',function(e){if(edDirty()){e.preventDefault();e.returnValue=''}});"
@@ -602,16 +617,17 @@ static const char PAGE[] =
  * (Flutter commits at 4.5 s behind a 4 s snackbar). The
  * engine del() only fires when the window lapses OR another action flushes it --
  * never on Undo, which just re-shows the row (nothing was deleted). */
-"var delTimer=null,delRow=null,delCommit=null,delUndoFn=null;"
+"var delTimer=null,delCommit=null,delUndoFn=null;"
 "function hideToast(){$('toast').hidden=true}"
 "function toastClaim(){if(syncFldTimer){clearTimeout(syncFldTimer);syncFldTimer=null}$('toastundo').hidden=false}"
-"function delFlush(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delCommit){var f=delCommit;delCommit=null;delRow=null;delUndoFn=null;f();if(f!==noop&&syncFolderSaved())syncFolderRun(true)}hideToast()}"
-"function delRec(id){delFlush();toastClaim();$('toast').firstChild.textContent='Deleted';"                       /* commit any prior pending delete first */
-"var row=document.querySelector('.hit[data-id=\"'+id+'\"]');if(row)row.style.display='none';opGone();delRow=row;grpSync();"
+"function delFlush(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delCommit){var f=delCommit;delCommit=null;delUndoFn=null;f();if(f!==noop&&syncFolderSaved())syncFolderRun(true)}hideToast()}"
+"function delRec(id){if(!edSame(id))return;delFlush();toastClaim();$('toast').firstChild.textContent='Deleted';"   /* commit any prior pending delete first */
+"var rows=[].slice.call(document.querySelectorAll('.hit[data-id=\"'+id+'\"]'));rows.forEach(function(r){r.style.display='none'});opGone();grpSync();"
+"delUndoFn=function(){rows.forEach(function(r){r.style.display=''})};"
 "delCommit=function(){fetch('/api/del?id='+id,{method:'POST'})};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,5000)}"
-"function delUndo(){if(delTimer){clearTimeout(delTimer);delTimer=null}if(delRow)delRow.style.display='';"
-"if(delUndoFn){delUndoFn();delUndoFn=null}delRow=null;delCommit=null;hideToast();grpSync()}"
+"function delUndo(){if(delTimer){clearTimeout(delTimer);delTimer=null}"
+"if(delUndoFn){delUndoFn();delUndoFn=null}delCommit=null;hideToast();grpSync()}"
 /* Edit tags: a chip editor, computing a minimal +tag/-tag delta on save. */
 "var edId=0,edTags=[],edWas='';"
 "function edChips(){var c=$('edchips');c.innerHTML='';edTags.forEach(function(t){"
@@ -657,7 +673,7 @@ static const char PAGE[] =
 "function dueToday(){var d=new Date(),p=function(n){return(n<10?'0':'')+n};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())}"
 "function dueKeys(ks){if(!ks)return[];var t=dueToday();return ks.split(' ').filter(function(k){var m=/^due:(\\d{4}(?:-\\d{2}(?:-\\d{2})?)?)$/.exec(k);return !!m&&m[1]<=t.slice(0,m[1].length)})}"
 "async function dueRows(){try{return(await(await fetch('/api/due')).text()).split('\\n').filter(function(s){return s.length}).map(parseTL)}catch(e){return[]}}"
-"function dueRender(o,R){var old=$('due');if(old&&old.querySelector('.editing'))return;if(old)old.remove();opGone();if(!R.length)return;"
+"function dueRender(o,R){var old=$('due');if(old&&(old.querySelector('.editing')||opW&&old.contains(opW))){rfW=true;return}if(old)old.remove();if(!R.length)return;"
 "var g=document.createElement('div');g.id='due';var h=document.createElement('div');h.className='daygroup';h.textContent='Due';g.appendChild(h);"
 "var rest=[];R.forEach(function(r,i){var row=tlRow(r);if(i>=5){row.style.display='none';rest.push(row)}g.appendChild(row)});"
 "if(rest.length){var b=document.createElement('button');b.className='loadmore';b.id='duemore';b.textContent=rest.length+' more due';"
@@ -667,22 +683,22 @@ static const char PAGE[] =
 "function dueGroupRows(id){return[].filter.call(document.querySelectorAll('#due .hit'),function(r){return r.dataset.id==id})}"
 /* the header goes with its last visible row, and comes back with it on Undo */
 "function dueTrim(){var g=$('due');if(!g)return;var vis=function(){return[].filter.call(g.querySelectorAll('.hit'),function(r){return r.style.display!='none'}).length};"
-"var b=$('duemore');if(!vis()&&b)b.onclick();g.style.display=vis()?'':'none'}"
+"var b=$('duemore');if(!vis()&&b)b.onclick();g.style.display=vis()?'':'none';opGone()}"
 /* the same record's other rows: the keys change on their tag line, the two buttons go */
 "function dueDrop(id,dk,nk){[].forEach.call(document.querySelectorAll('.hit'),function(r){if(r.dataset.id!=id||r.dataset.keys===undefined||r.parentNode.id=='due')return;"
 "var ks=r.dataset.keys.split(' ').filter(function(k){return k&&dk.indexOf(k)<0});if(nk)ks.push(nk);r.dataset.keys=ks.join(' ');"
 "var m=r.querySelector('.meta');if(m)m.textContent=metaText(r.dataset.tm,r.dataset.keys);"
 "[].forEach.call(r.querySelectorAll('.actbtn.due'),function(b){b.remove()})})}"
 /* Done: the delete's deferred-commit window; the detach is sent when it lapses, never on Undo */
-"function dueDone(id,dk){delFlush();toastClaim();$('toast').firstChild.textContent='Done';"
-"var rows=dueGroupRows(id);rows.forEach(function(r){r.style.display='none'});dueTrim();delRow=null;"
+"function dueDone(id,dk){if(!edSame(id))return;delFlush();toastClaim();$('toast').firstChild.textContent='Done';"
+"var rows=dueGroupRows(id);rows.forEach(function(r){r.style.display='none'});dueTrim();"
 "delCommit=function(){fetch('/api/update?id='+id+'&keys='+encodeURIComponent(dk.map(function(k){return'-'+k}).join(' ')),{method:'POST'}).then(function(){dueDrop(id,dk);dueRefresh()})};"
 "delUndoFn=function(){rows.forEach(function(r){r.style.display=''});dueTrim()};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,5000)}"
 /* Later: the button becomes a date input; a chosen day rewrites the key at once */
 "function dueLater(id,dk,btn){var i=document.createElement('input');i.type='date';i.className='duedate';btn.replaceWith(i);i.focus();"
 "i.onkeydown=function(e){if(e.key==='Escape')i.replaceWith(btn)};"
-"i.onchange=async function(){var d=i.value;if(!d)return;var ks=dk.map(function(k){return'-'+k});ks.push('due:'+d);"
+"i.onchange=async function(){var d=i.value;if(!d||!edSame(id))return;var ks=dk.map(function(k){return'-'+k});ks.push('due:'+d);"
 "try{var r=await fetch('/api/update?id='+id+'&keys='+encodeURIComponent(ks.join(' ')),{method:'POST'});if(!r.ok){alert((await r.text()).trim());return}}"
 "catch(e){alert('Couldn\\'t reach AIS. Check it is still running, then try again.');return}"
 "dueGroupRows(id).forEach(function(r){r.style.display='none'});dueTrim();dueDrop(id,dk,'due:'+d);if(syncFolderSaved())syncFolderRun(true);dueRefresh()}}"
@@ -754,7 +770,7 @@ static const char PAGE[] =
 "function untagKey(k){delFlush();toastClaim();"
 "var row=null;"
 "[].forEach.call(document.querySelectorAll('.taglink'),function(b){if(b.textContent==k)row=b.parentNode});"
-"if(row)row.style.display='none';delRow=null;"
+"if(row)row.style.display='none';"
 "$('toast').firstChild.textContent=\"Removed tag '\"+k+\"'\";"
 "delCommit=function(){fetch('/api/untag?keys='+encodeURIComponent(k),{method:'POST'}).then(function(){if(k==proj){proj='';projStore('');projRender()}if(view=='tags')loadTags()})};"
 "delUndoFn=function(){if(row)row.style.display=''};"
@@ -845,7 +861,7 @@ static const char PAGE[] =
 "function grpCommit(ids){var n=ids.length,i=0,done=0,g=viewGen,end;gdPend=false;gdBusy=new Promise(function(res){end=res});"
 "(function next(lost){if(lost||i>=n){if(lost)grpSay(\"Couldn't reach AIS.\");"
 "else if(done<n)grpSay(\"Couldn't delete \"+(n-done)+' of '+n+' item'+(n==1?'':'s')+'.');"
-"if(n>gdPage&&(gdStale||g!=viewGen))setView(view);gdStale=false;end();return}"
+"if(n>gdPage&&(gdStale||g!=viewGen))refresh();gdStale=false;end();return}"
 "var b=ids.slice(i,i+gdPage).join('\\n');i+=gdPage;"
 "fetch('/api/del-ids',{method:'POST',body:b}).then(function(r){if(!r.ok)throw 0;return r.text()})"
 ".then(function(t){var d=/^deleted (\\d+)/.exec(t);if(d)done+=+d[1];next()},function(){next(true)})})()}"
@@ -856,7 +872,7 @@ static const char PAGE[] =
 "[].forEach.call($('out').querySelectorAll('.hit'),function(r){if(set[r.dataset.id])r.style.display='none';else if(r.style.display!='none')left++});opGone();"
 "var mb=$('rcmore');if(mb)mb.remove();rcMore=false;"
 "gdPend=true;grpSync();$('count').textContent=left+' result'+(left==1?'':'s');"
-"$('toast').firstChild.textContent='Deleted '+n+' item'+(n==1?'':'s');delRow=null;"
+"$('toast').firstChild.textContent='Deleted '+n+' item'+(n==1?'':'s');"
 "delCommit=function(){grpCommit(d.ids)};"
 "delUndoFn=function(){gdPend=false;$('q').value=d.raw;rcAll=!d.proj&&!!proj;recall()};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,8000)}"
@@ -882,7 +898,7 @@ static const char PAGE[] =
  * searches the new one, any other tap settles the rename first */
 "var trap=function(e){e.stopPropagation();e.preventDefault();if(e.target.closest('.taglink')){$('q').value=nw;setView('recall')}else delFlush()};"
 "if(row){if(other&&other!=row)row.style.display='none';else rnName(row,nw);row.addEventListener('click',trap,true)}"
-"$('toast').firstChild.textContent='Renamed '+k+' to '+nw;delRow=null;"
+"$('toast').firstChild.textContent='Renamed '+k+' to '+nw;"
 /* the project follows its tag, and returns to the old name when the engine refuses */
 "delCommit=function(){if(row)row.removeEventListener('click',trap,true);var was=k==proj;if(was){proj=nw;projStore(nw);projRender()}"
 "var bad=function(){if(was&&proj==nw){proj=k;projStore(k);projRender()}"
@@ -899,10 +915,10 @@ static const char PAGE[] =
 "window.addEventListener('scroll',function(){"
 "if(window.innerHeight+window.scrollY<document.body.scrollHeight-600)return;"
 "if(document.querySelector('.loadmore'))pageMore()});"
-/* A refresh of the view on screen waits for an edited note (edOpen.stale); a
- * move to another view or another search asks. */
-"function setView(v){if(edDirty()&&v==view&&(v!='recall'||$('q').value.trim()==rcQ)){edOpen.stale=true;return}"
-"if(!edLeave())return;opLock();delFlush();view=v;viewGen++;"
+/* The same view again waits for an edited note; a move to another view or
+ * another search asks. */
+"function setView(v){if(edDirty()&&v==view&&(v!='recall'||normkeys($('q').value)==rcQ)){rfW=true;return}"
+"if(!edLeave())return;rfW=false;opLock();delFlush();view=v;viewGen++;"
 "$('grpw').hidden=true;"   /* the results' menu returns with the next tag search */
 "[].forEach.call(document.querySelectorAll('#bnav button'),function(b){b.className=(b.dataset.v==v)?'on':''});"
 "$('tlrange').hidden=!(v=='timeline'&&dateOpen);dateChip();"   /* the range filters Recent only */
@@ -912,7 +928,7 @@ static const char PAGE[] =
 /* The tags start empty: a term left in the search box is not a tag the user
  * chose for the new item (issue #2). */
 "function openSheet(){$('vk').value='';$('vksuggest').innerHTML='';vkOut=false;projRender();$('enc').checked=false;$('pp').value='';$('pp').hidden=true;if(ppShow)ppToggle();"
-"$('pp2').value='';$('pp2').hidden=true;$('ppnote').hidden=true;$('sheet').hidden=false;$('v').focus()}"
+"$('pp2').value='';$('pp2').hidden=true;$('ppcaps').hidden=$('ppnote').hidden=true;$('sheet').hidden=false;$('v').focus()}"
 "function closeSheet(){$('sheet').hidden=true;$('v').value='';$('pp').value='';$('pp2').value=''}"
 /* A sheet with typed text closes only by Cancel or Save: a stray click past
  * the card, or an Escape, must not throw a draft away. */
@@ -981,11 +997,12 @@ static const char PAGE[] =
 "$('q').addEventListener('keydown',function(e){if(e.key=='Enter')setView('recall')});"
 "$('seg-recall').onclick=function(){setView('recall')};"
 "[].forEach.call(document.querySelectorAll('#bnav button'),function(b){b.onclick=function(){setView(b.dataset.v)}});"
-"$('tlfrom').onchange=$('tlto').onchange=function(){dateChip();loadTimeline()};"
+"var rgWas=['',''];$('tlfrom').onchange=$('tlto').onchange=function(){if(!edLeave()){$('tlfrom').value=rgWas[0];$('tlto').value=rgWas[1];return}"
+"rgWas=[$('tlfrom').value,$('tlto').value];dateChip();loadTimeline()};"
 /* no setView here: that would commit a delete still inside its Undo window */
-"$('tlclear').onclick=function(){$('tlfrom').value='';$('tlto').value='';dateOpen=false;$('tlrange').hidden=true;dateChip();loadTimeline()};"
+"$('tlclear').onclick=function(){if(!edLeave())return;$('tlfrom').value='';$('tlto').value='';rgWas=['',''];dateOpen=false;$('tlrange').hidden=true;dateChip();loadTimeline()};"
 "$('datebtn').onclick=function(){dateOpen=!dateOpen;$('tlrange').hidden=!dateOpen;dateChip()};"
-"$('anyk').onclick=function(){this.setAttribute('aria-pressed',anyTag()?'false':'true');if($('q').value.trim())recall()};"
+"$('anyk').onclick=function(){if(!edLeave())return;this.setAttribute('aria-pressed',anyTag()?'false':'true');if($('q').value.trim())recall()};"
 "$('menubtn').onclick=function(){popToggle(this,$('menu'))};"
 "$('menu').onclick=function(){closePops()};"
 "document.addEventListener('click',function(e){[].forEach.call(document.querySelectorAll('.pop'),function(p){if(!p.hidden&&!p.parentNode.contains(e.target))p.hidden=true})});"
@@ -1037,13 +1054,13 @@ static const char PAGE[] =
 /* the chips and the typed text, recommitted through edAdd as a typed token is */
 "calWire($('edcal'),$('eddate'),$('edtag'),function(day){$('edtag').value=withDueTag(edTags.join(' ')+' '+$('edtag').value,day);edTags=[];edAdd();$('edtag').focus()});"
 "backdrop('editsheet',function(){if(editUntouched())$('editsheet').hidden=true});"
-"$('enc').onchange=function(){$('pp').hidden=$('pp2').hidden=$('ppnote').hidden=!$('enc').checked;"
+"$('enc').onchange=function(){$('ppcaps').hidden=true;$('pp').hidden=$('pp2').hidden=$('ppnote').hidden=!$('enc').checked;"
 "if($('enc').checked)$('pp').focus()};"
 /* one state for both fields: either Show reveals both, as the app's eyes do;
  * a new sheet starts hidden again */
 "var ppShow=false;function ppToggle(){ppShow=!ppShow;$('pp').type=$('pp2').type=ppShow?'text':'password';"
 "[].forEach.call(document.querySelectorAll('#sheet .eye'),function(b){b.textContent=ppShow?'Hide':'Show';b.setAttribute('aria-label',ppShow?'Hide passwords':'Show passwords')})}"
-"[].forEach.call(document.querySelectorAll('#sheet .eye'),function(b){b.onclick=ppToggle});"
+"[].forEach.call(document.querySelectorAll('#sheet .eye'),function(b){b.onclick=ppToggle});capsWatch($('pp'),$('ppcaps'));capsWatch($('pp2'),$('ppcaps'));"
 "backdrop('sheet',function(){if(addUntouched())closeSheet()});"
 /* the library path is shown only here, in the Switch library dialog. A field,
  * not prompt(): prompt() is silently disabled in installed-PWA and app windows. */
@@ -1204,11 +1221,11 @@ static const char PAGE[] =
 "function hostPoll(){if(syncPoll)clearInterval(syncPoll);"
 "syncPoll=setInterval(async function(){var s=(await(await fetch('/api/sync/status')).text()).trim();"
 "if(s=='waiting')return;clearInterval(syncPoll);syncPoll=null;var ht=hostTag;hostClear();"
-"if(ht&&s.indexOf('synced')==0){$('hoststatus').textContent=tagDone(ht,s.split(' '));setView(view)}"
+"if(ht&&s.indexOf('synced')==0){$('hoststatus').textContent=tagDone(ht,s.split(' '));refresh()}"
 "else if(ht&&s=='timeout'){$('hoststatus').textContent='No device joined. The other device needs the same tag and the code shown here.'}"
-"else if(s=='synced'){$('hoststatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
-"else if(s=='half'){$('hoststatus').textContent='Half done. Nothing was lost. Sync again to finish.';setView(view)}"
-"else if(s=='again'){$('hoststatus').textContent='Almost done. Sync once more to finish.';setView(view)}"
+"else if(s=='synced'){$('hoststatus').textContent='Synced. Both devices now have the same items.';refresh()}"
+"else if(s=='half'){$('hoststatus').textContent='Half done. Nothing was lost. Sync again to finish.';refresh()}"
+"else if(s=='again'){$('hoststatus').textContent='Almost done. Sync once more to finish.';refresh()}"
 "else{$('hoststatus').textContent='That code expired before anyone joined. Press Show a code again for a fresh one.'}},1500)}"
 "function syncJoinPane(){pickShow(false);$('syncjoin').hidden=false;$('joinstatus').textContent='';"
 "$('jointagline').hidden=!syncTag;$('jointagline').textContent=syncTag?'Type the code for '+syncTag:'';"
@@ -1242,7 +1259,7 @@ static const char PAGE[] =
 "$('syncfldany').style.display='none';"
 "try{var r=await fetch('/api/sync-folder'+(force?'?force=1':''),{method:'POST',body:p});"
 "var s=(await r.text()).trim();"
-"if(s=='synced'){syncFldSaid='';syncFld=p;$('syncfldmsg').textContent='Synced.';setView(view);return}"
+"if(s=='synced'){syncFldSaid='';syncFld=p;$('syncfldmsg').textContent='Synced.';refresh();return}"
 /* A background pass reports its failure too: a folder sync that quietly stops
  * working is the failure this whole path exists to prevent. */
 "var m={'no such folder':'No such folder. Create it first, or check the drive is plugged in.',"
@@ -1283,10 +1300,10 @@ static const char PAGE[] =
 "var r=await fetch('/api/sync/join'+(jq.length?'?'+jq.join('&'):''),{method:'POST',body:url+'\\n'+tok});var s=(await r.text()).trim();"
 "if(s=='not local'){$('joinstatus').textContent='';"
 "if(confirm(farText(url,jt)))return syncJoinGo(1);return}"
-"if(jt&&s.indexOf('merged')==0){$('joinstatus').textContent=tagDone(jt,s.split(' '));setView(view)}"
+"if(jt&&s.indexOf('merged')==0){$('joinstatus').textContent=tagDone(jt,s.split(' '));refresh()}"
 "else if(jt&&s!='half'&&s!='bad url'){$('joinstatus').textContent='Couldn\\'t connect. Check the address, the code and the tag: all three are shown on the other device.'}"
-"else if(s=='merged'){$('joinstatus').textContent='Synced. Both devices now have the same items.';setView(view)}"
-"else if(s=='half'){$('joinstatus').textContent='Half done. Nothing was lost. Sync again to finish.';setView(view)}"
+"else if(s=='merged'){$('joinstatus').textContent='Synced. Both devices now have the same items.';refresh()}"
+"else if(s=='half'){$('joinstatus').textContent='Half done. Nothing was lost. Sync again to finish.';refresh()}"
 "else if(s=='bad url')$('joinstatus').textContent='That address looks wrong. Use http://host:port.';"
 "else $('joinstatus').textContent='Couldn\\'t connect. Check both devices are on the same Wi-Fi and the code is still showing.'}"
 "$('syncbtn').onclick=openSync;$('synccancel').onclick=closeSync;"
@@ -2800,9 +2817,12 @@ static void handle(ais *a, int fd)
             *nv++ = '\0';
         if (enc && nv != NULL && strlen(nv) > AIS_SECRET_INLINE_MAX) {
             secret_wipe(pass, strlen(pass));
+            secret_wipe(nv, strlen(nv));
             write_all(fd, too_long_locked, sizeof(too_long_locked) - 1);
         } else if (reqid > 0 && nv != NULL) {
-            int rc = enc ? ais_set_value_locked(a, reqid, old, nv, pass, now, sizeof now)
+            /* -6: a locked note's text is never replaced in the clear */
+            int rc = !enc && strncmp(old, "aisc:", 5) == 0 ? -6
+                   : enc ? ais_set_value_locked(a, reqid, old, nv, pass, now, sizeof now)
                          : ais_set_value_text(a, reqid, old, nv, now, sizeof now);
             if (enc) {
                 secret_wipe(pass, strlen(pass));
@@ -2823,6 +2843,7 @@ static void handle(ais *a, int fd)
                     (rc == -3) ? "A deleted item still holds that text."
                                  " Run Free up space first.\n" :
                     (rc == -5) ? "Wrong password. Try again.\n" :
+                    (rc == -6) ? "This note is locked. Unlock it first.\n" :
                                  "Couldn't update the text.\n";
                 char e[256];
                 int  n = snprintf(e, sizeof e, "HTTP/1.0 400 Bad Request\r\n"

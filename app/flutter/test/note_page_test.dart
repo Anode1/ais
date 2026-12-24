@@ -1,6 +1,7 @@
 // A locked note on the Details page. Copy never puts ciphertext on the clipboard:
 // it opens Unlock instead. Unlocked, the text is read, copied and edited in place,
 // and an edit is saved under the same password. A plain note edits the same way.
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ void main() {
   // the engine's side: what each save was asked, and the code it answers
   final saves = <(int, String, String, String?)>[];
   var saveCode = 0;
+  Completer<void>? opening; // holds the reply to Unlock back
   final private = <bool>[]; // the Android window flag, as asked for
   var now = DateTime(2026, 1, 1, 12);
   setUp(() {
@@ -19,10 +21,12 @@ void main() {
     saves.clear();
     saveCode = 0;
     private.clear();
+    opening = null;
     autoLockClock = () => now;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('ais/screen'), (call) async {
       if (call.method == 'private') private.add(call.arguments as bool);
+      if (call.method == 'copySecret') copied.add('secret:${call.arguments}');
       return true;
     });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -42,8 +46,11 @@ void main() {
       tagCloud: () => const [],
       recallLookup: (_, __) => [Hit(1, value)],
       findLookup: (_) => const [],
-      revealHook: (v, p) async =>
-          p == 'pw' && v == 'aisc:ciphertext' ? 'one\ntwo' : null,
+      syncTag: (_, __, {url, port = 0}) async => throw 'no sync here',   // links are taken
+      revealHook: (v, p) async {
+        await opening?.future;
+        return p == 'pw' && v == 'aisc:ciphertext' ? 'one\ntwo' : null;
+      },
       saveTextHook: (id, old, text, pass) async {
         saves.add((id, old, text, pass));
         return (saveCode, saveCode == 0 ? (pass == null ? text : 'aisc:new') : null);
@@ -119,7 +126,23 @@ void main() {
     expect(find.byTooltip('Unlock'), findsNothing);
     await tester.tap(find.byTooltip('Copy'));
     await settle(tester);
-    expect(copied, ['one\ntwo']);
+    expect(copied, ['secret:one\ntwo']); // marked for Android's preview
+  });
+
+  testWidgets('Unlock can show the password being typed', (tester) async {
+    await pumpLockedHit(tester);
+    await tester.tap(find.byTooltip('Unlock'));
+    await settle(tester);
+    final field = find.widgetWithText(TextField, 'Password');
+    await tester.enterText(field, 'typed');
+    expect(tester.widget<TextField>(field).obscureText, isTrue);
+    await tester.tap(find.byTooltip('Show password'));
+    await settle(tester);
+    expect(tester.widget<TextField>(field).obscureText, isFalse);
+    expect(tester.widget<TextField>(field).controller!.text, 'typed');
+    await tester.tap(find.byTooltip('Hide password'));
+    await settle(tester);
+    expect(tester.widget<TextField>(field).obscureText, isTrue);
   });
 
   testWidgets('a wrong password opens nothing', (tester) async {
@@ -249,6 +272,66 @@ void main() {
     expect(find.text('one\ntwo'), findsNothing);
   });
 
+  // On the way back a frame can come before the app is in front.
+  testWidgets('after 2 minutes away no frame shows the text', (tester) async {
+    await unlockRow(tester);
+    go(tester, out);
+    now = now.add(const Duration(minutes: 2));
+    go(tester, [AppLifecycleState.hidden, AppLifecycleState.inactive]);
+    await tester.pump();
+    expect(find.text('one\ntwo'), findsNothing);
+    go(tester, [AppLifecycleState.resumed]);
+    await settle(tester);
+    expect(find.text('locked, tap Unlock to read'), findsOneWidget);
+  });
+
+  testWidgets('leaving the app while Unlock works leaves the note locked',
+      (tester) async {
+    opening = Completer<void>();
+    await unlockRow(tester);
+    go(tester, out);
+    opening!.complete();
+    await tester.pump(const Duration(milliseconds: 10));
+    now = now.add(const Duration(minutes: 10));
+    go(tester, back);
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('one\ntwo'), findsNothing);
+    expect(private, isEmpty);
+  });
+
+  // A scanned link or a share closes every page: unsaved changes are asked about.
+  for (final (channel, method, arg) in [
+    ('ais/share', 'onShared', 'shared words'),
+    ('ais/deeplink', 'onLink', 'ais://sync?host=192.168.1.5:47000&token=abc'),
+  ]) {
+    testWidgets('$channel over unsaved changes asks first', (tester) async {
+      await unlockRow(tester);
+      await tester.tap(find.byTooltip('Edit text'));
+      await settle(tester);
+      await tester.enterText(editor, 'draft');
+      Future<void> arrive() async {
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(channel,
+            const StandardMethodCodec().encodeMethodCall(MethodCall(method, arg)), (_) {});
+        await settle(tester);
+        await settle(tester);
+      }
+
+      await arrive();
+      expect(find.text('Discard your changes?'), findsOneWidget);
+      await tester.tap(find.descendant(
+          of: find.byType(AlertDialog), matching: find.text('Cancel')));
+      await settle(tester);
+      expect(tester.widget<TextField>(editor).controller!.text, 'draft');
+      await arrive();
+      await tester.tap(find.widgetWithText(FilledButton, 'Discard'));
+      await settle(tester);
+      await settle(tester);
+      expect(find.text('draft'), findsNothing);
+      expect(find.text('Edit text'), findsNothing);
+    });
+  }
+
   testWidgets('a time limit keeps unsaved changes for Unlock, without the password',
       (tester) async {
     await unlockRow(tester);
@@ -258,6 +341,9 @@ void main() {
     expect(
         [f.autocorrect, f.enableSuggestions, f.enableIMEPersonalizedLearning],
         [false, false, false]);
+    expect(f.autofillHints, isNull); // null keeps it from the autofill service
+    expect(f.smartDashesType, SmartDashesType.disabled);
+    expect(f.smartQuotesType, SmartQuotesType.disabled);
     await tester.enterText(editor, 'draft');
     await idle(tester, const Duration(minutes: 5));
     expect(editor, findsNothing);

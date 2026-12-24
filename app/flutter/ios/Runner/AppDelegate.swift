@@ -54,11 +54,17 @@ import UIKit
     // dialog by the Dart side, and cleared when it closes.
     FlutterMethodChannel(name: "ais/screen", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
-        guard call.method == "keepAwake", let on = call.arguments as? Bool else {
+        guard let on = call.arguments as? Bool else {
           result(FlutterMethodNotImplemented)
           return
         }
-        UIApplication.shared.isIdleTimerDisabled = on
+        switch call.method {
+        case "keepAwake": UIApplication.shared.isIdleTimerDisabled = on
+        case "private": SceneDelegate.isPrivate = on  // an unlocked note is open
+        default:
+          result(FlutterMethodNotImplemented)
+          return
+        }
         result(true)
       }
   }

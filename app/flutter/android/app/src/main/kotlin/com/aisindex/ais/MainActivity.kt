@@ -1,8 +1,11 @@
 package com.aisindex.ais
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -76,6 +79,14 @@ class MainActivity : FlutterActivity() {
                     if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
+                result.success(true)
+            } else if (call.method == "copySecret") {
+                // a locked note's text: Android 13's clipboard preview hides it
+                val clip = ClipData.newPlainText("", call.arguments as? String ?: "")
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
                 result.success(true)
             } else {
                 result.notImplemented()

@@ -545,18 +545,34 @@ int main(int argc, char **argv) {
             "if(b&&b.textContent==='Unlock'){b.click();return true}}return false})()",
             &(int){0}) == 0 &&
             cdp_wait_bool(c, "!!document.querySelector('.hit input[type=password]')", 3000) == 0);
+        /* Show and Hide the typed password, and a word about Caps Lock */
+#define PWROW "document.querySelector('.hit .val input')"
+#define PWBTN(t) "[].filter.call(" PWROW ".parentNode.querySelectorAll('button'),function(b){return b.textContent==='" t "'})[0]"
+        RUN(PWROW ".value='typed';" PWBTN("Show") ".click()");
+        ok("Show shows the typed password", truthy(c, PWROW ".type==='text'&&" PWROW ".value==='typed'&&!!" PWBTN("Hide")));
+        RUN(PWBTN("Hide") ".click()");
+        ok("Hide hides it", truthy(c, PWROW ".type==='password'&&" PWROW ".value==='typed'&&!!" PWBTN("Show")));
+#define CAPS(on) PWROW ".dispatchEvent(new KeyboardEvent('keydown',{key:'a',modifierCapsLock:" on "}))"
+#define CAPSAID "/Caps Lock is on/.test(" PWROW ".parentNode.innerText)"
+        ok("no word of Caps Lock while it is off", truthy(c, "!" CAPSAID));
+        RUN(CAPS("true"));
+        ok("Caps Lock says so", truthy(c, CAPSAID));
+        RUN(CAPS("false"));
+        ok("and stops saying so", truthy(c, "!" CAPSAID));
         /* a wrong password says so and keeps the field for another try */
         ok("a wrong password says so and keeps the field", cdp_eval_bool(c,
             "(function(){var p=document.querySelector('.hit input[type=password]');"
             "p.value='nope';var bs=p.parentNode.querySelectorAll('button');"
-            "for(var i=0;i<bs.length;i++)if(bs[i].textContent==='Show'){bs[i].click();return true}"
+            "for(var i=0;i<bs.length;i++)if(bs[i].textContent==='Unlock'){bs[i].click();return true}"
             "return false})()", &(int){0}) == 0 &&
             cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('Wrong password. Try again.')>=0"
                              "&&!!document.querySelector('.hit input[type=password]')", 5000) == 0);
+        ok("with the typed password still in it, selected", truthy(c,
+            PWROW ".value==='nope'&&" PWROW ".selectionStart===0&&" PWROW ".selectionEnd===4"));
         ok("the right password shows the cleartext", cdp_eval_bool(c,
             "(function(){var p=document.querySelector('.hit input[type=password]');"
             "p.value='pw123';var bs=p.parentNode.querySelectorAll('button');"
-            "for(var i=0;i<bs.length;i++)if(bs[i].textContent==='Show'){bs[i].click();return true}"
+            "for(var i=0;i<bs.length;i++)if(bs[i].textContent==='Unlock'){bs[i].click();return true}"
             "return false})()", &(int){0}) == 0 &&
             cdp_wait_bool(c, "document.getElementById('out').innerText.indexOf('wifi-Staff-2026')>=0",
                           5000) == 0);
@@ -604,7 +620,7 @@ int main(int argc, char **argv) {
 #define SOPEN "(!!opW&&" SVAL ".innerText.indexOf('guest-Lobby-8')>=0)"
 #define SLOCKED "(opW===null&&!" SVAL ".open&&" SVAL ".innerText.indexOf('guest-Lobby')<0&&" SVAL ".innerText.indexOf('Unlock')>=0)"
 #define UNLOCK "[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Unlock'})[0].click();" \
-               SVAL ".querySelector('input').value='pw123';[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Show'})[0].click()"
+               SVAL ".querySelector('input').value='pw123';[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Unlock'})[0].click()"
 #define HIDE(on) "Object.defineProperty(document,'hidden',{value:" on ",configurable:true});document.dispatchEvent(new Event('visibilitychange'))"
         RUN("window.__sid=opW.parentNode.dataset.id;opT=Date.now()-299000;opTick()");
         ok("untouched under 5 minutes it stays open", truthy(c, SOPEN));
@@ -623,8 +639,8 @@ int main(int argc, char **argv) {
         ok("a time limit hides unsaved changes and says they are kept", truthy(c,
             SLOCKED "&&" SVAL ".innerText.indexOf('locked, unsaved changes kept')>=0&&edOpen.pp===null&&edOpen.t===null&&!" EDTA));
         RUN("setView('timeline')");
-        ok("a refresh of the view waits for them", truthy(c, "edOpen.stale===true&&" SLOCKED));
-        RUN("edOpen.stale=false;window.__q=null;window.confirm=function(m){window.__q=m;return false};setView('tags')");
+        ok("a refresh of the view waits for them", truthy(c, "rfW===true&&" SLOCKED));
+        RUN("rfW=false;window.__q=null;window.confirm=function(m){window.__q=m;return false};setView('tags')");
         ok("another view asks before it drops them", truthy(c, "window.__q==='Discard your changes?'&&view!=='tags'&&edOpen.hid===true"));
         RUN(UNLOCK);
         ok("Unlock puts the editor back with them", cdp_wait_bool(c, "!!" EDTA "&&" EDTA ".value==='guest-Lobby-8 DRAFT'&&edOpen.pp==='pw123'", 9000) == 0);
@@ -642,6 +658,53 @@ int main(int argc, char **argv) {
         ok("deleting it locks it at once", truthy(c, SLOCKED));
         RUN("document.getElementById('toastundo').click()");
         RUN(UNLOCK); ok("Undo returns it, locked, and it opens again", cdp_wait_bool(c, SOPEN, 9000) == 0);
+        /* a menu left open when the note locks must not edit the ciphertext */
+        RUN(SVAL ".parentNode.querySelector('.act .actbtn').click()");
+        ok("the open menu offers edit text", truthy(c, "!" SVAL ".parentNode.querySelector('.actmenu').hidden"));
+        RUN("opT=Date.now()-300000;opTick()");
+        ok("locking closes the menu", truthy(c, SLOCKED "&&" SVAL ".parentNode.querySelector('.actmenu').hidden"));
+        RUN("editVal(" SVAL ")");
+        ok("and a locked note does not open in the editor", truthy(c, "!edOpen&&!" EDTA "&&" SLOCKED));
+        /* a sync's reload waits for an open note, and for a password being typed */
+        RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
+        RUN("window.__g=0;window.__sv=setView;setView=function(v){window.__g++;return window.__sv(v)};refresh()");
+        ok("a sync's reload leaves an open note open", truthy(c, SOPEN "&&window.__g===0"));
+        RUN("opT=Date.now()-300000;opTick()");
+        ok("and runs once it locks", truthy(c, "opW===null&&window.__g===1&&rfW===false"));
+        cdp_wait_bool(c, "!!" SVAL, 5000);
+        RUN("[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='Unlock'})[0].click();" SVAL ".querySelector('input').value='pw';refresh()");
+        ok("nor does it take a password being typed", truthy(c, "window.__g===1&&" SVAL ".querySelector('input').value==='pw'"));
+        RUN("[].filter.call(" SVAL ".querySelectorAll('button'),function(b){return b.textContent==='cancel'})[0].click();setView=window.__sv");
+        ok("cancel lets it run", truthy(c, "window.__g===2"));
+        cdp_wait_bool(c, "!!" SVAL, 5000);
+        /* a save in progress ends first: nothing asks, nothing drops the editor */
+        RUN(UNLOCK); cdp_wait_bool(c, SOPEN, 9000);
+        RUN("editVal(" SVAL ")"); cdp_wait_bool(c, "!!" EDTA, 3000);
+        RUN("window.__q=null;window.confirm=function(m){window.__q=m;return true};" EDTA ".value='guest-Lobby-8 again';" PRESS(EDROW, "Save") ";setView('tags')");
+        ok("leaving during a save waits for it, unasked", truthy(c, "window.__q===null&&view!=='tags'&&!!edOpen&&edOpen.sav===true"));
+        ok("and the save is shown", cdp_wait_bool(c, "!edOpen&&" SVAL ".innerText.indexOf('guest-Lobby-8 again')>=0", 9000) == 0);
+        /* a due note has a row in Due and one in the list */
+        RUN("window.__k=null;fetch('/api/put?keys=due:2020-01-02%20twice',{method:'POST',body:'shown twice'}).then(function(){window.__k=1})");
+        cdp_wait_bool(c, "window.__k===1", 5000);
+        RUN("setView('timeline')");
+#define TWO "document.querySelectorAll('.hit[data-id=\"'+window.__two+'\"]')"
+        cdp_wait_bool(c, "!!document.querySelector('#due .hit')&&document.querySelectorAll('.daygroup').length>1", 5000);
+        RUN("window.__two=[].filter.call(document.querySelectorAll('#due .hit'),function(r){return r.innerText.indexOf('shown twice')>=0})[0].dataset.id");
+        ok("a due note is shown twice", truthy(c, TWO ".length===2"));
+        RUN("window.__q=null;window.confirm=function(m){window.__q=m;return false};editVal(" TWO "[0].querySelector('.val'))");
+        cdp_wait_bool(c, "!!" EDTA, 3000);
+        RUN(EDTA ".value+=' changed';delRec(window.__two)");
+        ok("deleting it from one row asks about the changes in the other", truthy(c, "window.__q==='Discard your changes?'&&" TWO "[0].style.display===''&&!!" EDTA));
+        RUN("window.__q=null;dueDone(window.__two,['due:2020-01-02'])");
+        ok("so does Done", truthy(c, "window.__q==='Discard your changes?'&&" TWO "[0].style.display===''&&!!" EDTA));
+        RUN(PRESS(EDROW, "Cancel") ";delRec(window.__two)");
+        ok("a delete hides both rows", truthy(c, TWO "[0].style.display==='none'&&" TWO "[1].style.display==='none'"));
+        RUN("document.getElementById('toastundo').click()");
+        ok("and Undo returns both", truthy(c, TWO "[0].style.display===''&&" TWO "[1].style.display===''"));
+        RUN("window.__k=null;fetch('/api/del?id='+window.__two,{method:'POST'}).then(function(){window.__k=1})");
+        cdp_wait_bool(c, "window.__k===1", 5000);
+        RUN("setView('timeline')"); cdp_wait_bool(c, "!!" SVAL, 5000);
+        RUN("window.__w=" SVAL ";" UNLOCK); cdp_wait_bool(c, "!!opW", 9000);
         RUN("window.__w=opW");
         cdp_eval_bool(c, "(function(){setView('timeline');return true})()", &(int){0});
         ok("another view locks it at once", truthy(c, "opW===null&&!window.__w.open"));

@@ -170,9 +170,13 @@ A sync between the iPhone (0.3.34) and an Android phone (0.3.29) succeeded on
       `_recallLive()`. Fixed: speech goes through `_recallLive()` too.
       Unverified on a device.
 - [ ] Locked notes (2026-12-24, `GUI.md`): unlock a note, open the app
-      switcher; the AIS card must be blank. Edit it, spend two minutes in
+      switcher; the AIS card must be blank. Again with the side button: press
+      it, wait 5 seconds, unlock the phone, open the switcher (the cover is
+      native, `SceneDelegate.swift`, compiled by CI only). Pull Control Centre
+      down and close it: the text comes back. Edit the note, spend two minutes in
       another app, come back: "locked, unsaved changes kept", and Unlock returns
-      the edit. Tested on an Android emulator and in widget tests only.
+      the edit. Type `--` and `"a"` in it: they stay as typed. Tested on an
+      Android emulator and in widget tests only.
 - [x] The Sync sheet offered "Set a sync folder" on iOS, where
       file_selector_ios has no directory picker; the tap did nothing. The
       folder group is now hidden on iOS (2026-10-09).

@@ -131,6 +131,7 @@
          typo in a password nobody can see is the note gone for good -->
     <div class="pw"><input id="pp" type="password" placeholder="Password" hidden><button type="button" class="eye" aria-label="Show passwords">Show</button></div>
     <div class="pw"><input id="pp2" type="password" placeholder="Repeat password" hidden><button type="button" class="eye" aria-label="Show passwords">Show</button></div>
+    <p id="ppcaps" class="muted" style="font-size:.85rem;margin:.1rem 0 .4rem" hidden>Caps Lock is on</p>
     <p id="ppnote" class="muted" style="font-size:.85rem;margin:.1rem 0 .8rem" hidden>Forget this password and the note is gone for good.</p>
     <div class="actions">
       <button id="cancel" class="ghost">Cancel</button>
@@ -416,6 +417,7 @@ function valSpan(row, v) {
 }
 function lockView(w, v) {
   w.innerHTML = '';
+  var am = w.parentNode.querySelector('.actmenu'); if (am) am.hidden = true;   // it may offer copy and edit text
   var s = document.createElement('span'); s.className = 'lockline';
   s.textContent = '🔒 locked' + (edOpen && edOpen.hid && edOpen.w === w ? ', unsaved changes kept ' : ' ');
   var b = document.createElement('button'); b.className = 'actbtn'; b.textContent = 'Unlock';
@@ -432,10 +434,19 @@ async function revealSecret(node, v) {
   var i = document.createElement('input');
   i.type = 'password'; i.placeholder = 'Password'; i.autocomplete = 'off';
   i.className = 'ppinline';
-  var b = document.createElement('button'); b.className = 'actbtn revbtn'; b.textContent = 'Show';
-  var x = document.createElement('button'); x.className = 'actbtn revbtn'; x.textContent = 'cancel';
-  x.onclick = function () { lockView(node, v); };
+  function bt(t, f) {
+    var b = document.createElement('button'); b.className = 'actbtn revbtn'; b.textContent = t; b.onclick = f; return b;
+  }
+  function no() { lockView(node, v); rfDo(); }
+  var sh = bt('Show', function () {
+    var on = i.type == 'password';
+    i.type = on ? 'text' : 'password'; sh.textContent = on ? 'Hide' : 'Show';
+    sh.setAttribute('aria-label', on ? 'Hide password' : 'Show password'); i.focus();
+  });
+  sh.setAttribute('aria-label', 'Show password');
   var er = document.createElement('span'); er.className = 'muted revbtn';
+  var cl = document.createElement('span'); cl.className = 'muted revbtn';
+  cl.textContent = $('ppcaps').textContent; cl.hidden = true; capsWatch(i, cl);
   async function go() {
     var pp = i.value; if (!pp) return;
     // password in the body, never the URL: a URL lands in history and logs
@@ -443,15 +454,22 @@ async function revealSecret(node, v) {
     var t = await r.text();
     if (!i.isConnected) return;   // cancelled, or the list moved on, while it opened
     // a wrong password keeps the field, so the retry is one more try, not a restart
-    if (!t) { i.value = ''; er.textContent = 'Wrong password. Try again.'; i.focus(); return; }
+    if (!t) { er.textContent = 'Wrong password. Try again.'; i.focus(); i.select(); return; }
+    while (edOpen && edOpen.sav) await new Promise(function (r) { setTimeout(r, 50); });   // that save ends first
+    if (!i.isConnected || edOpen && edOpen.w !== node && (edOpen.pp || edOpen.hid) && !edLeave()) return;
     openView(node, t, pp);
   }
-  b.onclick = go;
   i.onkeydown = function (e) {
     if (e.key === 'Enter') go();
-    else if (e.key === 'Escape') lockView(node, v);
+    else if (e.key === 'Escape') no();
   };
-  node.appendChild(i); node.appendChild(b); node.appendChild(x); node.appendChild(er); i.focus();
+  [i, sh, bt('Unlock', go), bt('cancel', no), er, cl].forEach(function (n) { node.appendChild(n); });
+  i.focus();
+}
+// a hidden password typed under Caps Lock looks like any other
+function capsWatch(i, n) {
+  var f = function (e) { if (e.getModifierState) n.hidden = !e.getModifierState('CapsLock'); };
+  i.addEventListener('keydown', f); i.addEventListener('keyup', f);
 }
 // the unlocked note: copy and edit text, then its text. The span's .open keeps
 // the text and PP, for the row menu and for the edit to lock the text again,
@@ -477,17 +495,22 @@ function openView(w, t, pp) {
 // until Unlock or a Discard.
 var opW = null, opT = 0, opHid = 0, opTm = 0, opAway = 120000, opIdle = 300000;
 function opLock() {
-  var w = opW, e = edOpen, s = false; if (!w) return;
+  var w = opW, e = edOpen; if (!w) return;
   if (e && e.w === w && e.ta.isConnected) {
     if (e.sav) return;
     if (edDirty()) { e.hid = true; e.pp = e.t = e.orig = null; }
-    else { edOpen = null; w.parentNode.classList.remove('editing'); s = e.stale; }
+    else { edOpen = null; w.parentNode.classList.remove('editing'); }
   }
-  opW = null; clearInterval(opTm); showVal(w, w.val); if (s) setView(view);
+  opW = null; clearInterval(opTm); showVal(w, w.val);
 }
+// A sync's reload of the list waits (rfW) while a note is unlocked or edited or
+// a password is being typed; whatever ends that calls rfDo.
+var rfW = false;
+function refresh() { rfW = true; rfDo(); }
+function rfDo() { if (rfW && !opW && !edOpen && !$('out').querySelector('.val input')) setView(view); }
 function opTick() {
   var n = Date.now();
-  if (opW && (opHid ? n - opHid >= opAway : n - opT >= opIdle)) opLock();
+  if (opW && (opHid ? n - opHid >= opAway : n - opT >= opIdle)) { opLock(); rfDo(); }
 }
 // its row left the screen: deleted, or its group redrawn
 function opGone() { if (opW && !opW.getClientRects().length) opLock(); }
@@ -506,7 +529,9 @@ var edOpen = null;
 var nulMsg = "The text has a hidden character AIS can't store. Retype it and save again.",
     lockMsg = 'A locked note holds about 6000 letters, fewer in other alphabets. Split it, or save it without a password.';
 function edDirty() { return !!edOpen && (!!edOpen.hid || edOpen.ta.isConnected && edOpen.ta.value !== edOpen.orig); }
+// a save in progress ends first: its refusal needs the editor
 function edLeave() {
+  if (edOpen && edOpen.sav) return false;
   if (edDirty() && !confirm('Discard your changes?')) return false;
   if (edOpen && (edOpen.hid || edOpen.ta.isConnected)) edClose(edOpen);
   edOpen = null; return true;
@@ -515,7 +540,10 @@ function edClose(e) {
   edOpen = null; e.w.parentNode.classList.remove('editing');
   if (e.pp) openView(e.w, e.t, e.pp); else showVal(e.w, e.w.val);
 }
+// the note's other row may hold the editor
+function edSame(id) { return !edOpen || edOpen.w.parentNode.dataset.id != id || edLeave(); }
 async function editVal(w) {
+  if (w.val.indexOf('aisc:') == 0 && !w.open) return;
   if (!edLeave()) return;
   if (opW !== w) opLock();
   var v = w.val, old = v, t = w.open && w.open.t, pp = w.open && w.open.pp;
@@ -526,7 +554,9 @@ async function editVal(w) {
       var r = null;
       try { r = await fetch('/api/doc?v=' + encodeURIComponent(old)); } catch (x) {}
       if (!r || !r.ok) { alert("This note can't be edited here."); return; }
-      t = await r.text(); if (!edLeave()) return;
+      t = await r.text();
+      if (!w.isConnected || !edLeave()) return;
+      if (opW !== w) opLock();
     }
   }
   var ta = document.createElement('textarea'); ta.rows = 1; ta.setAttribute('aria-label', 'Text'); ta.value = t;
@@ -537,9 +567,9 @@ async function editVal(w) {
   b.appendChild(no); b.appendChild(ok);
   var e = edOpen = { w: w, ta: ta, orig: ta.value, old: old, t: t, pp: pp, b: b,
                      busy: function (y) { e.sav = ok.disabled = no.disabled = ta.readOnly = y; } };
-  no.onclick = function () { var s = e.stale; edClose(e); if (s) setView(view); };
+  no.onclick = function () { edClose(e); rfDo(); };
   ok.onclick = function () { edPut(e); };
-  ta.onkeydown = function (k) { if (k.key === 'Escape' && !edDirty()) no.onclick(); };
+  ta.onkeydown = function (k) { if (k.key === 'Escape' && ta.isConnected && !edDirty()) no.onclick(); };
   ta.oninput = function () {
     var y = window.scrollY; ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; window.scrollTo(0, y);
   };
@@ -552,10 +582,11 @@ function edMount(e) {
 // A refusal shows the server's sentence and keeps the editor. On success every
 // row that shows this value (Due lists it twice) is repainted in place.
 async function edPut(e) {
+  function no() { edClose(e); rfDo(); }
   var nv = e.ta.value, id = e.w.parentNode.dataset.id, was = e.w.val;
   if (!nv.trim()) { alert('Type something first.'); return; }
   if (nv.indexOf('\0') >= 0) { alert(nulMsg); return; }
-  if (nv === e.orig) { edClose(e); if (e.stale) setView(view); return; }
+  if (nv === e.orig) { no(); return; }
   if (e.pp && ulen(nv) > 6000) { alert(lockMsg); return; }
   e.busy(true);
   var r, t;
@@ -571,8 +602,7 @@ async function edPut(e) {
     if (w !== e.w && w.val === was) showVal(w, now);
   });
   e.w.val = now;
-  if (edOpen === e) edClose(e);
-  if (e.stale) setView(view);
+  if (edOpen === e) no();
 }
 window.addEventListener('beforeunload', function (e) { if (edDirty()) { e.preventDefault(); e.returnValue = ''; } });
 // A document blob comes over the wire as "aisdoc:<base64 of "path\ncontent">", so
@@ -699,6 +729,7 @@ function delPending(label, commit, undo) {
 // record has several. Hiding a single one left the row the user actually clicked
 // on screen, with live buttons, pointing at a record about to be deleted.
 function delRec(id) {
+  if (!edSame(id)) return;
   var rows = [].filter.call(document.querySelectorAll('.hit'), function (r) {
     return r.dataset.id == id;
   });
@@ -781,6 +812,7 @@ async function recall() {
   var g = gen;
   var oo = anyTag() ? '&or=1' : '';
   rcProj = rcAll ? '' : proj; rcAll = false;
+  $('out').innerHTML = '';              // its rows must not open an editor the reply would wipe
   rcQ = q; rcOr = oo;                   // the search on screen, for Delete all these items
   // inside a project the AND query carries the project; an OR query keeps the
   // typed tags ORed and drops the rows not filed under it (meta names the tags)
@@ -889,9 +921,9 @@ async function dueRows() {
   catch (e) { return []; }
 }
 function dueRender(o, R) {
-  var old = $('due'); if (old && old.querySelector('.editing')) return;
+  var old = $('due');
+  if (old && (old.querySelector('.editing') || opW && old.contains(opW))) { rfW = true; return; }
   if (old) old.remove();
-  opGone();
   if (!R.length) return;
   var g = document.createElement('div'); g.id = 'due';
   var h = document.createElement('div'); h.className = 'daygroup'; h.textContent = 'Due'; g.appendChild(h);
@@ -923,7 +955,7 @@ function dueTrim() {
   var g = $('due'); if (!g) return;
   var vis = function () { return [].filter.call(g.querySelectorAll('.hit'), function (r) { return r.style.display != 'none'; }).length; };
   var b = $('duemore'); if (!vis() && b) b.onclick();
-  g.style.display = vis() ? '' : 'none';
+  g.style.display = vis() ? '' : 'none'; opGone();
 }
 // the same record's other rows: the keys change on their tag line, the two buttons go
 function dueDrop(id, dk, nk) {
@@ -938,6 +970,7 @@ function dueDrop(id, dk, nk) {
 }
 // Done: the delete's deferred-commit window; the detach is sent when it lapses, never on Undo
 function dueDone(id, dk) {
+  if (!edSame(id)) return;
   var rows = dueGroupRows(id);
   rows.forEach(function (r) { r.style.display = 'none'; }); dueTrim();
   delPending('Done',
@@ -953,7 +986,7 @@ function dueLater(id, dk, btn) {
   btn.replaceWith(i); i.focus();
   i.onkeydown = function (e) { if (e.key === 'Escape') i.replaceWith(btn); };
   i.onchange = async function () {
-    var d = i.value; if (!d) return;
+    var d = i.value; if (!d || !edSame(id)) return;
     var ks = dk.map(function (k) { return '-' + k; }); ks.push('due:' + d);
     try {
       var r = await fetch('/api/update?id=' + id + '&keys=' + encodeURIComponent(ks.join(' ')), { method:'POST' });
@@ -1011,12 +1044,12 @@ function setCount(text){
   else $('count').textContent = text;
 }
 async function loadTags() {
-  var g = gen;
+  var g = gen; $('out').innerHTML = '';
   var t = await (await fetch('/api/tags')).text();
   if (g != gen) return;                 // the view moved on: drop it
   var lines = t.split('\n').filter(function (s){ return s.length; });
   tgAll = lines;                        // Rename tag reads the counts from it
-  var out = $('out'); out.innerHTML = '';
+  var out = $('out');
   setCount(lines.length + ' tag' + (lines.length==1?'':'s'));
   if (!lines.length) { out.innerHTML = '<p class="empty">No tags yet.</p>'; return; }
   // the project's row comes first, tinted
@@ -1229,7 +1262,7 @@ function grpCommit(ids) {
       if (lost) grpSay("Couldn't reach AIS.");
       else if (done < n) grpSay("Couldn't delete " + (n - done) + ' of ' + n + ' item' + (n == 1 ? '' : 's') + '.');
       // a view loaded while later requests were still going may list items now gone
-      if (n > gdPage && (gdStale || g != gen)) setView(view);
+      if (n > gdPage && (gdStale || g != gen)) refresh();
       gdStale = false; end();
       return;
     }
@@ -1332,12 +1365,12 @@ function renameGo() {
       row.style.display = ''; rnName(row, k);
     });
 }
-// A refresh of the view on screen waits for an edited note (edOpen.stale); a
-// move to another view or another search asks.
+// The same view again waits for an edited note; a move to another view or
+// another search asks.
 function setView(v) {
-  if (edDirty() && v == view && (v != 'recall' || $('q').value.trim() == rcQ)) { edOpen.stale = true; return; }
+  if (edDirty() && v == view && (v != 'recall' || $('q').value.trim() == rcQ)) { rfW = true; return; }
   if (!edLeave()) return;
-  opLock();
+  rfW = false; opLock();
   delFlush();
   view = v; gen++;
   $('grpw').hidden = true;              // the results' menu returns with the next tag search
@@ -1378,7 +1411,7 @@ function openSheet(){
   vkOut = false; projRender();
   $('enc').checked = false; $('pp').value = ''; $('pp').hidden = true;
   if (ppShow) ppToggle();
-  $('pp2').value = ''; $('pp2').hidden = true; $('ppnote').hidden = true;
+  $('pp2').value = ''; $('pp2').hidden = true; $('ppcaps').hidden = $('ppnote').hidden = true;
   $('sheet').hidden = false;
   $('v').focus();
 }
@@ -1479,14 +1512,20 @@ $('q').addEventListener('keydown', function (e){ if (e.key=='Enter') setView('re
 [].forEach.call(document.querySelectorAll('#bnav button'), function (b) {
   b.onclick = function () { setView(b.dataset.v); };
 });
-$('tlfrom').onchange = $('tlto').onchange = function () { dateChip(); loadTimeline(); };
+var rgWas = ['', ''];
+$('tlfrom').onchange = $('tlto').onchange = function () {
+  if (!edLeave()) { $('tlfrom').value = rgWas[0]; $('tlto').value = rgWas[1]; return; }
+  rgWas = [$('tlfrom').value, $('tlto').value]; dateChip(); loadTimeline();
+};
 // no setView here: that would commit a delete still inside its Undo window
 $('tlclear').onclick = function () {
-  $('tlfrom').value = ''; $('tlto').value = ''; dateOpen = false; $('tlrange').hidden = true;
+  if (!edLeave()) return;
+  rgWas = ['', '']; $('tlfrom').value = ''; $('tlto').value = ''; dateOpen = false; $('tlrange').hidden = true;
   dateChip(); loadTimeline();
 };
 $('datebtn').onclick = function () { dateOpen = !dateOpen; $('tlrange').hidden = !dateOpen; dateChip(); };
 $('anyk').onclick = function () {
+  if (!edLeave()) return;
   this.setAttribute('aria-pressed', anyTag() ? 'false' : 'true');
   if ($('q').value.trim()) recall();
 };
@@ -1510,7 +1549,9 @@ function ppToggle() {
   });
 }
 [].forEach.call(document.querySelectorAll('#sheet .eye'), function (b) { b.onclick = ppToggle; });
+capsWatch($('pp'), $('ppcaps')); capsWatch($('pp2'), $('ppcaps'));
 $('enc').onchange = function () {
+  $('ppcaps').hidden = true;
   $('pp').hidden = $('pp2').hidden = $('ppnote').hidden = !$('enc').checked;
   if ($('enc').checked) $('pp').focus();
 };
@@ -1973,18 +2014,18 @@ function hostPoll() {
     hostClear();
     if (ht && s.indexOf('synced') == 0) {
       $('hoststatus').textContent = tagDone(ht, s.split(' '));
-      setView(view);
+      refresh();
     } else if (ht && s == 'timeout') {
       $('hoststatus').textContent = 'No device joined. The other device needs the same tag and the code shown here.';
     } else if (s == 'synced') {
       $('hoststatus').textContent = 'Synced. Both devices now have the same items.';
-      setView(view);
+      refresh();
     } else if (s == 'half') {
       $('hoststatus').textContent = 'Half done. Nothing was lost. Sync again to finish.';
-      setView(view);
+      refresh();
     } else if (s == 'again') {
       $('hoststatus').textContent = 'Almost done. Sync once more to finish.';
-      setView(view);
+      refresh();
     } else {
       $('hoststatus').textContent = 'That code expired before anyone joined. '
         + 'Press Show a code again for a fresh one.';
@@ -2033,15 +2074,15 @@ async function syncJoinGo(far) {
   }
   if (jt && s.indexOf('merged') == 0) {
     $('joinstatus').textContent = tagDone(jt, s.split(' '));
-    setView(view);
+    refresh();
   } else if (jt && s != 'half' && s != 'bad url') {
     $('joinstatus').textContent = "Couldn't connect. Check the address, the code and the tag: all three are shown on the other device.";
   } else if (s == 'merged') {
     $('joinstatus').textContent = 'Synced. Both devices now have the same items.';
-    setView(view);
+    refresh();
   } else if (s == 'half') {
     $('joinstatus').textContent = 'Half done. Nothing was lost. Sync again to finish.';
-    setView(view);
+    refresh();
   } else if (s == 'bad url') {
     $('joinstatus').textContent = 'That address looks wrong. Use http://host:port.';
   } else {
@@ -2102,7 +2143,7 @@ async function syncFolderRun(silent, force) {
     var s = (await r.text()).trim();
     if (s == 'synced') {
       syncFldSaid = ''; syncFld = p;
-      $('syncfldmsg').textContent = 'Synced.'; setView(view); return;
+      $('syncfldmsg').textContent = 'Synced.'; refresh(); return;
     }
     // Name the reason. The user cannot tell a typo from an unmounted drive from a
     // read-only share, and each has a different remedy; a flat "sync failed" is

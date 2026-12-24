@@ -20,6 +20,28 @@ import UIKit
 // and the scan does nothing. AppDelegate installs the handler from the engine
 // bridge's messenger, which exists by then; this file only stores and forwards.
 class SceneDelegate: FlutterSceneDelegate {
+  // An unlocked note is open ("ais/screen", private): cover the window before iOS
+  // takes the app switcher's picture, which it does when sceneDidEnterBackground
+  // returns. The cover Dart draws can come too late for that.
+  static var isPrivate = false
+  private var cover: UIView?
+
+  override func sceneDidEnterBackground(_ scene: UIScene) {
+    super.sceneDidEnterBackground(scene)
+    guard SceneDelegate.isPrivate, cover == nil, let window = window else { return }
+    let view = UIView(frame: window.bounds)
+    view.backgroundColor = .systemBackground
+    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    window.addSubview(view)
+    cover = view
+  }
+
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+    super.sceneDidBecomeActive(scene)
+    cover?.removeFromSuperview()
+    cover = nil
+  }
+
   override func scene(
     _ scene: UIScene,
     willConnectTo session: UISceneSession,
