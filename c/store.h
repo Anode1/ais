@@ -8,8 +8,8 @@
  * map (idempotent put scans it). Legacy v1 lines (id|keys|value, no ts) still
  * parse; their ts comes back empty.
  *
- * INDEX/next_id caches the next id; if missing it is recovered by one streaming
- * pass taking max(id)+1. Reads take no lock; writers take an exclusive flock on
+ * INDEX/next_id caches the next id; if missing or damaged it is recovered from
+ * the highest id in the store, tomb, ktomb and off. Reads take no lock; writers take an exclusive flock on
  * INDEX/lock for one mutating op.
  *
  * Modules return 0/-1 (or a value/-1); only the CLI files (main.c, feed.c,
@@ -35,8 +35,8 @@ void store_close(ais *a);
 int  store_wlock(ais *a);
 void store_wunlock(ais *a);
 
-/* (Re)load A->next_id from disk (recovering from the store if the cache is
- * absent). Writers call this under the lock so two processes never assign the
+/* (Re)load A->next_id from disk (recovering it if the cache is absent or
+ * unusable). Writers call this under the lock so two processes never assign the
  * same id. Returns 0/-1. */
 int  store_load_next_id(ais *a);
 
@@ -81,9 +81,8 @@ char *store_gets(char *buf, size_t sz, FILE *fp, int *zeros);
  * key or a shorter value. NULL at the end. */
 char *store_side_gets(char *buf, size_t sz, FILE *fp);
 
-/* Open a side file to append one line. A torn end is first closed as a damaged
- * line (a zero byte and a newline), so the new line does not join it and it does
- * not turn into a whole one. NULL on error. */
+/* Open a side file to append one line. A torn end (no newline), which readers
+ * skip, is first cut off, so the new line does not join it. NULL on error. */
 FILE *store_side_append(const char *path);
 
 /* Read one line into BUF. 1 = a whole line, 0 = EOF, -1 = the line was longer
@@ -168,6 +167,11 @@ int  store_record_at(const ais *a, long id, long offset, store_rec_cb cb, void *
 /* The "multi" set: ids carrying more than one value line (ais_add). */
 int  multi_append(const ais *a, long id);
 int  multi_contains(const ais *a, long id);   /* 1 yes, 0 no, -1 error */
+
+/* Rebuild "multi" from the store, at open, if it is damaged (multi_contains then
+ * says yes for every id: a scan per record, and a sync asks for each), empty, or
+ * without the id of a further value the store ends in. Returns 0/-1. */
+int  multi_heal(ais *a);
 
 /* Stable content hash of a record's VALUE -- its cross-device identity for merge
  * (put dedups by value; keys are labels). FNV-1a 64-bit, hex, 16 chars + NUL.

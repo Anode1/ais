@@ -14,7 +14,7 @@
 #include "common.h"
 #include "compact.h"   /* tomb_contains: the tomb is not id-ordered */
 #include "stats.h"
-#include "store.h"     /* store_gets */
+#include "store.h"     /* store_gets, store_side_gets */
 
 /* Parse the leading id of a store/tomb line ("id|..." or "id\n").
  * Returns the id (> 0), or 0 if the line has no parseable id. */

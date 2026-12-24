@@ -45,13 +45,21 @@ left can name another record (`12` of `123`). So:
 
 - `tomb`, `ktomb`, `katt`, `edits` and the posting lists are read through
   `store_side_gets`: a line counts when it ends in a newline and holds no zero
-  byte. Appends go through `store_side_append`, which first closes a torn end as
-  a damaged line, so the new line does not join it.
+  byte. Appends go through `store_side_append`, which first cuts off a torn end,
+  so the new line does not join it.
 - `store` keeps a line whose zeros fall in its keys or value, less the zeros, and
   its last line needs no newline, since a person may edit it by hand. A line whose
-  id is not a plain number, or had a zero in it, is skipped.
-- A damaged line in `multi` makes every record count as multi-value until the next
-  compaction: slower reads, no value hidden.
+  id is not a plain number, or had a zero in it, is skipped with a warning that
+  gives its byte offset, and dropped by the next compaction.
+- A damaged line in `multi` makes every record count as multi-value: slower reads,
+  no value hidden. The next open rebuilds the file from `store` (`multi_heal`), an
+  empty one too, and one that lacks the last id of a store ending in a further
+  value. An id lost whole from its end behind a later save is not noticed: that
+  record shows its first value only until the next compaction.
+- A slot of `off` that is zero sends the reader to `store`. `--timeline` then reads
+  the rest of its page with one scan.
+- `mts` and `sts` are read slot by slot: a slot cut short or malformed reads as
+  never edited.
 
 `tests/damage/` damages every byte of a small index in turn and checks this.
 
@@ -244,10 +252,12 @@ scan that collects every line bearing that id.
 
 ### next_id: monotonic id counter
 Holds the next id as text. On put: read, use, write back +1. If missing,
-damaged, or not above the store's last id, recovered by one streaming pass: one
-past the highest id in `store`, `tomb` or `ktomb`, or the number of slots in
-`off` if that is higher. A deleted record leaves the store at compaction while
-its tombstone stays, and a new record given its id would be born deleted.
+damaged, or not above both the store's last id and the number of slots in `off`,
+recovered by one streaming pass: one past the highest id in `store`, `off`, `tomb`
+or `ktomb`. A deleted record leaves the store at compaction while its tombstone
+stays, and a new record given its id would be born deleted. A tombstone id more
+than 100000 above the rest is two that an earlier release ran together, and does
+not count.
 
 ### idx/<p>/<key>: posting lists, sorted by construction
 `<key>` is the encoded key (ASCII letters lowercased, other bytes kept; space,

@@ -11,7 +11,7 @@
 |-------|----------------|-------|
 | engine (codeut) | the `ais.h` API directly: key/store/get/add/del, compact, find, timeline, due keys, crypto + secret marker | `c/tests.c` (`make codeut`) |
 | ffi stack budget | that the save, import and tag sync paths still fit the ~512 KB stack a Dart isolate gives the engine | `tests/stack/` |
-| damaged files | every byte of every file of a small index zeroed or cut in turn, as a power cut or a full disk leaves them: a save, a delete, an edit and two compactions later only the damaged line is lost | `tests/damage/` |
+| damaged files | every byte of every file of a small index zeroed or cut in turn, as a power cut or a full disk leaves them: a save, a delete, an edit and two compactions later only the damaged line is lost, and the timeline lists what is there | `tests/damage/` |
 | banned names (grep) | six names the code must not use, each a defect that shipped: a fixed 64-bit type in the Dart binding (crashed build 627 on armeabi-v7a), a strict UTF-8 decode of an engine string, an undeclared FFI symbol, `atol` on a CLI operand, an unguarded `time_t` cast | `tests/ffi-abi.sh` |
 | upgrade from a release | an index a PREVIOUS release made, opened, written and compacted by this build, plus the mixed old/new mesh a staggered rollout creates | `tests/upgrade.sh` (set `AIS_OLD`; SKIPs without it) |
 | cli (cliut) | the real binary: streaming stdin (`-v -`), pipelines, argv, index discovery | `tests/cli.sh` (`make cliut`) |

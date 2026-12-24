@@ -4,7 +4,8 @@
  * and each of four kinds of damage (one zero byte, two, zeros to the end, cut
  * there), the damaged index saves a note, deletes one, edits one and compacts
  * twice. Every note whose line was not touched must keep its text and tags, a
- * deleted one must stay deleted, and the three new changes must hold.
+ * deleted one must stay deleted, the three new changes must hold, and the
+ * timeline must list exactly the notes that are there.
  *
  * Usage: damage DIR KIND     (a directory it may fill; the kind of damage, 0..3) */
 #include <dirent.h>
@@ -22,7 +23,7 @@
 #define EDITNOW 10
 
 struct file { char name[64]; char *data; long n; };
-struct view { char text[IDS + 1][160], tags[IDS + 1][160]; };
+struct view { char text[IDS + 1][160], tags[IDS + 1][160], recent[IDS + 1]; };
 
 static struct file files[96];
 static int nfiles;
@@ -35,6 +36,9 @@ static int add_text(long id, const char *v, void *out)
 static int add_tag(long id, const char *k, void *out)
 { (void)id; strcat(out, " "); strcat(out, k); return 0; }
 
+static int add_recent(long id, const char *ts, const char *keys, const char *v, void *out)
+{ (void)ts; (void)keys; (void)v; if (id >= 1 && id <= IDS) ((char *)out)[id] = 1; return 0; }
+
 static void look(ais *a, struct view *w)
 {
     long i;
@@ -45,6 +49,7 @@ static void look(ais *a, struct view *w)
         if (w->text[i][0])
             ais_keys_of_ids(a, &i, 1, add_tag, w->tags[i]);
     }
+    ais_timeline(a, 0, 2 * IDS, NULL, NULL, add_recent, w->recent);
 }
 
 /* Read every file under DIR/REL into files[] (KEEP), or remove them all. */
@@ -127,7 +132,9 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
     const char *how = hows[kind];
     long end = kind == 0 ? at + 1 : kind == 1 ? at + 2 : f->n, i, now = 0;
     int r, byid = !strcmp(f->name, "store") || !strcmp(f->name, "tomb") || !strcmp(f->name, "ktomb");
-    int index = !strncmp(f->name, "idx/", 4), multi = !strcmp(f->name, "multi");
+    int index = !strncmp(f->name, "idx/", 4);
+    /* an id gone from "multi" with its whole line shows only at a compaction (LAYOUT.md) */
+    int whole = !strcmp(f->name, "multi") && kind == 3 && at > 0 && f->data[at - 1] == '\n';
     char hit[IDS + 1] = {0}, *d;
     struct view w;
     ais a;
@@ -169,6 +176,9 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
             fail(f, how, at, whens[r], DELNOW, "was just deleted and is there");
         if (!hit[EDITNOW] && strcmp(w.text[EDITNOW], "<edited 10>") != 0)
             fail(f, how, at, whens[r], EDITNOW, "lost its edit");
+        for (i = 1; i <= IDS; i++)
+            if (!!w.text[i][0] != w.recent[i])
+                fail(f, how, at, whens[r], i, w.recent[i] ? "is listed and gone" : "is not listed");
         for (i = 1; i <= NOTES; i++) {
             if (i == DELNOW || i == EDITNOW || i == now)
                 continue;
@@ -180,7 +190,7 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
                 continue;                           /* its deletion or removed tag may be undone */
             else if (!was->text[i][0] && w.text[i][0])
                 fail(f, how, at, whens[r], i, "was deleted and is back");
-            else if (strcmp(was->text[i], w.text[i]) != 0 && !(multi && r == 0))
+            else if (strcmp(was->text[i], w.text[i]) != 0 && !(whole && r == 0))
                 fail(f, how, at, whens[r], i, "has another text");
             else if (strcmp(was->tags[i], w.tags[i]) != 0 && !(index && r == 0))
                 fail(f, how, at, whens[r], i, "has other tags");

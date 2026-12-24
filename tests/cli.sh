@@ -2250,5 +2250,16 @@ ok      "ghostline: the good record around it survives"      "first value" \
         "$("$AIS" -f "$GH" before)"
 rm -rf "$GH"
 
+# ---- a store line a power cut damaged is reported, and nothing else is --
+GH=$(mktemp -d "${TMPDIR:-/tmp}/ais_torn.XXXXXX") || exit 2
+"$AIS" -f "$GH" -v "first value" before >/dev/null
+printf '\r\n  \n' >> "$GH/store"
+okempty "damaged line: a sound store with blank lines gives no warning"  "$("$AIS" -f "$GH" --dump 2>&1 >/dev/null)"
+at=$(wc -c < "$GH/store" | tr -d ' ')
+printf '\0\0\0\0\0-01T00:00:00Z|after|lost value\n' >> "$GH/store"
+ok      "damaged line: a reader that scans the store warns" "at byte $at is damaged" \
+        "$("$AIS" -f "$GH" --dump 2>&1 >/dev/null)"
+rm -rf "$GH"
+
 echo "---- $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

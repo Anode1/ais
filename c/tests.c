@@ -4651,6 +4651,276 @@ static void test_a_lost_next_id_never_reuses_a_deleted_id(void)
     scratch_rm(dn);
 }
 
+/* NAME of the index DIR: its bytes written (N of them), or cut to N when TEXT is
+ * NULL (from the end when N is negative). */
+static void side_write(const char *dir, const char *name, const char *mode,
+                       const char *text, long n)
+{
+    char path[AIS_PATH_MAX];
+    struct stat st;
+    FILE *f;
+
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    if (text == NULL) {
+        CHECK(stat(path, &st) == 0 && truncate(path, n < 0 ? st.st_size + n : n) == 0,
+              "side: cut");
+        return;
+    }
+    f = fopen(path, mode);
+    CHECK(f != NULL && fwrite(text, 1, (size_t)n, f) == (size_t)n && fclose(f) == 0,
+          "side: written");
+}
+
+/* A line the power cut short in "edits" costs itself only: the edits logged after
+ * it still turn a stale text from a peer into the current one. */
+static void test_a_torn_edit_line_keeps_the_later_edits(void)
+{
+    const char *dn = "/tmp/ais_ut_torn_edits";
+    FILE *s;
+    ais A;
+    long id;
+
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    id = ais_put(&A, "k", "text one");
+    CHECK(ais_set_value(&A, id, "text one", "text two") == 0, "torn edits: the first edit");
+    side_write(dn, "edits", "a", "2026-01-01T00:00:00Z|0123", 25);
+    CHECK(ais_set_value(&A, id, "text two", "text three") == 0 &&
+          ais_set_value(&A, id, "text three", "text four") == 0, "torn edits: two more");
+    s = tmpfile();                               /* a peer that saw none of them */
+    fprintf(s, "A|2020-01-01T00:00:00Z|k|text one\nA|2020-01-01T00:00:00Z|k|text three\n");
+    rewind(s);
+    feed_import_from(&A, s);
+    fclose(s);
+    CHECK(value_present(&A, "text one") == 0 && value_present(&A, "text three") == 0,
+          "torn edits: no old text returns as a second note");
+    CHECK(value_present(&A, "text four") == 1 && store_count_lines(dn) == 1,
+          "torn edits: one note, its latest text");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
+/* Two tomb ids an earlier release ran together ("1234" cut short, "1235" after
+ * it) are no id: taken, the next note would size "off" for twelve million. */
+static void test_a_joined_tomb_id_does_not_raise_next_id(void)
+{
+    static const char *joined[] = { "12341235\n", "99999999999999999999999\n" };
+    const char *dn = "/tmp/ais_ut_joined_id";
+    size_t i;
+
+    for (i = 0; i < sizeof joined / sizeof joined[0]; i++) {
+        ais A;
+        long id;
+
+        scratch_rm(dn);
+        ais_open(&A, dn);
+        ais_put(&A, "k", "value one");
+        id = ais_put(&A, "k", "value two");
+        ais_del(&A, id);
+        ais_close(&A);
+        side_write(dn, "tomb", "a", joined[i], (long)strlen(joined[i]));
+        side_write(dn, "next_id", "w", "", 0);
+        ais_open(&A, dn);
+        CHECK(ais_put(&A, "k", "value three") == id + 1, "joined id: not counted");
+        ais_close(&A);
+    }
+    scratch_rm(dn);
+}
+
+/* A note added by another process between this handle's open and its compaction:
+ * the counter written back must not hand that note's id out again. */
+static void test_compaction_reads_the_counter_again(void)
+{
+    const char *dn = "/tmp/ais_ut_stale_counter";
+    ais A, B;
+    long id;
+
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    ais_put(&A, "k", "value one");
+    ais_open(&B, dn);                            /* the command line, beside a server */
+    ais_put(&B, "k", "value two");
+    id = ais_put(&B, "k", "value three");
+    ais_del(&B, id);
+    ais_close(&B);
+    CHECK(ais_compact(&A) == 0, "stale counter: compacted");
+    CHECK(ais_put(&A, "k", "value four") > id, "stale counter: a new id");
+    CHECK(value_present(&A, "value four") == 1 && ais_compact(&A) == 0 &&
+          value_present(&A, "value four") == 1, "stale counter: and the note stays");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
+/* A counter behind the store is refused also when the store ends in a further
+ * value of an old note, whose id says nothing about the highest. */
+static void test_a_stale_next_id_behind_an_added_value(void)
+{
+    const char *dn = "/tmp/ais_ut_stale_next";
+    ais A;
+
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    ais_put(&A, "k", "value one");
+    ais_put(&A, "k", "value two");
+    ais_put(&A, "k", "value three");
+    CHECK(ais_add(&A, 1, "http://x/one") == 0, "stale next_id: a value added to the first");
+    ais_close(&A);
+    side_write(dn, "next_id", "w", "3\n", 2);
+    ais_open(&A, dn);
+    CHECK(ais_put(&A, "k", "value four") == 4, "stale next_id: no id is given out twice");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
+/* A hand-edited "1 |..." is record 1. */
+static void test_a_space_after_a_store_id(void)
+{
+    static const char line[] = "1 |2026-01-01T00:00:00Z|k|hand edited\n";
+    const char *dn = "/tmp/ais_ut_id_space";
+    ais A;
+
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    side_write(dn, "store", "w", line, (long)strlen(line));
+    CHECK(ais_compact(&A) == 0 && value_present(&A, "hand edited") == 1,
+          "id space: the note is there after compaction");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
+/* An edit time cut short at the end of "mts" costs that slot, not every one. */
+static void test_a_cut_mts_keeps_the_other_slots(void)
+{
+    const char *dn = "/tmp/ais_ut_cut_mts";
+    char m[AIS_TS_MAX] = "";
+    ais A;
+
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    ais_put(&A, "k", "value one");
+    ais_put(&A, "k", "value two");
+    ais_update(&A, 1, "more");
+    ais_update(&A, 2, "more");
+    side_write(dn, "mts", NULL, NULL, -1);
+    CHECK(mts_get(&A, 1, m, sizeof m) == 1, "cut mts: the first slot is read");
+    CHECK(mts_get(&A, 2, m, sizeof m) == 0, "cut mts: the damaged one is not");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
+/* A tomb out of id order: every id in it counts, whichever comes first. */
+static void test_a_tomb_out_of_order_counts_whole(void)
+{
+    const char *dn = "/tmp/ais_ut_tomb_order";
+    ais A;
+
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    ais_put(&A, "k", "value one");
+    ais_close(&A);
+    side_write(dn, "tomb", "w", "150000\n60000\n", 13);
+    side_write(dn, "next_id", "w", "", 0);
+    ais_open(&A, dn);
+    CHECK(ais_put(&A, "k", "value two") == 150001, "tomb order: past the highest");
+    CHECK(value_present(&A, "value two") == 1, "tomb order: and the note is there");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
+/* A damaged "multi" is rebuilt at open: until then every record counts as having
+ * several values, a store scan for each one a sync asks about. */
+static void test_a_damaged_multi_is_rebuilt_at_open(void)
+{
+    static const struct { const char *what, *text; long n; } d[] = {
+        { "multi rebuilt: cut short", "1", 1 },
+        { "multi rebuilt: zeros at the end", "2\n\0\0", 4 },
+        { "multi rebuilt: zeros only", "\0\0", 2 },
+        { "multi rebuilt: emptied", "", 0 },
+        { "multi rebuilt: without the last id", "3\n", 2 },
+    };
+    const char *dn = "/tmp/ais_ut_multi_heal";
+    char path[AIS_PATH_MAX];
+    struct stat st;
+    size_t i;
+    ais A;
+
+    for (i = 0; i < sizeof d / sizeof d[0]; i++) {
+        scratch_rm(dn);
+        ais_open(&A, dn);
+        ais_put(&A, "k", "value one");
+        ais_put(&A, "k", "value two");
+        ais_add(&A, 1, "http://x/one");
+        ais_close(&A);
+        side_write(dn, "multi", "w", d[i].text, d[i].n);
+        ais_open(&A, dn);
+        CHECK(multi_contains(&A, 1) == 1 && multi_contains(&A, 2) == 0, d[i].what);
+        ais_close(&A);
+    }
+
+    /* damaged while a handle is open, then another id appended: the lost one
+     * must still show at the next open */
+    ais_open(&A, dn);
+    side_write(dn, "multi", "w", "1", 1);
+    CHECK(ais_add(&A, 2, "http://x/two") == 0 && multi_contains(&A, 1) == 1,
+          "multi: an id lost before an append is still suspected");
+    ais_close(&A);
+    ais_open(&A, dn);
+    CHECK(multi_contains(&A, 1) == 1 && multi_contains(&A, 2) == 1,
+          "multi: and both are in it after an open");
+    ais_close(&A);
+
+    /* an index with no such record has no file, and an emptied one goes */
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    ais_put(&A, "k", "value one");
+    ais_close(&A);
+    side_write(dn, "multi", "w", "", 0);
+    ais_open(&A, dn);
+    snprintf(path, sizeof path, "%s/multi", dn);
+    CHECK(stat(path, &st) != 0 && multi_contains(&A, 1) == 0, "multi: an empty one is removed");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
+struct tl_seen { int n; long id[8]; };
+
+static int tl_seen_cb(long id, const char *ts, const char *keys, const char *value, void *vp)
+{
+    struct tl_seen *s = vp;
+    (void)ts; (void)keys; (void)value;
+    if (s->n < 8)
+        s->id[s->n++] = id;
+    return 0;
+}
+
+/* A slot of "off" lost to zeros, or left absent by an earlier release that gave
+ * an id out again: Recent still lists the note. */
+static void test_timeline_lists_a_note_without_a_slot(void)
+{
+    const char *dn = "/tmp/ais_ut_no_slot";
+    struct tl_seen seen;
+    char path[AIS_PATH_MAX];
+    FILE *f;
+    ais A;
+
+    scratch_rm(dn);
+    ais_open(&A, dn);
+    ais_put(&A, "k", "value one");
+    ais_put(&A, "k", "value two");
+    ais_put(&A, "k", "value three");
+    snprintf(path, sizeof path, "%s/off", dn);
+    f = fopen(path, "r+");
+    CHECK(f != NULL && fseek(f, AIS_OFF_WIDTH, SEEK_SET) == 0 &&
+          fwrite("\0\0\0\0\0\0\0\0\0\0\0\0", 1, AIS_OFF_WIDTH, f) == AIS_OFF_WIDTH &&
+          fclose(f) == 0, "no slot: the second one zeroed");
+    memset(&seen, 0, sizeof seen);
+    ais_timeline(&A, 0, 10, NULL, NULL, tl_seen_cb, &seen);
+    CHECK(seen.n == 3 && seen.id[0] == 3 && seen.id[1] == 2 && seen.id[2] == 1,
+          "no slot: all three are listed, newest first");
+    ais_close(&A);
+    scratch_rm(dn);
+}
+
 /* Join by NAME, not only by dotted quad: the address readable off another machine
  * is usually a name -- "mylaptop.local" from mDNS, a DHCP name, an /etc/hosts
  * entry. "localhost" is the one name guaranteed to resolve anywhere this runs. */
@@ -9588,6 +9858,15 @@ int main(void)
     test_zeros_in_a_posting_list_hide_no_later_id();
     test_a_torn_tomb_id_deletes_no_other_record();
     test_a_lost_next_id_never_reuses_a_deleted_id();
+    test_a_torn_edit_line_keeps_the_later_edits();
+    test_a_joined_tomb_id_does_not_raise_next_id();
+    test_compaction_reads_the_counter_again();
+    test_a_stale_next_id_behind_an_added_value();
+    test_a_space_after_a_store_id();
+    test_a_cut_mts_keeps_the_other_slots();
+    test_a_damaged_multi_is_rebuilt_at_open();
+    test_a_tomb_out_of_order_counts_whole();
+    test_timeline_lists_a_note_without_a_slot();
     test_sync_joins_by_hostname();
     test_count_live_counts_only_live_records();
     test_edit_does_not_resurrect_a_removed_tag();

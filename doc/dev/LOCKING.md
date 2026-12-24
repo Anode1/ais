@@ -22,7 +22,8 @@ an exclusive flock for the duration of one mutating op.** A long-lived reader
   picks it up and untags it too: the pass ends when a batch comes back empty,
   not at a snapshot taken when it started.
 - `next_id` is **disk-authoritative**. A writer calls `store_load_next_id` under
-  the lock before assigning an id, so two processes never hand out the same one.
+  the lock before assigning an id, and compaction before writing the counter back,
+  so two processes never hand out the same one.
   `store_close` does *not* save `next_id` (each write already did, under the
   lock); re-saving a stale in-memory value would clobber a concurrent writer.
 

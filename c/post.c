@@ -11,7 +11,7 @@
 #include "common.h"
 #include "key.h"
 #include "post.h"
-#include "store.h"       /* store_gets */
+#include "store.h"       /* store_side_gets, store_side_append */
 #include "win.h"          /* mkdir shim on native Windows; empty on POSIX */
 
 /* mkdir PATH, tolerating an existing directory. Returns 0, or -1 on error. */

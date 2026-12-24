@@ -831,10 +831,15 @@ int edits_mem_load(const ais *a, struct edits_mem *m)
     fclose(fp);
     m->buf[sz] = '\0';
 
-    for (p = m->buf; *p != '\0'; ) {
+    for (p = m->buf; p < m->buf + sz; ) {
         char *line = p, *nl, *h, *v;
-        nl = strchr(p, '\n');
-        if (nl != NULL) { *nl = '\0'; p = nl + 1; } else p = line + strlen(line);
+        nl = memchr(p, '\n', (size_t)(m->buf + sz - p));
+        if (nl == NULL)
+            break;                           /* cut short: store_side_gets' rule */
+        *nl = '\0';
+        p = nl + 1;
+        if (strlen(line) != (size_t)(nl - line))
+            continue;                        /* a zero byte: damaged */
         h = strchr(line, '|');
         if (h == NULL) continue;
         *h++ = '\0';
@@ -1066,17 +1071,8 @@ static int slot_get(const ais *a, const char *file, long id, char *out, size_t o
     f = fopen(path, "r");
     if (f == NULL)
         return (errno == ENOENT) ? 0 : -1;
-    {   /* A length that is not a whole number of slots means a torn write: every
-         * slot after the tear is misaligned, so the file cannot be read at all.
-         * "off" gets the same treatment from off_consistent(). */
-        struct stat st;
-        if (fstat(fileno(f), &st) != 0 || (st.st_size % MTS_W) != 0) {
-            fclose(f);
-            return 0;
-        }
-    }
     if (fseek(f, (id - 1) * (long)MTS_W, SEEK_SET) != 0) { fclose(f); return 0; }
-    if (fread(slot, 1, MTS_W, f) != MTS_W) { fclose(f); return 0; }   /* beyond the file */
+    if (fread(slot, 1, MTS_W, f) != MTS_W) { fclose(f); return 0; }   /* beyond the file, or cut short */
     fclose(f);
     if (slot[0] == ' ' || slot[0] == '\0')
         return 0;                                                     /* never edited */
@@ -1513,6 +1509,9 @@ static int compact_locked(ais *a)
     int staged = 0;                          /* 1 while the old idx sits in idx.bak */
     int rc = -1;
 
+    /* another process may have saved since this handle read it */
+    if (store_load_next_id(a) != 0)
+        return -1;
     c.a = a;
     c.out = NULL;
     c.off_out = NULL;

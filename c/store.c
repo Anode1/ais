@@ -123,6 +123,7 @@ static int store_parse(char *line, long *id, char **ts, char **keys, char **valu
         return -1;
     *bar = '\0';
     *id = strtol(line, &end, 10);
+    end += strspn(end, " \t");            /* a hand edit may leave "1 |" */
     if (*id <= 0 || *end != '\0')         /* "12026-12-24T...|": id 1 that lost its bar */
         return -1;
 
@@ -213,17 +214,20 @@ int store_write_version(const ais *a)
     return 0;
 }
 
-/* The id on the LAST line of the store, or 0 when the store is absent or empty.
+/* The id on the LAST line of the store, or 0 when the store is absent or empty;
+ * *AT is where that line starts, or -1 past the tail read here.
  * Reads the tail only, so it costs a seek rather than a scan. Ids are assigned
  * monotonically and lines are appended, so this is a lower bound on the highest
  * id present -- enough to catch a next_id cache that would reissue a live one. */
-static long store_last_line_id(const ais *a)
+static long store_last_line_id(const ais *a, long *at)
 {
     char path[AIS_PATH_MAX], buf[4096];
     FILE *fp;
     long size, want, id = 0;
     size_t n, i, start = 0;
 
+    if (at != NULL)
+        *at = -1;
     if (store_path(a, "store", path, sizeof(path)) != 0)
         return 0;
     fp = fopen(path, "rb");
@@ -243,10 +247,23 @@ static long store_last_line_id(const ais *a)
         if (buf[i - 1] == '\n') { start = i; break; }
     }
     id = atol(buf + start);
+    if (at != NULL && (start > 0 || want == size))
+        *at = size - want + (long)start;
     return (id > 0) ? id : 0;
 }
 
-/* (Re)load next_id from disk, recovering it from the store (max id + 1) if the
+/* How many ids "off" has a slot for, 0 without one. */
+static long off_slots(const ais *a)
+{
+    char path[AIS_PATH_MAX];
+    struct stat st;
+
+    if (store_path(a, "off", path, sizeof(path)) != 0 || stat(path, &st) != 0)
+        return 0;
+    return (long)(st.st_size / AIS_OFF_WIDTH);
+}
+
+/* (Re)load next_id from disk, recovering it (store_recover_next_id) if the
  * cache file is absent. Called at open, and by every writer under the exclusive
  * lock, so two processes never hand out the same id. Returns 0/-1. */
 int store_load_next_id(ais *a)
@@ -276,8 +293,9 @@ int store_load_next_id(ais *a)
      * names two records, recall returns the wrong one, and a single tombstone
      * takes both. The last line's id is a cheap lower bound on the highest id in
      * the store (a merge can append a value line for an older id, so it is a
-     * bound and not the maximum): a cache at or below it is provably unusable. */
-    if (cached > 0 && cached > store_last_line_id(a)) {
+     * bound and not the maximum), and so is the number of slots in "off": a
+     * cache at or below either is provably unusable. */
+    if (cached > 0 && cached > store_last_line_id(a, NULL) && cached > off_slots(a)) {
         a->next_id = cached;                /* good cache: the O(1) fast path */
         return 0;
     }
@@ -503,8 +521,11 @@ char *store_gets(char *buf, size_t sz, FILE *fp, int *zeros)
         n = strlen(p);
         if ((n > 0 && p[n - 1] == '\n') || n == room - 1)
             return buf;              /* a line, or a full buffer: no more zeros */
-        if (feof(fp))                /* an unterminated tail, up to its zeros */
+        if (feof(fp)) {              /* an unterminated tail, up to its zeros */
+            if (zeros != NULL && len + n == 0)
+                *zeros = 1;
             return (len + n > 0) ? buf : NULL;
+        }
         if (zeros != NULL && *zeros == 0)
             *zeros = (int)(len + n) + 1;
         /* fgets stopped at a newline or filled P: either way no byte before the
@@ -541,16 +562,22 @@ char *store_side_gets(char *buf, size_t sz, FILE *fp)
 FILE *store_side_append(const char *path)
 {
     FILE *fp = fopen(path, "a+");
+    long end;
     int last;
 
     if (fp == NULL)
         return NULL;
-    if (fseek(fp, -1L, SEEK_END) == 0) {     /* fails on an empty file */
-        last = fgetc(fp);
-        if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
-        if (last != EOF && last != '\n')
-            fwrite("\0\n", 1, 2, fp);
+    if (fseek(fp, -1L, SEEK_END) == 0 &&     /* fails on an empty file */
+        (last = fgetc(fp)) != EOF && last != '\n') {
+        for (end = ftell(fp) - 1; end > 0; end--)
+            if (fseek(fp, end - 1, SEEK_SET) != 0 || fgetc(fp) == '\n')
+                break;
+        if (end < 0 || fflush(fp) != 0 || ftruncate(fileno(fp), end) != 0) {
+            fclose(fp);
+            return NULL;
+        }
     }
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
     return fp;
 }
 
@@ -581,6 +608,12 @@ static void store_warn_long(long off)
 {
     fprintf(stderr, "ais: warning: the store line at byte %ld is longer than %d bytes; "
                     "skipped as one corrupt line\n", off, AIS_LINE_MAX - 1);
+}
+
+/* a line a power cut or a hand edit damaged; the next compaction drops it */
+static void store_warn_damaged(long off)
+{
+    fprintf(stderr, "ais: warning: the store line at byte %ld is damaged; skipped\n", off);
 }
 
 int store_find_value(const ais *a, const char *value, long *out_id)
@@ -635,8 +668,13 @@ int store_each_record_off(const ais *a, store_off_cb cb, void *ctx)
         if (r == 0)
             break;
         if (r < 0) { store_warn_long(here); continue; }
-        if (store_parse(line, &id, &ts, &keys, &val) != 0)
+        if (store_parse(line, &id, &ts, &keys, &val) != 0) {
+            size_t k = strspn(line, " \t\r\n");
+            /* not blank, or blank for the zeros dropped from it (+2: "\r\n") */
+            if (line[k] != '\0' || ftell(fp) - here > (long)k + 2)
+                store_warn_damaged(here);
             continue;
+        }
         rc = cb(id, here, ts, keys, val, ctx);
         if (rc != 0)
             break;
@@ -665,7 +703,11 @@ int store_each_record(const ais *a, store_rec_cb cb, void *ctx)
     return store_each_record_off(a, each_rec_cb, &e);
 }
 
-/* The highest leading id in the side file NAME, or MAX if that is higher. */
+/* The highest leading id in the side file NAME, or MAX if that is higher. An id
+ * far above everything before it is two run together ("1234" cut short and
+ * "1235|..." after it, as earlier releases appended): taken, it would size "off"
+ * and "mts" by itself, and on a 32-bit long overflow. */
+#define ID_JUMP_MAX 100000L
 static long side_max_id(const ais *a, const char *name, long max)
 {
     char path[AIS_PATH_MAX], line[AIS_KEY_MAX + 128];
@@ -674,8 +716,8 @@ static long side_max_id(const ais *a, const char *name, long max)
     if (store_path(a, name, path, sizeof(path)) != 0 || (fp = fopen(path, "r")) == NULL)
         return max;
     while (store_side_gets(line, sizeof line, fp) != NULL) {
-        long id = atol(line);
-        if (id > max)
+        long id = strtol(line, NULL, 10);
+        if (id > max && id - max <= ID_JUMP_MAX)
             max = id;
     }
     fclose(fp);
@@ -687,7 +729,7 @@ long store_recover_next_id(const ais *a)
     char path[AIS_PATH_MAX];
     char line[AIS_LINE_MAX];
     FILE *fp;
-    long maxid = 0;
+    long maxid = 0, seen;
 
     if (store_path(a, "store", path, sizeof(path)) != 0)
         return -1;
@@ -711,14 +753,13 @@ long store_recover_next_id(const ais *a)
     /* A deleted record leaves the store at compaction, and its tomb line stays:
      * its id given out again is a record born deleted. "off" has one slot per id
      * ever issued, so its length is the count. */
-    maxid = side_max_id(a, "tomb", maxid);
-    maxid = side_max_id(a, "ktomb", maxid);
-    {
-        struct stat st;
-        if (store_path(a, "off", path, sizeof(path)) == 0 && stat(path, &st) == 0 &&
-            (long)(st.st_size / AIS_OFF_WIDTH) > maxid)
-            maxid = (long)(st.st_size / AIS_OFF_WIDTH);
-    }
+    if (off_slots(a) > maxid)
+        maxid = off_slots(a);
+    do {                                 /* its lines are in the order of deletion */
+        seen = maxid;
+        maxid = side_max_id(a, "tomb", maxid);
+        maxid = side_max_id(a, "ktomb", maxid);
+    } while (maxid != seen);
     return maxid + 1;
 }
 
@@ -957,9 +998,16 @@ int multi_append(const ais *a, long id)
 
     if (store_path(a, "multi", path, sizeof(path)) != 0)
         return -1;
-    fp = store_side_append(path);
+    fp = fopen(path, "a+");
     if (fp == NULL)
         return -1;
+    /* not store_side_append: a torn end cut off would leave the file looking
+     * sound with an id missing. It is closed as a damaged line for multi_heal. */
+    if (fseek(fp, -1L, SEEK_END) == 0 && fgetc(fp) != '\n') {
+        fseek(fp, 0, SEEK_END);
+        fwrite("\0\n", 1, 2, fp);
+    }
+    fseek(fp, 0, SEEK_END);
     fprintf(fp, "%ld\n", id);
     if (fclose(fp) != 0)
         return -1;
@@ -978,7 +1026,8 @@ int multi_contains(const ais *a, long id)
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* no multi -> none are multi */
-    /* a damaged line may have named ID: a needless yes only costs a full scan */
+    /* a damaged line may have named ID: a needless yes only costs a full scan,
+     * until multi_heal at the next open */
     while (store_gets(line, sizeof(line), fp, &zeros) != NULL) {
         if (atol(line) == id || zeros || strchr(line, '\n') == NULL) {
             found = 1;
@@ -986,5 +1035,68 @@ int multi_contains(const ais *a, long id)
         }
     }
     fclose(fp);
-    return found;
+    return found || zeros;                   /* zeros: at the file's end */
+}
+
+struct heal { FILE *out; long max; };
+
+/* First lines come in ascending id order, so one at or below the highest seen is
+ * a record's further line. */
+static int heal_line(long id, const char *ts, const char *keys, const char *value, void *vp)
+{
+    struct heal *h = vp;
+    (void)ts; (void)keys; (void)value;
+    if (id > h->max)
+        h->max = id;
+    else if (fprintf(h->out, "%ld\n", id) < 0)
+        return -1;
+    return 0;
+}
+
+int multi_heal(ais *a)
+{
+    char path[AIS_PATH_MAX], newp[AIS_PATH_MAX], line[64];
+    struct heal h;
+    struct stat st;
+    long last, at, first;
+    int damaged = 0, zeros = 0, rc = -1;
+    FILE *fp;
+
+    if (store_path(a, "multi", path, sizeof(path)) != 0 ||
+        store_path(a, "multi.new", newp, sizeof(newp)) != 0)
+        return -1;
+    fp = fopen(path, "r");
+    if (fp != NULL) {
+        while (!damaged && store_gets(line, sizeof(line), fp, &zeros) != NULL)
+            damaged = zeros || strchr(line, '\n') == NULL;
+        /* emptied: a compaction of an earlier release leaves it so too */
+        damaged = damaged || zeros || (fstat(fileno(fp), &st) == 0 && st.st_size == 0);
+        fclose(fp);
+    } else if (errno != ENOENT)
+        return -1;
+    /* its last line lost whole: the store ends in a further value it lacks */
+    if (!damaged && (last = store_last_line_id(a, &at)) > 0 &&
+        off_get(a, last, &first) == 1 && first < at)
+        damaged = (multi_contains(a, last) == 0);
+    if (!damaged)
+        return 0;
+    if (store_wlock(a) != 0)
+        return -1;
+    h.max = 0;
+    h.out = fopen(newp, "w");
+    if (h.out != NULL) {
+        rc = store_each_record(a, heal_line, &h);
+        at = ftell(h.out);
+        if (fclose(h.out) != 0 || at < 0)
+            rc = -1;
+        if (rc == 0 && at == 0) {            /* no such record: no file */
+            remove(newp);
+            rc = (remove(path) == 0 || errno == ENOENT) ? 0 : -1;
+        } else if (rc != 0 || rename(newp, path) != 0) {
+            remove(newp);
+            rc = -1;
+        }
+    }
+    store_wunlock(a);
+    return rc;
 }

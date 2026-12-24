@@ -53,6 +53,8 @@ int ais_open(ais *a, const char *dir)
      * silently under-report. Put the staged tree back before anyone reads. */
     if (compact_recover(a) < 0)
         debug("could not recover a staged idx/ in '%s'", dir);
+    if (multi_heal(a) < 0)
+        debug("could not rebuild a damaged multi in '%s'", dir);
     debug("opened index '%s', next_id=%ld", a->dir, a->next_id);
     return 0;
 }
@@ -1091,8 +1093,8 @@ out:
 /* Streams the store to a temp file, rewriting the ONE line whose id == ID and whose
  * value equals OLD_VALUE, or hashes to OLD_HASH when no value is given (an edit
  * arriving from a peer carries only the hash); its ts and keys are carried
- * through verbatim, every other line is copied byte-for-byte, legacy
- * "id|keys|value" lines kept legacy. The value is not in the key index, so the
+ * through verbatim, every other line is copied as read (a damaged one, which
+ * names no record, is dropped), legacy "id|keys|value" lines kept legacy. The value is not in the key index, so the
  * postings, next_id and multi are left alone; edits, tomb, ktomb and katt are
  * touched only to let the edit travel (set_value_core). */
 struct setval_ctx {
@@ -2583,8 +2585,8 @@ int ais_timeline(ais *a, long before_id, int count,
             return -1;
         if (t == 1)
             continue;                          /* deleted */
-        if (off_get(a, id, &offset) != 1)
-            continue;                          /* gap / sentinel / short off */
+        if (off_get(a, id, &offset) != 1)      /* a gap, or a slot lost: never drop */
+            return tl_scan(a, id + 1, count, &e);
         served = store_record_at(a, id, offset, tl_emit_one, &e);
         if (served < 0)
             return -1;
