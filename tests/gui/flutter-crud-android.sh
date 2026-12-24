@@ -312,10 +312,19 @@ else
         && ok "locked: the switch brings both password fields above the keyboard" \
         || bad "locked: the keyboard (from $kb) hides a password field (${*:-not on screen})"
 fi
+# locked_line OLD -- the locked note's line once it is another than OLD, or
+# nothing after 40 s: ARM translation takes a while to make the key
+locked_line() {
+    n=0
+    while [ $n -lt 20 ]; do
+        line=$(store | grep "$LTAG" | tail -1)
+        [ -n "$line" ] && [ "$line" != "$1" ] && { printf '%s\n' "$line"; return 0; }
+        n=$((n + 1)); sleep 2
+    done
+}
 secret 1 && secret 2 || { echo "  FAIL no password fields"; exit 1; }
 tap_text 'content-desc="Save"' 5 || { echo "  FAIL no Save for the locked note"; exit 1; }
-sleep 6
-old=$(store | grep "$LTAG" || true)
+old=$(locked_line "")
 case $old in *aisc:*) ok "locked: the note is stored locked" ;; *) bad "locked: the note is not stored locked" ;; esac
 tap_text "$LTAG" 5 && sleep 2 && unlock || { echo "  FAIL could not unlock"; exit 1; }
 ui_dump | grep -qF "LOCKED-$$" && ok "locked: Unlock shows it on Details" || bad "locked: Unlock did not show it"
@@ -336,10 +345,9 @@ if [ -n "${AIS_ANDROID_AWAY:-}" ]; then
     unlock || { echo "  FAIL could not unlock the kept changes"; exit 1; }
 fi
 tap_text 'content-desc="Save"' 5 || { echo "  FAIL no Save in the locked editor"; exit 1; }
-sleep 6
-new=$(store | grep "$LTAG" | tail -1)
-case $new in *aisc:*) [ "$new" != "$old" ] ;; *) false ;; esac \
-    && ok "locked: Save stored it locked again" || bad "locked: Save did not store it locked"
+new=$(locked_line "$old")
+case $new in *aisc:*) ok "locked: Save stored it locked again" ;; *) bad "locked: Save did not store it locked" ;; esac
+sleep 2
 ui_dump | grep -qF "LOCKED-${$}edited" && ok "locked: and Details reads the new text" || bad "locked: Details does not show the new text"
 store | grep -qF "LOCKED-$$" && bad "locked: its text is in the store" || ok "locked: its text never reached the store"
 tap_text 'content-desc="More"' 5 && sleep 2 && tap_text 'Delete' 5 || { echo "  FAIL could not delete the locked note"; exit 1; }
