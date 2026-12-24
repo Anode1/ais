@@ -8,6 +8,16 @@ Before tagging, run `scripts/release-notes.sh vX.Y.Z`: it prepends the commit
 subjects since the previous tag, then edit them down to what a user needs to
 know. The old entries below the two newest are the raw subjects.
 
+## v0.3.49 (2026-12-24)
+
+- Synonyms: say once that `pass` and `password` mean the same, and a search for either finds the items of both. In the menu of a tag and of a search for one tag, in the app, the web page and the PWA; CLI: `ais --synonym pass password`. Each item keeps its own tags. A full sync carries synonyms to devices on this version.
+- Edit a note where you read it, a locked one too, in the app and on both web pages. One locked note is open at a time, and it locks when you leave it, after 2 minutes away or 5 untouched.
+- Unlock can show the password you type, and the web pages say when Caps Lock is on. Adding a locked note scrolls the password fields above the keyboard.
+- A tag in capitals is the same tag in every alphabet: `Рецепт` and `рецепт`, `CAFÉ` and `café`. An older index is merged at its first open.
+- iPhone and Mac: a tag such as `hôtel` is filed and found.
+- After a power cut or a full disk, a damaged line costs only itself.
+- API: `GET /api/synonyms`, `POST /api/synonym?keys=TAG&to=OTHER`, `POST /api/del-synonym?keys=TAG`, `/api/get?syn=1`.
+
 ## v0.3.48 (2026-11-30)
 
 - Sync one tag: two devices exchange only the items under one tag, and only that tag goes with them. Nothing is deleted on either device. From a tag's menu or from Sync & backup, in the app, the web page and the PWA; CLI: `ais --sync ... --just TAG`.

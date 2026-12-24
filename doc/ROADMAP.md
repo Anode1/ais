@@ -183,7 +183,7 @@ there. An intent filter for `.aisb` (VIEW and SEND) that routes to the same
 merge, behind the confirmation the `ais://sync` link already shows, removes
 that step.
 
-## Known gaps, as of v0.3.48
+## Known gaps, as of v0.3.49
 
 Four things are open: the release chores that remain, what is barely verified, a
 test that cannot see, and defects left on purpose with the reason for each.
@@ -261,10 +261,10 @@ Each needs hardware or time rather than code:
   camera scanning the code and the `ais://tag` link opening the app (warm and
   cold start, Android and iPhone), the app hosting or joining over Wi-Fi, and
   the Windows build's host thread reporting its counts.
-- **Tag sync and the three set actions on a phone.** `flutter-sets-android.sh`
+- **Tag sync, the three set actions and synonyms on a phone.** `flutter-sets-android.sh`
   runs them in the app on an x86_64 emulator, the tag sync against a CLI peer
   by link. Not run: two phones, the camera scanning an `ais://tag` code, an
-  iPhone, a set of thousands.
+  iPhone, a set of thousands, synonyms carried by a sync of two phones.
 - **A multi-day soak.** Everything converges in seconds here. Nothing has tested
   a week of use, clock skew between two machines, or an index that grew.
 - **Backgrounding mid-sync, and doze during the 300-second host wait.** The

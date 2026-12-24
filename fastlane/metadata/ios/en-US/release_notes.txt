@@ -1,6 +1,6 @@
-- Sync one tag: two devices exchange only the items under one tag. Nothing is deleted on either device. From a tag's menu or from Sync & backup.
-- Rename tag and Remove tag, in a tag's menu. Both keep the items, with Undo for 5 seconds.
-- Delete all these items: after a search by tags, the result count opens a menu that deletes every item the search found, after one question, with Undo for 8 seconds.
-- Import bookmarks is on the empty start screen.
-- Joining a sync asks first when the address is outside the private networks.
-- Search results show their tags sooner on a large index.
+- Synonyms: say once that "pass" and "password" mean the same, and a search for either finds the items of both. Look in the tag's menu.
+- Edit a note where you read it, a locked one too. A locked note locks again when you leave it.
+- Unlock can show the password you type.
+- Adding a locked note scrolls the password fields above the keyboard.
+- A tag in capitals is the same tag in every alphabet: CAFÉ and café.
+- A tag with an accent, such as hôtel, is filed and found.
