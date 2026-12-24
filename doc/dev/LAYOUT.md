@@ -39,6 +39,13 @@ into the store; a tail that did not parse truncated the value silently. Every
 reader of an untrusted line uses `store_read_line` and skips a `-1` whole,
 warning with the byte offset where the line starts.
 
+**Zero bytes are not part of any line.** A power cut can leave a file its new
+length with zeros for its last bytes, and the next append lands behind them.
+Every reader of the store, `tomb`, `ktomb`, `katt`, `edits`, `multi` and the
+posting lists goes through `store_gets`, which drops them: the lines written
+later all read. The line the zeros replaced is lost. In `tomb` a last line with
+no newline and no `|` is an id cut short and names no record.
+
 ### store: the source of truth (append-only)
 `id|ts|keys|value`. `id` is a positive integer, assigned monotonically. `ts` is
 the save time, written on every put as UTC to the second, `YYYY-MM-DDThh:mm:ssZ`

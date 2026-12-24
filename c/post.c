@@ -11,6 +11,7 @@
 #include "common.h"
 #include "key.h"
 #include "post.h"
+#include "store.h"       /* store_gets */
 #include "win.h"          /* mkdir shim on native Windows; empty on POSIX */
 
 /* mkdir PATH, tolerating an existing directory. Returns 0, or -1 on error. */
@@ -95,7 +96,7 @@ int post_insert(const ais *a, const char *key, long id)
         return post_append(a, key, id);   /* no file yet -> plain append */
 
     /* peek: if every existing id is < ours, an append keeps it sorted */
-    while (fgets(line, sizeof(line), in) != NULL) {
+    while (store_gets(line, sizeof(line), in) != NULL) {
         long v = atol(line);
         if (v == id) { fclose(in); return 0; }   /* already present */
         last = v;
@@ -116,7 +117,7 @@ int post_insert(const ais *a, const char *key, long id)
         fclose(in);
         return -1;
     }
-    while (fgets(line, sizeof(line), in) != NULL) {
+    while (store_gets(line, sizeof(line), in) != NULL) {
         long v = atol(line);
         if (!written && v > id) {
             fprintf(out, "%ld\n", id);
@@ -163,7 +164,7 @@ int post_remove(const ais *a, const char *key, long id)
         fclose(in);
         return -1;
     }
-    while (fgets(line, sizeof(line), in) != NULL) {
+    while (store_gets(line, sizeof(line), in) != NULL) {
         long v = atol(line);
         if (v == id)
             continue;                /* drop this id */
@@ -217,7 +218,7 @@ int post_next(post_stream *s)
         s->alive = 0;
         return 0;
     }
-    if (fgets(line, sizeof(line), s->fp) == NULL) {
+    if (store_gets(line, sizeof(line), s->fp) == NULL) {
         s->alive = 0;
         return 0;
     }

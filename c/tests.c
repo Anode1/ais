@@ -4515,6 +4515,107 @@ static void test_a_torn_last_line_does_not_eat_the_next_record(void)
     scratch_rm(da);
 }
 
+/* damage the tail of DIR/NAME: N zero bytes when TEXT is NULL, else TEXT */
+static void smear(const char *dir, const char *name, long n, const char *text)
+{
+    char path[AIS_PATH_MAX];
+    FILE *f;
+
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    f = fopen(path, "a");
+    CHECK(f != NULL, "zeros: opened the file to damage it");
+    if (f == NULL)
+        return;
+    if (text != NULL)
+        fputs(text, f);
+    while (text == NULL && n-- > 0)
+        fputc('\0', f);
+    fclose(f);
+}
+
+/* A power cut can leave a file its new length with zeros for its last bytes. The
+ * line written AFTER them must still be read, in the store, the tomb, the ktomb
+ * and a posting list, for a short run and for one longer than any line buffer. */
+static void test_zeros_from_a_power_cut_cost_no_later_line(void)
+{
+    static const long runs[] = { 1, 42, 4096, 3L * AIS_LINE_MAX };
+    const char *dz = "/tmp/ais_ut_zeros";
+    size_t i;
+
+    for (i = 0; i < sizeof runs / sizeof runs[0]; i++) {
+        ais A;
+        long one, two, after;
+
+        scratch_rm(dz);
+        ais_open(&A, dz);
+        one = ais_put(&A, "k", "value one");
+        two = ais_put(&A, "k other", "value two");
+        CHECK(ais_put(&A, "k", "value gone") > 0, "zeros: three records");
+        CHECK(ais_del(&A, one + 2) == 0, "zeros: a tomb to damage");
+        CHECK(ais_update(&A, two, "-other") >= 0, "zeros: a ktomb to damage");
+        smear(dz, "store", runs[i], NULL);
+        smear(dz, "tomb", runs[i], NULL);
+        smear(dz, "ktomb", runs[i], NULL);
+
+        after = ais_put(&A, "k", "value after");
+        CHECK(after > 0 && ais_del(&A, one) == 0, "zeros: a save and a delete after the cut");
+        CHECK(ais_update(&A, two, "-k") >= 0, "zeros: and a detach");
+        CHECK(value_present(&A, "value after") == 1, "zeros: the save is there");
+        CHECK(tomb_contains(&A, one) == 1, "zeros: the delete holds");
+        CHECK(ktomb_contains(&A, two, "k") == 1, "zeros: the detach holds");
+        CHECK(ais_compact(&A) == 0, "zeros: compaction runs over them");
+        CHECK(value_present(&A, "value after") == 1, "zeros: the save survives compaction");
+        CHECK(value_present(&A, "value two") == 1, "zeros: so does an earlier record");
+        CHECK(value_present(&A, "value one") == 0, "zeros: the deleted one stays gone");
+        ais_close(&A);
+    }
+    scratch_rm(dz);
+}
+
+/* The same in a posting list, read back by key. */
+static void test_zeros_in_a_posting_list_hide_no_later_id(void)
+{
+    ais A;
+    const char *dz = "/tmp/ais_ut_zeros_post";
+    char pre[AIS_PREFIX_MAX], name[AIS_PATH_MAX];
+    post_stream s;
+
+    scratch_rm(dz);
+    ais_open(&A, dz);
+    ais_put(&A, "zk", "value one");
+    CHECK(key_prefix("zk", pre, sizeof pre) == 0, "zeros: found the posting list");
+    snprintf(name, sizeof name, "idx/%s/zk", pre);
+    smear(dz, name, 8, NULL);
+    ais_put(&A, "zk", "value after");
+    CHECK(post_open(&A, "zk", &s) == 0 && s.alive && s.head == 1, "zeros: the first id reads");
+    CHECK(post_next(&s) == 0 && s.alive && s.head == 2, "zeros: the id after them reads");
+    post_close(&s);
+    ais_close(&A);
+    scratch_rm(dz);
+}
+
+/* A tomb line cut short to its digits ("156|..." to "15", a full disk) names
+ * another record. With no newline it is torn, and deletes nothing. */
+static void test_a_torn_tomb_id_deletes_no_other_record(void)
+{
+    ais A;
+    const char *dt = "/tmp/ais_ut_torn_tomb";
+    long id;
+
+    scratch_rm(dt);
+    ais_open(&A, dt);
+    id = ais_put(&A, "k", "value kept");
+    CHECK(id == 1, "torn tomb: the record is id 1");
+    smear(dt, "tomb", 0, "1");
+    CHECK(tomb_contains(&A, 1) == 0, "torn tomb: a cut-off id deletes nothing");
+    CHECK(ais_compact(&A) == 0 && value_present(&A, "value kept") == 1,
+          "torn tomb: and compaction keeps the record");
+    smear(dt, "tomb", 0, "1\n");
+    CHECK(tomb_contains(&A, 1) == 1, "torn tomb: a whole id-only line (v1) still does");
+    ais_close(&A);
+    scratch_rm(dt);
+}
+
 /* Join by NAME, not only by dotted quad: the address readable off another machine
  * is usually a name -- "mylaptop.local" from mDNS, a DHCP name, an /etc/hosts
  * entry. "localhost" is the one name guaranteed to resolve anywhere this runs. */
@@ -9448,6 +9549,9 @@ int main(void)
     test_the_document_cap_stops_before_writing();
     test_a_failed_compaction_leaves_multi_intact();
     test_a_torn_last_line_does_not_eat_the_next_record();
+    test_zeros_from_a_power_cut_cost_no_later_line();
+    test_zeros_in_a_posting_list_hide_no_later_id();
+    test_a_torn_tomb_id_deletes_no_other_record();
     test_sync_joins_by_hostname();
     test_count_live_counts_only_live_records();
     test_edit_does_not_resurrect_a_removed_tag();

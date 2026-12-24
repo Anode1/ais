@@ -14,6 +14,7 @@
 #include "common.h"
 #include "compact.h"   /* tomb_contains: the tomb is not id-ordered */
 #include "stats.h"
+#include "store.h"     /* store_gets */
 
 /* Parse the leading id of a store/tomb line ("id|..." or "id\n").
  * Returns the id (> 0), or 0 if the line has no parseable id. */
@@ -51,7 +52,7 @@ static int stats_count_ids(const ais *a, const char *name, long *out)
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* absent -> 0 */
 
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (store_gets(line, sizeof(line), fp) != NULL) {
         long id = stats_line_id(line);
         if (id == 0 || id == prev)
             continue;   /* skip blanks and continuation lines of the same id */
@@ -90,7 +91,7 @@ int ais_count_live(const ais *a, long *out)
     if (sf == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* no store -> 0 live records */
 
-    while (fgets(line, sizeof(line), sf) != NULL) {
+    while (store_gets(line, sizeof(line), sf) != NULL) {
         long id = stats_line_id(line);
         int  t;
         /* Count an id the FIRST time it appears, by taking only ids ABOVE the

@@ -69,6 +69,12 @@ int store_ts_next_second(const char *ts, char *out, size_t outsz);
 int store_append(const ais *a, long id, const char *ts,
                  const char *keys, const char *value, long *start);
 
+/* fgets for the index's own files, with zero bytes dropped. No line AIS writes
+ * holds one, but a power cut can leave a file its new length with zeros for its
+ * last bytes; the next line then starts behind them, and to a string function
+ * that line is empty. */
+char *store_gets(char *buf, size_t sz, FILE *fp);
+
 /* Read one line into BUF. 1 = a whole line, 0 = EOF, -1 = the line was longer
  * than the buffer, whose remainder is DROPPED rather than handed back. fgets
  * alone cannot say which happened: under it an over-long line comes back as TWO

@@ -484,11 +484,41 @@ int store_append(const ais *a, long id, const char *ts,
     return 0;
 }
 
+char *store_gets(char *buf, size_t sz, FILE *fp)
+{
+    size_t len = 0;                  /* bytes kept so far */
+
+    for (;;) {
+        char  *p = buf + len;
+        size_t room = sz - len, n, r;
+        int    done = 0;
+
+        if (fgets(p, (int)room, fp) == NULL)
+            return (len > 0) ? buf : NULL;
+        n = strlen(p);
+        if ((n > 0 && p[n - 1] == '\n') || n == room - 1)
+            return buf;              /* a line, or a full buffer: no zeros */
+        if (feof(fp))                /* an unterminated tail, up to its zeros */
+            return (len + n > 0) ? buf : NULL;
+        /* fgets stopped at a newline or filled P: either way no byte before the
+         * first newline is left over from an earlier line */
+        for (r = n; r < room - 1 && !done; r++)
+            if (p[r] != '\0') {
+                done = (p[r] == '\n');
+                p[n++] = p[r];
+            }
+        p[n] = '\0';
+        len += n;
+        if (done || sz - len < 2)
+            return buf;
+    }
+}
+
 int store_read_line(char *buf, size_t sz, FILE *fp)
 {
     int c;
 
-    if (fgets(buf, sz, fp) == NULL)
+    if (store_gets(buf, sz, fp) == NULL)
         return 0;
     if (strchr(buf, '\n') != NULL)
         return 1;
@@ -878,7 +908,7 @@ int multi_contains(const ais *a, long id)
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* no multi -> none are multi */
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (store_gets(line, sizeof(line), fp) != NULL) {
         if (atol(line) == id) {
             found = 1;
             break;

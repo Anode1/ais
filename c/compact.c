@@ -48,6 +48,18 @@ int tomb_append(const ais *a, long id, const char *ts, const char *hash)
     return 0;
 }
 
+/* 1 when LINE, just read from the tomb, is an id cut short: a last line with no
+ * newline and no "|" ("156|..." to "15", a full disk). It names another record. */
+static int tomb_torn(const char *line, FILE *fp)
+{
+    return strchr(line, '|') == NULL && strchr(line, '\n') == NULL && feof(fp);
+}
+
+static char *tomb_gets(char *buf, size_t sz, FILE *fp)
+{
+    return (store_gets(buf, sz, fp) == NULL || tomb_torn(buf, fp)) ? NULL : buf;
+}
+
 int tomb_contains(const ais *a, long id)
 {
     char path[AIS_PATH_MAX];
@@ -61,8 +73,9 @@ int tomb_contains(const ais *a, long id)
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
 
-    while (fgets(line, sizeof(line), fp) != NULL) {
-        if (atol(line) == id) {
+    /* once per record in a scan: the torn check waits for a match */
+    while (store_gets(line, sizeof(line), fp) != NULL) {
+        if (atol(line) == id && !tomb_torn(line, fp)) {
             found = 1;
             break;
         }
@@ -84,7 +97,7 @@ int tomb_each(const ais *a, tomb_cb cb, void *ctx)
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (tomb_gets(line, sizeof(line), fp) != NULL) {
         char *t, *h, *nl;
         long id = atol(line);
         nl = strchr(line, '\n');
@@ -123,7 +136,7 @@ int tomb_lookup(const ais *a, long id, char *ts, size_t tsz)
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (tomb_gets(line, sizeof(line), fp) != NULL) {
         char *t, *h, *nl;
         if (atol(line) != id)
             continue;
@@ -165,7 +178,7 @@ int tomb_lookup_hash(const ais *a, const char *hash, char *ts, size_t tsz, long 
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (tomb_gets(line, sizeof(line), fp) != NULL) {
         char *t, *h, *nl;
         long id = atol(line);
         nl = strchr(line, '\n');
@@ -211,7 +224,7 @@ int tomb_remove_hash(const ais *a, const char *hash)
         fclose(in);
         return -1;
     }
-    while (fgets(orig, sizeof(orig), in) != NULL) {
+    while (tomb_gets(orig, sizeof(orig), in) != NULL) {
         char *t, *h, *nl;
         strncpy(work, orig, sizeof(work) - 1);
         work[sizeof(work) - 1] = '\0';
@@ -254,7 +267,7 @@ int tomb_remove(const ais *a, long id)
         fclose(in);
         return -1;
     }
-    while (fgets(orig, sizeof(orig), in) != NULL) {
+    while (tomb_gets(orig, sizeof(orig), in) != NULL) {
         if (atol(orig) == id) { removed = 1; continue; }
         fputs(orig, out);
         kept++;
@@ -366,7 +379,7 @@ static int kfile_each(const ais *a, const char *file, ktomb_cb cb, void *ctx)
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (store_gets(line, sizeof(line), fp) != NULL) {
         const char *ts, *h, *k;
         long id = kfile_parse(line, &ts, &h, &k);
         if (id < 0 || k == NULL)
@@ -396,7 +409,7 @@ static int kfile_contains(const ais *a, const char *file, long id, const char *k
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
 
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (store_gets(line, sizeof(line), fp) != NULL) {
         const char *ts, *h, *k = NULL;
         if (kfile_parse(line, &ts, &h, &k) == id && k != NULL && strcmp(k, enc) == 0) {
             found = 1;
@@ -430,7 +443,7 @@ static int kfile_lookup(const ais *a, const char *file, long id, const char *key
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
 
-    while (fgets(line, sizeof(line), fp) != NULL) {
+    while (store_gets(line, sizeof(line), fp) != NULL) {
         const char *kts, *h, *k = NULL;
         if (kfile_parse(line, &kts, &h, &k) == id && k != NULL && strcmp(k, enc) == 0) {
             found = 1;                        /* keep scanning: last wins */
@@ -475,7 +488,7 @@ static int kfile_remove(const ais *a, const char *file, long id, const char *key
         fclose(in);
         return -1;
     }
-    while (fgets(orig, sizeof(orig), in) != NULL) {
+    while (store_gets(orig, sizeof(orig), in) != NULL) {
         const char *k = NULL;
         size_t klen = 0;
         /* matched in place; the line is emitted verbatim, so nothing may write to it */
@@ -536,7 +549,7 @@ static int kfile_rehash(const ais *a, const char *file, long id, const char *has
         fclose(in);
         return -1;
     }
-    while (fgets(orig, sizeof(orig), in) != NULL) {
+    while (store_gets(orig, sizeof(orig), in) != NULL) {
         const char *ts, *h, *k;
         snprintf(work, sizeof work, "%s", orig);
         if (kfile_parse(work, &ts, &h, &k) == id && h[0] != '\0' && strcmp(h, hash) != 0) {
@@ -582,7 +595,7 @@ static int kfile_replace(const ais *a, const char *file, long id,
 
     in = fopen(path, "r");                   /* absent is fine: we are creating it */
     if (in != NULL) {
-        while (fgets(orig, sizeof(orig), in) != NULL) {
+        while (store_gets(orig, sizeof(orig), in) != NULL) {
             const char *k = NULL;
             size_t klen = 0;
             if (kfile_peek(orig, &k, &klen) == id && k != NULL &&
@@ -678,7 +691,7 @@ int edits_each(const ais *a, edits_cb cb, void *ctx)
     fp = fopen(path, "r");
     if (fp == NULL)
         return (errno == ENOENT) ? 0 : -1;
-    while (fgets(line, sizeof line, fp) != NULL) {
+    while (store_gets(line, sizeof line, fp) != NULL) {
         char *h, *v, *nl;
         nl = strchr(line, '\n');
         if (nl != NULL) *nl = '\0';
@@ -1400,7 +1413,7 @@ static int tomb_keep_hashed_x(ais *a, int purge)
     if (snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) { fclose(in); return -1; }
     out = fopen(tmp, "w");
     if (out == NULL) { fclose(in); return -1; }
-    while (fgets(line, sizeof line, in) != NULL) {
+    while (tomb_gets(line, sizeof line, in) != NULL) {
         char *t, *h, *nl;
         snprintf(work, sizeof work, "%s", line);
         nl = strchr(work, '\n'); if (nl != NULL) *nl = '\0';
@@ -1441,7 +1454,7 @@ static int ktomb_keep_hashed_x(ais *a, int purge)
     if (snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) { fclose(in); return -1; }
     out = fopen(tmp, "w");
     if (out == NULL) { fclose(in); return -1; }
-    while (fgets(line, sizeof line, in) != NULL) {
+    while (store_gets(line, sizeof line, in) != NULL) {
         const char *ts, *h, *k;
         snprintf(work, sizeof work, "%s", line);
         if (kfile_parse(work, &ts, &h, &k) < 0 || k == NULL || h[0] == '\0')
@@ -1481,7 +1494,7 @@ static int katt_keep_attached(ais *a)
     if (snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) { fclose(in); return -1; }
     out = fopen(tmp, "w");
     if (out == NULL) { fclose(in); return -1; }
-    while (fgets(line, sizeof line, in) != NULL) {
+    while (store_gets(line, sizeof line, in) != NULL) {
         const char *ts, *h, *k;
         long id;
         snprintf(work, sizeof work, "%s", line);
