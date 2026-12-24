@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ais/ais_ffi.dart';
 import 'package:ais/group_actions.dart';
 import 'package:ais/main.dart';
+import 'package:ais/survival.dart';
 
 Future<void> openTab(WidgetTester tester, String label) async {
   await tester.tap(find.descendant(
@@ -48,9 +49,12 @@ void main() {
   test('foldKey is the fold of the engine', () {
     var sum = 0;
     for (var c = 0; c < 0x3000; c++) {
-      sum = (sum * 31 + foldKey(String.fromCharCode(c)).runes.single) & 0xFFFFFFFF;
+      final k = String.fromCharCode(c);
+      sum = (sum * 31 + (r'./\'.contains(k) ? k : foldKey(k)).runes.single) & 0xFFFFFFFF;
     }
     expect(sum, 1221838772);
+    // what the name of a tag's folder cannot hold
+    expect(foldKey(r'TCP/ip a\b .hid v1.2'), 'tcp_ip a_b _hid v1.2');
   });
 
   // The set that is asked about: each record once though a record with two
@@ -85,12 +89,21 @@ void main() {
     expect(queryWords('bank trip', any: true, scope: 'papers', syn: syn),
         'bank or trip in papers (also статьи)');
     expect(timelineTagCounts('3|ts|pass password|a\n2|ts|pwd bank|v\n', syn), {3: 1, 2: 2});
-    expect(synonymHint(syn, 'New', null), 'No item has this tag yet.');
+    expect(synonymHint(syn, 'New', null), 'No item is tagged new yet.');
     expect(synonymHint(syn, 'Papers', 1), 'papers has 1 item. Its synonyms come too: статьи.');
     expect(synonymHint(syn, 'pass', 2), 'pass has 2 items. Its synonyms come too: password, pwd.');
     expect(synonymProblem(0), isNull);
     expect(synonymProblem(-1), "Couldn't save that.");
-    expect(synonymProblem(-2), 'Together that would be too many synonyms.');
+    expect(synonymProblem(-2), 'At most 32 tags can be synonyms.');
+    final net = synonymLines('net tcp_ip\n');
+    expect(queryWords('tcp/ip', any: false, syn: net), 'tcp/ip (also net)');
+    expect(keysHold('net', 'tcp/ip', net), isTrue);
+    expect(timelineTagCounts('3|ts|tcp/ip net|a\n', net), {3: 1});
+    expect(renameJoins('pass', 'pwd', 2, syn),
+        'pwd already has 2 items. The items tagged pass join them. '
+        'A search for pass still finds its items.');
+    expect(renameJoins('pass', 'pwd', null, syn), 'A search for pass still finds its items.');
+    expect(renameJoins('pass', 'new', null, syn), isNull);
   });
 
   // The engine's rule for a new tag name, checked before the engine is asked.
@@ -117,16 +130,20 @@ void main() {
     late String lines;
     late List<(String, String?)> asked;
     late int answer;
+    late List<Hit> hits;
 
-    Future<void> open(WidgetTester tester, String tag) async {
+    Future<void> start(WidgetTester tester) async {
       await tester.pumpWidget(MaterialApp(
           home: RecallPage(
         tagLookup: (p) => [for (final t in ['pass', 'password']) if (t.startsWith(p)) t],
         tagCloud: () => const [TagRow('pass', 3), TagRow('password', 2), TagRow('home', 1)],
-        recallLookup: (_, __) => const [],
+        recallLookup: (_, __) => hits,
         findLookup: (_) => const [],
         timelineLookup: (_) => const [],
         synonymsLookup: () => lines,
+        matchIds: (_, __) => ([for (final h in hits) h.id], 0),
+        tagCount: (_) => (3, 0),
+        syncTag: (_, __, {url, port = 0}) async => throw 'no sync here',
         renameHook: (old, to) { // the engine's rule: the new name takes the old one's place
           lines = 'code password\n';
           return 3;
@@ -142,6 +159,10 @@ void main() {
       )));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    Future<void> open(WidgetTester tester, String tag) async {
+      await start(tester);
       await openTab(tester, 'Tags');
       await tester.tap(find.byTooltip('Actions for $tag'));
       await settle(tester);
@@ -153,8 +174,12 @@ void main() {
       lines = '';
       asked = [];
       answer = 0;
+      hits = const [];
     });
 
+    // each name keeps its place whatever way its letters run
+    Finder row(String tag, String others) =>
+        find.text('\u2068$tag\u2069  = \u2068$others\u2069');
     Finder field() => find.descendant(
         of: find.byType(AlertDialog), matching: find.byType(TextField));
     bool addOn(WidgetTester tester) =>
@@ -165,7 +190,7 @@ void main() {
     testWidgets('one is added', (tester) async {
       await open(tester, 'pass');
       expect(find.text('Synonyms of pass'), findsOneWidget);
-      expect(find.textContaining('a search for one finds the items of all.'), findsOneWidget);
+      expect(find.textContaining('A search for one finds the items of all.'), findsOneWidget);
       expect(addOn(tester), isFalse);
       await tester.enterText(field(), 'PASS');
       await tester.pump();
@@ -187,8 +212,8 @@ void main() {
       expect(addOn(tester), isFalse); // it is one already
       await tester.tap(find.text('Close'));
       await settle(tester);
-      expect(find.text('pass  = password'), findsOneWidget);
-      expect(find.text('password  = pass'), findsOneWidget);
+      expect(row('pass', 'password'), findsOneWidget);
+      expect(row('password', 'pass'), findsOneWidget);
       expect(find.text('3'), findsOneWidget);
     });
 
@@ -203,6 +228,70 @@ void main() {
       await tester.tap(find.text('Close'));
       await settle(tester);
       expect(find.text('pass'), findsOneWidget);
+    });
+
+    testWidgets('a due date is none', (tester) async {
+      await open(tester, 'pass');
+      await tester.enterText(field(), 'Due:2027-01');
+      await tester.pump();
+      expect(find.text('A due date has no synonyms.'), findsOneWidget);
+      expect(addOn(tester), isFalse);
+    });
+
+    // Typing a tag's synonym in the Tags filter shows the tag too.
+    testWidgets('the filter of the tags reads them', (tester) async {
+      lines = 'home house\n';
+      await start(tester);
+      await openTab(tester, 'Tags');
+      await type(tester, 'hous');
+      expect(row('home', 'house'), findsOneWidget);
+      expect(find.byTooltip('Actions for pass'), findsNothing);
+      await tester.tap(find.byTooltip('Actions for home'));
+      await settle(tester);
+      await tester.tap(find.text('Synonyms'));
+      await settle(tester);
+      lines = '';
+      await tester.tap(find.byTooltip('Remove house'));
+      await settle(tester);
+      await tester.tap(find.text('Close'));
+      await settle(tester);
+      expect(find.byTooltip('Actions for home'), findsNothing);
+    });
+
+    // A search says whose items it read; its menu opens the synonyms of the one
+    // tag, and the search follows a change.
+    testWidgets('from a search', (tester) async {
+      lines = 'pass password\n';
+      hits = const [Hit(1, 'one'), Hit(2, 'two')];
+      await start(tester);
+      await openTab(tester, 'Search');
+      await type(tester, 'pass');
+      expect(find.text('Also the items tagged password.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Actions for these results'));
+      await settle(tester);
+      await tester.tap(find.text('Synonyms of pass'));
+      await settle(tester);
+      expect(find.text('Synonyms of pass'), findsOneWidget);
+      await tester.enterText(field(), 'Password');
+      await tester.pump();
+      expect(addOn(tester), isFalse);
+      await tester.tap(find.byTooltip('Remove password'));
+      await settle(tester);
+      await tester.enterText(field(), 'password');
+      await tester.pump();
+      expect(find.text('password has 2 items.'), findsOneWidget); // counts, though Tags was never open
+      hits = const [Hit(1, 'one')];
+      await tester.tap(find.text('Close'));
+      await settle(tester);
+      expect(find.textContaining('Also the items tagged'), findsNothing);
+      expect(find.text('two'), findsNothing);
+      await type(tester, 'pass home');
+      hits = const [Hit(1, 'one'), Hit(2, 'two')];
+      await type(tester, 'home pass');
+      await tester.tap(find.byTooltip('Actions for these results'));
+      await settle(tester);
+      expect(find.textContaining('Synonyms of'), findsNothing);
+      expect(find.text('Delete all these items'), findsOneWidget);
     });
 
     // The next chip slides under the finger: a double tap takes one out, and
@@ -240,7 +329,7 @@ void main() {
       final chip = find.descendant(
           of: find.byType(TagSuggestRow), matching: find.text('password'));
       expect(chip.hitTestable(), findsOneWidget);
-      expect(find.text('No item has this tag yet.').hitTestable(), findsOneWidget);
+      expect(find.text('No item is tagged passw yet.').hitTestable(), findsOneWidget);
       expect(tester.getBottomLeft(chip).dy, lessThan(360));
     });
 
@@ -259,7 +348,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
       await settle(tester);
-      expect(find.text('code  = password'), findsOneWidget);
+      expect(row('code', 'password'), findsOneWidget);
       await tester.tap(find.byTooltip('Actions for code'));
       await settle(tester);
       await tester.tap(find.text('Synonyms'));
@@ -268,8 +357,8 @@ void main() {
       expect(find.widgetWithText(InputChip, 'pass'), findsNothing);
       await tester.tap(find.text('Close'));
       await settle(tester);
-      expect(find.text('code  = password'), findsOneWidget);
-      expect(find.text('password  = code'), findsOneWidget);
+      expect(row('code', 'password'), findsOneWidget);
+      expect(row('password', 'code'), findsOneWidget);
     });
 
     // A refusal says why, and what was typed stays; typing again clears it.
@@ -280,16 +369,82 @@ void main() {
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await settle(tester);
-      expect(find.text('Together that would be too many synonyms.'), findsOneWidget);
+      expect(find.text('At most 32 tags can be synonyms.'), findsOneWidget);
       expect(tester.widget<TextField>(field()).controller!.text, 'house');
       await tester.enterText(field(), 'houses');
       await settle(tester);
-      expect(find.text('Together that would be too many synonyms.'), findsNothing);
-      expect(find.text('No item has this tag yet.'), findsOneWidget);
+      expect(find.text('At most 32 tags can be synonyms.'), findsNothing);
+      expect(find.text('No item is tagged houses yet.'), findsOneWidget);
     });
 
-    // The tag itself is not offered. A chip completes the tag, and Add follows.
-    testWidgets('a suggestion fills the field', (tester) async {
+    // Each question says what the synonyms add to it.
+    testWidgets('in the questions', (tester) async {
+      lines = 'pass password\n';
+      hits = const [Hit(1, 'one'), Hit(2, 'two')];
+      await start(tester);
+      await openTab(tester, 'Search');
+      await type(tester, 'pass');
+      await tester.tap(find.byTooltip('Actions for these results'));
+      await settle(tester);
+      await tester.tap(find.text('Delete all these items'));
+      await settle(tester);
+      expect(find.textContaining('The 2 items found by pass (also password) are deleted'),
+          findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      await openTab(tester, 'Tags');
+      await tester.tap(find.byTooltip('Actions for pass'));
+      await settle(tester);
+      await tester.tap(find.text('Rename tag'));
+      await settle(tester);
+      await tester.enterText(field(), 'password');
+      await tester.pump();
+      expect(find.text(renameJoins('pass', 'password', 2, synonymLines(lines))!), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      await tester.tap(find.byTooltip('Actions for pass'));
+      await settle(tester);
+      await tester.tap(find.text('Sync this tag'));
+      await settle(tester);
+      await tester.tap(find.text('Show a code'));
+      await settle(tester);
+      expect(find.textContaining('The items tagged password stay here.'), findsOneWidget);
+      await tester.tap(find.text('Cancel').last);
+      await settle(tester);
+    });
+
+    // A project's Recent has the items of its synonyms.
+    testWidgets('in a project', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+          home: RecallPage(
+        tagCloud: () => const [TagRow('pass', 1), TagRow('password', 1), TagRow('home', 1)],
+        synonymsLookup: () => 'pass password\n',
+        survival: SurvivalHarness(
+            dir: '/nonexistent',
+            timeline: () => const [
+                  TlRow(1, '2026-10-28T10:00:00Z', 'pass', 'one'),
+                  TlRow(2, '2026-10-27T10:00:00Z', 'password', 'two'),
+                  TlRow(3, '2026-10-26T10:00:00Z', 'home', 'three'),
+                ],
+            countLive: () => 3,
+            store: (_, __) => 1,
+            pickAndRestore: () async => null),
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await openTab(tester, 'Tags');
+      await tester.tap(find.byTooltip('Actions for pass'));
+      await settle(tester);
+      await tester.tap(find.text('Make it the project'));
+      await settle(tester);
+      await openTab(tester, 'Recent');
+      expect(find.text('one'), findsOneWidget);
+      expect(find.text('two'), findsOneWidget);
+      expect(find.text('three'), findsNothing);
+    });
+
+    // The tag itself is not offered.
+    testWidgets('a tap on a suggestion adds it', (tester) async {
       await open(tester, 'pass');
       await tester.enterText(field(), 'pas');
       await tester.pump(const Duration(milliseconds: 150));
@@ -299,8 +454,9 @@ void main() {
       await tester.tap(find.descendant(
           of: find.byType(TagSuggestRow), matching: find.text('password')));
       await settle(tester);
-      expect(find.text('password has 2 items.'), findsOneWidget);
-      expect(addOn(tester), isTrue);
+      expect(asked, [('pass', 'password')]);
+      expect(find.widgetWithText(InputChip, 'password'), findsOneWidget);
+      expect(tester.widget<TextField>(field()).controller!.text, '');
     });
   });
 

@@ -997,11 +997,14 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     }
   }
 
+  void _loadSyn() {
+    _syn = synonymLines(widget.synonymsLookup?.call() ?? _ais?.synonyms() ?? '');
+    _tagFilter = null;
+  }
+
   // Fresh tag-cloud load: the whole cloud in one engine call, the first page
   // shown, and the typed filter reset: text left in the field by an earlier
   // search is a query, not a filter on the cloud.
-  void _loadSyn() => _syn =
-      synonymLines(widget.synonymsLookup?.call() ?? _ais?.synonyms() ?? '');
 
   void _loadTags() {
     _loadSyn();
@@ -2557,7 +2560,12 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       messenger.showSnackBar(const SnackBar(content: Text(kTagRefused)));
       return;
     }
-    if (!await askTagHost(context, tag, counts.$1, counts.$2) || !mounted) return;
+    _loadSyn();
+    if (!await askTagHost(context, tag, counts.$1, counts.$2,
+            stay: synonymsOf(_syn, tag)) ||
+        !mounted) {
+      return;
+    }
     if (_syncBusy) return _tagBusySaid(); // a scanned link may have started one meanwhile
     final ip = await _lanIp();
     if (!mounted) return;
@@ -3544,7 +3552,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final to = await showDialog<String>(
         context: context,
         builder: (_) => _RenameTagDialog(
-            old: old, existing: (typed) => _tagNamed(typed, not: old)));
+            old: old,
+            synonyms: _syn,
+            existing: (typed) => _tagNamed(typed, not: old)));
     if (to == null || !mounted) return;
     final joins = _tagNamed(to, not: old) != null;
     final key = foldKey(to);
@@ -3568,11 +3578,14 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     ));
   }
 
-  // Synonyms from a Tags row: each change is written at once; the rows, the
-  // shared folder and the kept copy follow when the dialog closes.
+  // Synonyms, from a Tags row or a search for one tag: each change is written at
+  // once; the rows or the search, the shared folder and the kept copy follow when
+  // the dialog closes.
   Future<void> _synonyms(String tag) async {
     if (_syncBlocks()) return;
+    _flushPendingDeletes();
     setState(_loadSyn); // a rename settled by opening this moved the group
+    if (_view != 'tags') _tagsAll = widget.tagCloud?.call() ?? _ais?.tags() ?? const [];
     var changed = false;
     await showDialog<void>(
         context: context,
@@ -3591,7 +3604,11 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
               },
             ));
     if (!changed || !mounted) return;
-    setState(() {});
+    if (_view == 'recall') {
+      _recall();
+    } else {
+      setState(() {});
+    }
     _runFolderSync(silent: true);
     _refreshBackupCopy();
   }
@@ -4451,6 +4468,21 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     if (_textSearch) {
       return Column(children: [_textMatchHeader(cs), Expanded(child: list)]);
     }
+    final also = otherSynonyms(_syn, _query.split(' '));
+    if (also.isNotEmpty && tagCount > 0) {
+      return Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Text('Also the items tagged ${also.join(', ')}.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: cs.onSurfaceVariant)),
+        ),
+        Expanded(child: list),
+      ]);
+    }
     return list;
   }
 
@@ -4620,8 +4652,10 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     if (_textSearch || tagRows < 2) return count;
     return PopupMenuButton<String>(
       tooltip: 'Actions for these results',
-      onSelected: (_) => _deleteAllShown(),
+      onSelected: (a) => a == 'synonyms' ? _synonyms(_query) : _deleteAllShown(),
       itemBuilder: (_) => [
+        if (renameCheck('', _query) == RenameCheck.ok)
+          PopupMenuItem(value: 'synonyms', child: Text('Synonyms of $_query')),
         PopupMenuItem(
             value: 'delete-all',
             child: Text('Delete all these items',
@@ -4877,10 +4911,16 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final p = foldKey(text.trim());
     final cached = _tagFilter;
     if (cached != null && cached.$1 == p) return cached.$2;
-    final out = _tagsAll.where((t) => t.key.startsWith(p)).toList();
+    final out = _tagsAll
+        .where((t) =>
+            t.key.startsWith(p) || synonymsOf(_syn, t.key).any((o) => o.startsWith(p)))
+        .toList();
     _tagFilter = (p, out);
     return out;
   }
+
+  // A name in a line of several keeps its place whatever way its letters run.
+  static String _isolate(String tag) => '\u2068$tag\u2069';
 
   // Tags: every key with its count, busiest first; tap a key to recall it.
   // Text typed here narrows the list by prefix.
@@ -4939,10 +4979,10 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             leading: Icon(isProject ? Icons.label : Icons.label_outline,
                 color: isProject ? cs.onPrimaryContainer : cs.onSurfaceVariant),
             title: Text.rich(
-                TextSpan(text: t.key, children: [
+                TextSpan(text: others.isEmpty ? t.key : _isolate(t.key), children: [
                   if (others.isNotEmpty)
                     TextSpan(
-                        text: '  = ${others.join(', ')}',
+                        text: '  = ${others.map(_isolate).join(', ')}',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: isProject
                                 ? cs.onPrimaryContainer
@@ -6214,8 +6254,10 @@ class _GroupOp {
 // TAG. Pops the new name.
 class _RenameTagDialog extends StatefulWidget {
   final String old;
+  final Synonyms synonyms;
   final TagRow? Function(String typed) existing;
-  const _RenameTagDialog({required this.old, required this.existing});
+  const _RenameTagDialog(
+      {required this.old, required this.synonyms, required this.existing});
   @override
   State<_RenameTagDialog> createState() => _RenameTagDialogState();
 }
@@ -6254,9 +6296,10 @@ class _RenameTagDialogState extends State<_RenameTagDialog> {
           labelText: 'New name',
           errorText: check == RenameCheck.notOneTag ? renameNotOneTag : null,
           errorMaxLines: 3,
-          helperText: joins == null
+          helperText: check != RenameCheck.ok
               ? null
-              : renameJoins(widget.old, joins.key, joins.count),
+              : renameJoins(widget.old, joins?.key ?? _ctrl.text.trim(),
+                  joins?.count, widget.synonyms),
           helperMaxLines: 4,
         ),
       ),
@@ -6340,7 +6383,8 @@ class _SynonymsDialogState extends State<_SynonymsDialog> {
   Widget build(BuildContext context) {
     final syn = widget.synonyms(), others = synonymsOf(syn, widget.tag);
     final typed = _ctrl.text.trim();
-    final check = others.contains(foldKey(typed))
+    final due = isDueDateTag(foldKey(typed));
+    final check = due || others.contains(foldKey(typed))
         ? RenameCheck.same
         : renameCheck(widget.tag, typed);
     void add() {
@@ -6355,8 +6399,8 @@ class _SynonymsDialogState extends State<_SynonymsDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Tags that mean the same: a search for one finds the '
-              'items of all. The items keep their own tags.'),
+          const Text('A search for one finds the items of all. Each item keeps '
+              'its own tags.'),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 4, children: [
             for (final o in others)
@@ -6382,13 +6426,15 @@ class _SynonymsDialogState extends State<_SynonymsDialog> {
                   onChanged: (_) => setState(() => _problem = null),
                   onSubmitted: (_) => add(),
                   decoration: InputDecoration(
-                    labelText: 'Another tag',
+                    labelText: 'Another tag for the same thing',
                     errorText: _problem ??
                         (check == RenameCheck.notOneTag ? renameNotOneTag : null),
                     errorMaxLines: 3,
-                    helperText: check == RenameCheck.ok
-                        ? synonymHint(syn, typed, widget.count(typed))
-                        : null,
+                    helperText: due
+                        ? synonymDue
+                        : check == RenameCheck.ok
+                            ? synonymHint(syn, typed, widget.count(typed))
+                            : null,
                     helperMaxLines: 4,
                   ),
                 ),
@@ -6396,7 +6442,7 @@ class _SynonymsDialogState extends State<_SynonymsDialog> {
                     controller: _ctrl,
                     focusNode: _focus,
                     lookup: _suggest,
-                    onCompleted: () => setState(() => _problem = null)),
+                    onCompleted: () => _change(widget.tag, _ctrl.text.trim())),
               ]),
             ),
           ),

@@ -23,7 +23,7 @@ URL); `ais --import <url> --token T` pulls and merges. Blob transfer is done (be
                              D|ts|hash         (record tombstones)
                              K|ts|hash|key     (key-detaches)
                              T|ts|hash|key     (key-ATTACHES; K|'s mirror)
-                             Y|ts|tag|tag      (synonyms; Y|ts|tag| left them)
+                             Y|ts|=|tag|group|n|  (synonyms; also Y|ts|-|tag|group|n|, Y|ts|~|group|group|)
                              │
                        aisc_seal_key(k_seal)    k_seal = subkey(token,"seal");
                              │                  the token itself is NEVER sent
@@ -177,7 +177,8 @@ the extra line sits in the store, which may be after other records' `A|`);
 record tombstones (`D|ts|hash`); per-key detaches (`K|ts|hash|key`); and per-key ATTACHES (`T|ts|hash|key`),
 which say when a key went onto a record that already existed: without them a key any
 device had once detached could never be re-attached anywhere in the mesh; synonyms last
-(`Y|ts|tag|tag`, and `Y|ts|tag|` for a tag that left its group).
+(`Y|ts|=|tag|group|n|`, `Y|ts|-|tag|group|n|` for a tag that left it, and
+`Y|ts|~|group|group|` for two groups that are one).
 
 The `E|` lines precede the adds so a peer edits its record before the `A|` for the new
 value can create a second one (`MERGE.md`).

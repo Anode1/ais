@@ -1687,22 +1687,23 @@ int ais_untag_key(ais *a, const char *key)
     return untag_core(a, key, NULL);
 }
 
-/* The records went from KEY to TO, which takes KEY's place among its synonyms. */
-static AIS_NOINLINE void rename_synonyms(ais *a, const char *key, const char *to)
+/* Before the records go from KEY to TO: TO joins KEY's synonyms. 1 when KEY is to leave
+ * them afterwards, 0 when it has none or TO is one of them, -1 on error. */
+static AIS_NOINLINE int rename_join(ais *a, const char *key, const char *to)
 {
     syn_group g;
 
-    if (syn_of(a, key, &g) != 0 || g.n < 2)
-        return;
-    if (ais_synonym_del(a, key) != 0 ||
-        (!syn_has(&g, to) && ais_synonym_add(a, syn_key(&g, 1), to) != 0))
-        debug("'%s' did not take the place of '%s' among its synonyms", to, key);
+    if (syn_of(a, key, &g) != 0)
+        return -1;
+    if (g.n < 2 || syn_has(&g, to))
+        return 0;
+    return (syn_join(a, key, to, AIS_SYN_READ) == 0) ? 1 : -1;
 }
 
 int ais_rename_key(ais *a, const char *key, const char *to)
 {
     char from[AIS_KEY_MAX], enc[AIS_KEY_MAX];
-    int n;
+    int n, leaves;
 
     if (key == NULL || key[0] == '\0' || !key_is_one(to))
         return -1;
@@ -1710,9 +1711,11 @@ int ais_rename_key(ais *a, const char *key, const char *to)
         return -1;
     if (strcmp(from, enc) == 0)           /* "x -x" would only detach */
         return -1;
+    if ((leaves = rename_join(a, from, enc)) < 0)
+        return -1;
     n = untag_core(a, key, enc);
-    if (n >= 0)
-        rename_synonyms(a, from, enc);
+    if (n >= 0 && leaves && ais_synonym_del(a, from) < 0)
+        debug("'%s' is still a synonym of '%s'", from, enc);
     return n;
 }
 

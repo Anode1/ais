@@ -184,9 +184,11 @@ holds the screen for the same seconds on a set of thousands.
 
 ## Synonyms
 
-A Tags row's menu has Synonyms: a sheet (the app: a dialog) with the tag's other
-names, a cross on each, and a field that adds one. A change is written at once and
-the sheet stays open. What reads synonyms as one tag, and what does not:
+A Tags row's menu has Synonyms, and so has the menu of a search for one tag: a sheet
+(the app: a dialog) with the tag's other names, a cross on each, and a field that adds
+one; a tap on a suggestion adds it. A change is written at once and the sheet stays
+open. Above the results of a search a line names the synonyms it read: "Also the items
+tagged password." What reads synonyms as one tag, and what does not:
 
 | One tag | The exact tag |
 |---|---|
@@ -196,7 +198,8 @@ the sheet stays open. What reads synonyms as one tag, and what does not:
 | the count of items that also have other tags | Sync this tag |
 
 The row of a tag with synonyms shows them after its name: "pass = password".
-Renaming a tag gives the new name the old one's place among them. A full sync carries them
+Renaming a tag gives the new name the old one's place among them; renamed to one of
+them, the old name stays a synonym. A full sync carries them
 (MERGE.md, "Synonyms").
 
 ## Reference shots

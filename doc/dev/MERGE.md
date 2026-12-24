@@ -379,8 +379,9 @@ and `--import <url>` consumes), NOT `--dump` output:
     E|<ts>|<hash>|<value>      # an in-place edit: the value hashing to <hash> became <value>
     M|<ts>|<hash>|<value>      # another link on the record whose first value hashes to <hash>
     B|blobs/<name>|<size>      # a document body: the header, then <size> raw bytes
-    Y|<ts>|<tag>|<tag>         # the two tags are synonyms, a line of `synonyms`
-    Y|<ts>|<tag>|              # the tag left its group
+    Y|<ts>|=|<tag>|<group>|<n>|   # the tag is in a group of synonyms, a line of `synonyms`
+    Y|<ts>|-|<tag>|<group>|<n>|   # it left the group
+    Y|<ts>|~|<group>|<group>|     # the two groups are one
 
 The `K|` line carries a per-key detach: `<hash>` is the record's content hash and `<key>` is
 the single (encoded) key to strip, removed at `<ts>`. Like `D|` it is a portable, content-addressed
@@ -391,20 +392,37 @@ whole-record delete does, but scoped to one key, leaving the record and its othe
 `--import` applies `A` lines via `put`, `D` lines via the tomb/suppress path, `K` lines via
 `ais_merge_detach` (the `ktomb`/key-suppress path), `T` via `ais_merge_attach_many`, `E` via
 `ais_merge_edit`, `M` via `ais_merge_addval`, `C` as the next `A`'s attach time, and `B` by
-placing the body under `blobs/`, `Y` via `syn_merge`, all under last-write-wins. A plain (unprefixed)
+placing the body under `blobs/`, all under last-write-wins; `Y` via `syn_merge`, a union. A plain (unprefixed)
 line fed to `--import` from a file/stdin goes through `ais_put`, a local save stamped now
 (newest: it beats any tombstone and restamps a resurrected line), so a hand-edited or
 legacy dump still imports as adds.
 
 ## Synonyms
 
-A `Y|` says that two tags are synonyms, or that one left its group (`LAYOUT.md`,
-"synonyms"). Each is a latest time, the later of two stays, and a pair as old as a
-leaving is over, so devices agree in whatever order they hear them. A tag taken out on
-one device is out on the others until it is made a synonym again; two tags taken out of
-one group on two devices are both out. A device on a release up to 0.3.48 skips
-the line with a notice and does not pass it on: two updated devices that meet only
-through it learn each other's synonyms once it is updated.
+A `Y|` says that a tag is in a group of synonyms, that it left, or that two groups are
+one (`LAYOUT.md`, "synonyms"). The lines are a set that only grows and no line outranks another, so a
+merge is their union: devices agree in whatever order they hear them, and no clock is
+asked. What two devices changed before they met:
+
+- a tag taken out of a group on one is out of it on both, also when the other joined a
+  tag to it meanwhile; that tag stays with the group;
+- two tags taken out, one on each, are both out, and the others stay together;
+- a renamed tag stays in the group under its new name, whatever else left;
+- a tag renamed by a device that had not heard of its synonym leaves the synonym on the
+  old name, until it is made one of the new name.
+
+A removal undoes what its device had heard of. So when both devices made `pass` and
+`password` synonyms before they met, and one of them took `pass` out, they are synonyms
+by the word of the other; and a tag taken out and put back on one device is not taken
+out by the other, which had heard of neither. Removed once more after a sync, it is out.
+The same tag put into a group both had is one statement, and a removal on either ends it.
+
+Two groups joined are one for good. Where bank=iban and film=movie were joined by mistake
+and film and movie taken out again, a tag that another device joined to movie meanwhile
+is with bank and iban after the sync.
+A device on a release up to 0.3.48 skips the line with a notice and does not pass it on:
+two updated devices that meet only through it learn each other's synonyms once it is
+updated.
 
 ## Deletes resolve a batch at a time
 

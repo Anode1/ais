@@ -732,7 +732,7 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
             }
         }
 
-        if (line[0] == 'Y' && line[1] == '|') {        /* Y|ts|tag|tag, Y|ts|tag| (synonyms) */
+        if (line[0] == 'Y' && line[1] == '|') {        /* Y| and a line of synonyms (syn.c) */
             int r = syn_merge(a, line + 2);
             if (r == -1)
                 fprintf(stderr, "import: could not store the synonyms: %.60s\n", line);

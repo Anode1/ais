@@ -301,8 +301,8 @@ int  ais_untag_key(ais *a, const char *key);
  * the key KEY is filed as (Trip and trip are one key, a/b and a_b too). Every
  * record's edit time is stamped, as ais_untag_key does, so the rename outranks
  * a peer's earlier delete of it. TO takes KEY's place among its synonyms, so they
- * still find these records. Returns the number of records renamed (>= 0), or
- * -1 on error or a refused TO. */
+ * still find these records; when TO is one of them, KEY stays one too. Returns the
+ * number of records renamed (>= 0), or -1 on error or a refused TO. */
 int  ais_rename_key(ais *a, const char *key, const char *to);
 
 /* Retrieval mode for ais_get(). */
@@ -340,7 +340,7 @@ int  ais_search(ais *a, char *const keys[], int nkeys, ais_mode mode,
  * Make KEY and OTHER synonyms, with all that either has already. Neither needs a
  * record yet. 0, also when they were before; -1 when it cannot be written; -2 when
  * the group would have more than AIS_SYN_MAX tags (syn.h); -3 when one is not one tag
- * (ais_rename_key's rule for TO) or both are the same. */
+ * (ais_rename_key's rule for TO), is a due:DATE key, or both are the same. */
 int  ais_synonym_add(ais *a, const char *key, const char *other);
 
 /* Take KEY out of its group; the others stay synonyms. 0; 1 when it has none; -1 on

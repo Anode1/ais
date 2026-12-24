@@ -2252,7 +2252,7 @@ okeq    "synonym: --del-synonym, and the tag is its own"     "1" \
         "$("$AIS" -f "$SN" pass >/dev/null; echo $?)"
 okeq    "synonym: a tag without one exits 1"                 "1" \
         "$("$AIS" -f "$SN" --synonym pass >/dev/null 2>&1; echo $?)"
-ok      "synonym: two spellings of one tag are refused"      "not two tags" \
+ok      "synonym: two spellings of one tag are refused"      "are the same tag" \
         "$("$AIS" -f "$SN" --synonym pass Pass 2>&1)"
 rm -rf "$SN"
 

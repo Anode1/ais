@@ -139,8 +139,8 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
     int index = !strncmp(f->name, "idx/", 4);
     /* an id gone from "multi" with its whole line shows only at a compaction (LAYOUT.md) */
     int whole = !strcmp(f->name, "multi") && kind == 3 && at > 0 && f->data[at - 1] == '\n';
-    int syn = !strcmp(f->name, "synonyms");         /* aa=bb, then yy=zz */
-    long line2 = syn ? strchr(f->data, '\n') - f->data + 1 : 0;
+    int syn = !strcmp(f->name, "synonyms");         /* aa=bb, then yy=zz, two lines each */
+    long pair2 = syn ? strchr(strchr(f->data, '\n') + 1, '\n') - f->data + 1 : 0;
     char hit[IDS + 1] = {0}, *d;
     struct view w;
     ais a;
@@ -180,8 +180,8 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
         if (now > 0 && now <= IDS &&
             (strcmp(w.text[now], "<saved after>") != 0 || strstr(w.tags[now], " new") == NULL))
             fail(f, how, at, whens[r], now, "was just saved and is not there");
-        if (strstr(w.syn, "<mm nn>") == NULL || (at >= line2 && strstr(w.syn, "<aa bb>") == NULL) ||
-            ((!syn || end < line2) && strstr(w.syn, "<yy zz>") == NULL))
+        if (strstr(w.syn, "<mm nn>") == NULL || (at >= pair2 && strstr(w.syn, "<aa bb>") == NULL) ||
+            ((!syn || end < pair2) && strstr(w.syn, "<yy zz>") == NULL))
             fail(f, how, at, whens[r], 0, "a synonym is lost");
         if (w.text[DELNOW][0])
             fail(f, how, at, whens[r], DELNOW, "was just deleted and is there");

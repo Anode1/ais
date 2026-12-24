@@ -2,9 +2,12 @@
 // (a search's results), Rename tag and Synonyms (a Tags row). Pure, so the tests run
 // without an engine. The contract is mirrored by the web page and the PWA.
 
-/// [s] as the engine folds a key (key_fold_cp): Trip and trip, Рим and рим are
-/// one tag.
-String foldKey(String s) => s.replaceAllMapped(
+/// [s] as the engine folds a key (key_encode): Trip and trip, Рим and рим, tcp/ip
+/// and tcp_ip are one tag. [s] may be several with a space between.
+String foldKey(String s) => s
+    .replaceAllMapped(RegExp(r'(^|\s)\.'), (m) => '${m[1]}_')
+    .replaceAll(RegExp(r'[/\\]'), '_')
+    .replaceAllMapped(
     RegExp('[A-Z\u00C0-\u012F\u0131-\u0239\u023B-\u023D\u023F-\u024F'
         '\u0370-\u052F\u1E00-\u1E9D\u1E9F-\u1EFF]'),
     (m) {
@@ -31,12 +34,15 @@ List<String> synonymsOf(Synonyms syn, String tag) {
   return [for (final o in syn[k] ?? const <String>[]) if (o != k) o];
 }
 
-/// " (also password, pwd)": the synonyms of [tags] that [tags] does not name;
-/// '' when there are none.
+/// The synonyms of [tags] that [tags] does not name.
+List<String> otherSynonyms(Synonyms syn, Iterable<String> tags) =>
+    ({for (final t in tags) ...synonymsOf(syn, t)}..removeAll(tags.map(foldKey)))
+        .toList()
+      ..sort();
+
+/// The same as " (also password, pwd)"; '' when there are none.
 String alsoSynonyms(Synonyms syn, Iterable<String> tags) {
-  final o = ({for (final t in tags) ...synonymsOf(syn, t)}..removeAll(tags.map(foldKey)))
-      .toList()
-    ..sort();
+  final o = otherSynonyms(syn, tags);
   return o.isEmpty ? '' : ' (also ${o.join(', ')})';
 }
 
@@ -113,23 +119,33 @@ int _utf8Length(String s) {
 
 const renameNotOneTag = 'One tag: no space, comma or |, and no leading -.';
 
-/// "travel already has 12 items. The items tagged trip join them."
-String renameJoins(String old, String to, int count) =>
-    '$to already has ${nItems(count)}. The items tagged $old join them.';
+/// "travel already has 12 items. The items tagged trip join them.", and when the
+/// two are synonyms, that [old] still finds them. [count] null = no item has [to].
+String? renameJoins(String old, String to, int? count, [Synonyms syn = const {}]) {
+  final said = [
+    if (count != null)
+      '$to already has ${nItems(count)}. The items tagged $old join them.',
+    if (synonymsOf(syn, old).contains(foldKey(to)))
+      'A search for $old still finds its items.',
+  ];
+  return said.isEmpty ? null : said.join(' ');
+}
 
 /// Under the field of the Synonyms dialog, for a [typed] that is one tag:
 /// how many items it has ([count] null = none), and who comes with it.
 String synonymHint(Synonyms syn, String typed, int? count) {
   final k = foldKey(typed), o = synonymsOf(syn, typed);
-  return (count == null ? 'No item has this tag yet.' : '$k has ${nItems(count)}.') +
+  return (count == null ? 'No item is tagged $k yet.' : '$k has ${nItems(count)}.') +
       (o.isEmpty ? '' : ' Its synonyms come too: ${o.join(', ')}.');
 }
+
+const synonymDue = 'A due date has no synonyms.';
 
 /// What the engine's answer to a change of synonyms means, null when it took it.
 String? synonymProblem(int rc) => rc >= 0
     ? null
     : rc == -2
-        ? 'Together that would be too many synonyms.'
+        ? 'At most 32 tags can be synonyms.'
         : "Couldn't save that.";
 
 /// The ids on a recall page, in order ("id|value" lines). A record with

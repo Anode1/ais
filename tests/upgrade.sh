@@ -109,8 +109,13 @@ ok "mixed mesh: the old device's document reached the new one" "old device docum
    "$("$NEW" -f "$A" onlyhere 2>/dev/null)"
 
 # synonyms: the old device keeps answering for the exact tag, loses nothing by
-# reading past them, and has them once it updates
-"$NEW" -f "$A" --synonym oldside fresh >/dev/null 2>&1
+# reading past them, and has them once it updates. All three kinds of line go out.
+"$NEW" -f "$A" --synonym oldside spare >/dev/null 2>&1
+"$NEW" -f "$A" --synonym fresh other >/dev/null 2>&1
+"$NEW" -f "$A" --synonym spare fresh >/dev/null 2>&1
+"$NEW" -f "$A" --del-synonym spare; "$NEW" -f "$A" --del-synonym other
+okeq "synonyms: three kinds of line" "- = ~" \
+     "$(cut -d'|' -f2 "$A/synonyms" | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
 n1=$("$NEW" -f "$A" --dump 2>/dev/null | grep -c .)
 for r in 1 2 3; do
     "$OLD" -f "$B" -y --sync-folder "$F" >/dev/null 2>&1

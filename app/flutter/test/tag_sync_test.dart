@@ -147,14 +147,16 @@ void main() {
         'deleted on either device.');
     expect(tagHostBody('trip', 2, 1), endsWith('\n\n1 locked item stays here.'));
     expect(tagHostBody('trip', 2, 4), endsWith('\n\n4 locked items stay here.'));
+    expect(tagHostBody('pass', 2, 1, stay: ['password', 'pwd']),
+        endsWith('\n\nThe items tagged password, pwd stay here.\n\n1 locked item stays here.'));
   });
 
   testWidgets('the host confirm dialog: Sync TAG?, Cancel, Show a code',
       (tester) async {
     Object? got;
-    await host(tester, (ctx) => askTagHost(ctx, 'trip', 2, 1), (v) => got = v);
+    await host(tester, (ctx) => askTagHost(ctx, 'trip', 2, 1, stay: ['tour']), (v) => got = v);
     expect(find.text('Sync trip?'), findsOneWidget);
-    expect(find.text(tagHostBody('trip', 2, 1)), findsOneWidget);
+    expect(find.text(tagHostBody('trip', 2, 1, stay: ['tour'])), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(got, false);

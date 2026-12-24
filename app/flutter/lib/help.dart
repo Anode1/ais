@@ -44,10 +44,11 @@ const _sets = (
 
 const _synonyms = (
   'Synonyms',
-  'If you file things sometimes under pass and sometimes under password, '
-      "choose Synonyms in a tag's menu on the Tags view and add the other. A "
-      'search for either then finds the items of both. The items keep their own '
-      'tags.'
+  'If you file things sometimes under pass and sometimes under password, open '
+      'the menu of pass on the Tags view, choose Synonyms and add password. A '
+      'search for either then finds the items of both, and Delete all these '
+      'items deletes both. Each item keeps its own tags. A full sync carries '
+      'synonyms to your other devices, Sync one tag does not.'
 );
 
 const _projects = (

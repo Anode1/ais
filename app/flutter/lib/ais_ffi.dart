@@ -793,8 +793,8 @@ class AisEngine {
   }
 
   /// Make [other] a synonym of [tag]; with [other] null take [tag] out of its
-  /// group. 0, -1 on error or a name that is not one tag, -2 when the group is
-  /// full. One small file is written: on the calling isolate.
+  /// group. 0, 1 when it had none, -1 on error, -2 when the group is full, -3
+  /// for a name that is not one tag. One line is written: on the calling isolate.
   int setSynonym(String tag, String? other) {
     final t = tag.toNativeUtf8(), o = (other ?? '').toNativeUtf8();
     try {

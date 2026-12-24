@@ -233,6 +233,7 @@ button.chip { font: inherit; font-size: .9rem; cursor: pointer; color: var(--fg)
 .tagfield .caldate.open, .calw .caldate.open { position: static; width: auto; height: auto; opacity: 1; pointer-events: auto;
   padding: .3rem; border: 1px solid var(--line); border-radius: 8px; }
 .scope { font-size: .85rem; color: var(--muted); text-align: center; margin-top: 1.4rem; }
+#synline { margin: .2rem 0 .6rem; overflow-wrap: anywhere; }
 .tagrow.proj { background: var(--tint); border-radius: 10px; padding: 0 .4rem; margin: 0 -.4rem; }
 .tagrow.proj .taglink { font-weight: 600; display: flex; align-items: center; gap: .4rem; }
 

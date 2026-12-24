@@ -122,8 +122,9 @@ static int shred_value_cb(long id, const char *value, void *vp)
     return 0;
 }
 
-/* --synonym KEY: print the group KEY is in. GROUP has a space between its tags. */
-struct syn_want { char enc[AIS_KEY_MAX]; int found; };
+/* The group ENC is in, "" any: printed, or with QUIET only found. GROUP has a space
+ * between its tags. */
+struct syn_want { char enc[AIS_KEY_MAX]; int quiet, found; };
 static int syn_print(const char *group, void *vp)
 {
     struct syn_want *w = vp;
@@ -138,7 +139,44 @@ static int syn_print(const char *group, void *vp)
             return 0;
     }
     w->found = 1;
-    puts(group);
+    if (!w->quiet)
+        puts(group);
+    return 0;
+}
+
+/* --synonym KEY OTHER...: each OTHER becomes a synonym of KEY. KEY: its group. None: all
+ * of them. The names are the NK of K (-k), then the NV bare ones of V. */
+static int cmd_synonym(ais *a, const char *const *k, int nk, char *const *v, int nv)
+{
+    const char *key = nk ? k[0] : nv ? v[0] : NULL;
+    struct syn_want w = { "", 0, 0 };
+    char enc[AIS_KEY_MAX];
+    int i, r;
+
+    if (key != NULL && key_encode(key, w.enc, sizeof w.enc) != 0)
+        die("--synonym: '%s' is no tag", key);
+    for (i = 0; i < nk + nv && nk + nv > 1; i++) {      /* all good before the first is added */
+        const char *s = (i < nk) ? k[i] : v[i - nk];
+        if (!key_is_one(s) || key_encode(s, enc, sizeof enc) != 0)
+            die("--synonym: '%s' is not one tag (no blank, comma or '|', no leading '-')", s);
+        if (due_key_check(s) == 1)
+            die("--synonym: '%s' is a due date", s);
+        if (i > 0 && strcmp(enc, w.enc) == 0)
+            die("--synonym: '%s' and '%s' are the same tag", key, s);
+    }
+    for (i = 1; i < nk + nv; i++) {
+        const char *s = (i < nk) ? k[i] : v[i - nk];
+        if ((r = ais_synonym_add(a, key, s)) == -2)
+            die("--synonym: stopped at '%s': with '%s' that is too many synonyms", s, key);
+        if (r != 0)
+            die("--synonym: cannot write the synonyms");
+    }
+    if (ais_synonyms(a, syn_print, &w) < 0)
+        die("cannot read the synonyms");
+    if (key != NULL && !w.found) {
+        fprintf(stderr, "'%s' has no synonym\n", key);
+        return 1;
+    }
     return 0;
 }
 
@@ -1093,37 +1131,12 @@ int main(int argc, char **argv)
             } else { fprintf(stderr, "aborted\n"); ais_close(&a); return 1; }
             break;
         }
-        case CMD_SYNONYM: {
-            /* KEY OTHER...: each OTHER becomes a synonym of KEY. KEY: its group. None:
-             * all of them. */
-            const char *key = (optind < argc) ? argv[optind] : NULL;
-            struct syn_want w = { "", 0 };
-            char enc[AIS_KEY_MAX];
-            int i, r;
-            if (key != NULL && key_encode(key, w.enc, sizeof w.enc) != 0)
-                die("--synonym: '%s' is no tag", key);
-            for (i = optind + 1; i < argc; i++)      /* all of them good before the first is added */
-                if (!key_is_one(key) || !key_is_one(argv[i]) ||
-                    key_encode(argv[i], enc, sizeof enc) != 0 || strcmp(enc, w.enc) == 0)
-                    die("--synonym: '%s' and '%s' are not two tags (no blank, comma or '|', "
-                        "no leading '-')", key, argv[i]);
-            for (i = optind + 1; i < argc; i++) {
-                r = ais_synonym_add(&a, key, argv[i]);
-                if (r == -2)
-                    die("--synonym: stopped at '%s': with '%s' that is too many synonyms",
-                        argv[i], key);
-                if (r != 0)
-                    die("--synonym: cannot write the synonyms");
-            }
-            if (ais_synonyms(&a, syn_print, &w) < 0) die("cannot read the synonyms");
-            if (key != NULL && !w.found) {
-                fprintf(stderr, "'%s' has no synonym\n", key);
-                rc = 1;
-            }
+        case CMD_SYNONYM:
+            rc = cmd_synonym(&a, exkeys, nexk, argv + optind, argc - optind);
             break;
-        }
         case CMD_DELSYNONYM: {
-            const char *key = (optind < argc) ? argv[optind] : NULL;
+            const char *key = (optind < argc) ? argv[optind]
+                            : (nexk ? exkeys[0] : NULL);
             if (key == NULL) die("--del-synonym needs a KEY");
             rc = ais_synonym_del(&a, key);
             if (rc < 0) die("--del-synonym: cannot write the synonyms");
@@ -1166,9 +1179,14 @@ int main(int argc, char **argv)
                     rc = 1;                       /* nothing was done */
                     break;
                 }
-                if (pv.shown > DELKEY_PREVIEW_MAX)
-                    fprintf(stderr, "  ... and %ld more. To see them all: ais %s\n",
-                            pv.shown - DELKEY_PREVIEW_MAX, key);
+                if (pv.shown > DELKEY_PREVIEW_MAX) {
+                    struct syn_want w = { "", 1, 0 };
+                    if (key_encode(key, w.enc, sizeof w.enc) == 0)
+                        ais_synonyms(&a, syn_print, &w);
+                    fprintf(stderr, "  ... and %ld more. To see them all%s: ais %s\n",
+                            pv.shown - DELKEY_PREVIEW_MAX,
+                            w.found ? ", and those of its synonyms" : "", key);
+                }
                 fprintf(stderr,
                     "\nTo remove the tag and KEEP the records: ais --untag %s\n\n",
                     key);

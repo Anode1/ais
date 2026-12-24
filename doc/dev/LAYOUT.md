@@ -21,8 +21,8 @@ is hashed: every file is plain text, readable, greppable, repairable by hand.
                       already existed (ktomb's mirror image)
       edits           in-place value edits: ts|hash|value, one per edit, kept like
                       tomb and exported as E| (MERGE.md)
-      synonyms        tags a search reads as one: ts|tag|tag, and ts|tag| for a tag
-                      that left its group (below)
+      synonyms        tags a search reads as one: ts|=|tag|group|n| (- it left), ts|~|group|group|
+                      for a tag that left its group (below)
       foldsync        DEVICE-LOCAL: shared folders this device has synced with, one
                       absolute path per line (never synced, never exported)
       syncfolder      DEVICE-LOCAL: the folder the GUI syncs with (written by the app)
@@ -75,26 +75,39 @@ monotonic, the store is physically in id order.
 
 ### synonyms
 
-`pass` and `password` may name one thing. A line `ts|pass|password` says so since `ts`:
-the two keys folded, the lesser first, one line per pair, sorted. A line `ts|pwd|` says
-that `pwd` left its group at `ts`: a pair holds while it is later than that of either
-tag. A group is every tag connected by pairs that hold. Taking a tag out writes its
-`ts|tag|`, and a pair between those it connected, as old as the pairs it replaces
-(`ais_synonym_del`). Of two lines about the same thing the later stays (`syn_put`). They
-travel as `Y|` (MERGE.md).
+`pass` and `password` may name one thing. Three kinds of line say so, and the file only
+grows:
 
-An add stops at 32 tags in a group. A sync can join two groups into a longer one, of
-which a search reads 128, and one search opens the posting lists of 128 tags at most:
-past that `ais_search` fails.
+    ts|=|pass|83a00bf19fb61bc3|0|              pass is in this group
+    ts|-|pass|83a00bf19fb61bc3|0|              it left
+    ts|~|83a00bf19fb61bc3|bcc95ff7f9d06214|    two groups are one
 
-The records keep the keys they were saved under, so removing a pair brings back every
+A group's id is made when two tags without a synonym are joined, from the second and
+the two names (`say_pair`), so two devices that never met make two groups. A tag that
+comes back to a group is in it under the next number, and a leaving ends the number
+it names. A tag in two groups makes them one while it is there; when it leaves, a `~`
+line keeps the others together, for good. A tag taken out leaves every group it is
+in; one left alone in its group stays there, since another device may have put a tag
+into it meanwhile. Its next synonym goes into a new group, unless it is the one that
+had left.
+
+The order of the lines does not matter. Nor does `ts`, the time the line was written: a
+stream line must be dated for an older release to skip it. The keys are folded; a line
+said before is not added again (`line_put`). They travel as `Y|` (MERGE.md).
+
+An add stops at 32 tags in a group. A sync or a rename can join two groups into a longer
+one, of which a search reads 128, and one search opens the
+posting lists of 128 tags at most: past that `ais_search` fails.
+
+The records keep the keys they were saved under, so taking a tag out brings back every
 earlier answer, and an older release, which leaves the file alone, answers for the
 exact tag. The joining is at reading: `ais_search` and `ais_timeline_key` open the
 posting list of each tag of the group and take a record under any of them as under
 the key (`merge_run`'s terms). An index without the file pays one failed `fopen` per
 key. `ais_get` stays exact, and everything that acts on a tag asks it: `--untag`,
 `--del-under` and the shredding before it, `--just`, the due rows. A tag's count is
-its own. `ais_rename_key` gives the new name the old one's place in its group.
+its own. `ais_rename_key` gives the new name the old one's place in its group; a tag
+renamed to one of its synonyms stays in it.
 
 ### mts, the edit clock
 
@@ -585,7 +598,7 @@ the duration of one mutating op. The model, and `next_id` under it:
     compact.c/.h   tombstones, the ktomb/katt/edits logs, the mts/sts slots, and
                    compaction
     find.c/.h      substring search over values (case folded, streaming)
-    syn.c/.h       synonyms: the pairs, the group a tag is in, and the later-wins rule
+    syn.c/.h       synonyms: the statements, and the group a tag is in
     due.c          reminders: which due:DATE keys have elapsed on a given day, and
                    their live records through ais_get (nothing of its own on disk)
     stats.c/.h     live records, keys and tombstones, counted in one pass

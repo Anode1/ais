@@ -523,7 +523,7 @@ int main(int argc, char **argv) {
     /* the same sum over every letter as the engine's test (c/tests.c) */
     ok("the page folds a tag's letters as the engine does", truthy(c,
        "(function(){var s=0n;for(var i=0;i<0x3000;i++)"
-       "s=(s*31n+BigInt(foldKey(String.fromCharCode(i)).codePointAt(0)))&0xFFFFFFFFn;"
+       "{var c=String.fromCharCode(i);s=(s*31n+BigInt(('./\\\\'.indexOf(c)<0?foldKey(c):c).codePointAt(0)))&0xFFFFFFFFn}"
        "return s===1221838772n})()"));
 
     /* ---- secrets -------------------------------------------------------
@@ -1291,8 +1291,8 @@ int main(int argc, char **argv) {
         EL("grpbtn") ".offsetParent!==null&&" EL("grpbtn") ".getAttribute('aria-label')==='Actions for these results'", 5000) == 0);
     ok("it sits beside the count", truthy(c, EL("count") ".nextElementSibling.id==='grpw'"));
     RUN(EL("grpbtn") ".click()");
-    ok("its menu holds the one item", cdp_wait_bool(c,
-        EL("grpmenu") ".hidden===false&&[].map.call(" EL("grpmenu") ".querySelectorAll('button'),function(b){return b.textContent}).join('|')==='Delete all these items'", 3000) == 0);
+    ok("its menu has the synonyms of the one tag, and the delete", cdp_wait_bool(c,
+        EL("grpmenu") ".hidden===false&&[].map.call(" EL("grpmenu") ".querySelectorAll('button'),function(b){return b.textContent}).join('|')==='Synonyms of bulk|Delete all these items'", 3000) == 0);
     RUN(EL("grpdel") ".click()");
     ok("the item opens a sheet, and the menu closes", cdp_wait_bool(c,
         EL("gsheet") ".hidden===false&&" EL("grpmenu") ".hidden===true", 8000) == 0);
@@ -1610,7 +1610,7 @@ int main(int argc, char **argv) {
     ok("Synonyms opens a sheet titled for the tag, ready to type", cdp_wait_bool(c,
         EL("ssheet") ".hidden===false&&" EL("sstitle") ".textContent==='Synonyms of sypass'"
         "&&document.activeElement.id==='ssname'&&" EL("ssadd") ".disabled&&" SCHIPS "===''"
-        "&&" EL("ssheet") ".innerText.indexOf('Tags that mean the same: a search for one finds the items of all. The items keep their own tags.')>=0", 3000) == 0);
+        "&&" EL("ssheet") ".innerText.indexOf('A search for one finds the items of all. Each item keeps its own tags.')>=0", 3000) == 0);
     STYPE("SYPASS");
     ok("Add is off for the tag itself in capitals", truthy(c, EL("ssadd") ".disabled&&" EL("sshelp") ".hidden"));
     STYPE("two words");
@@ -1618,17 +1618,17 @@ int main(int argc, char **argv) {
         EL("ssadd") ".disabled&&" SHOWN("sshelp") "&&" EL("sshelp") ".textContent==='" ONETAG "'"));
     STYPE("sypwd");
     ok("a tag without items can be a synonym", truthy(c,
-        "!" EL("ssadd") ".disabled&&" EL("sshelp") ".textContent==='No item has this tag yet.'"));
+        "!" EL("ssadd") ".disabled&&" EL("sshelp") ".textContent==='No item is tagged sypwd yet.'"));
+    STYPE("due:2028-11");
+    ok("a due date is none", truthy(c,
+        EL("ssadd") ".disabled&&" EL("sshelp") ".textContent==='A due date has no synonyms.'"));
     STYPE("SyPassword");
     ok("a tag with items says how many", truthy(c,
         "!" EL("ssadd") ".disabled&&" EL("sshelp") ".textContent==='sypassword has 2 items.'"));
     STYPE("sypas");
     ok("the suggestions leave the tag itself out", cdp_wait_bool(c, SSUGGEST "==='sypassword'", 5000) == 0);
     RUN("document.querySelector('#sssuggest .chip').click()");
-    ok("a tap on one is judged as if typed", truthy(c,
-        "!" EL("ssadd") ".disabled&&" EL("sshelp") ".textContent==='sypassword has 2 items.'"));
-    RUN(EL("ssadd") ".click()");
-    ok("added, the sheet lists it and waits for another", cdp_wait_bool(c,
+    ok("a tap on one adds it, and the sheet waits for another", cdp_wait_bool(c,
         SCHIPS "==='sypassword'&&" EL("ssname") ".value===''&&" EL("ssadd") ".disabled&&!" EL("ssheet") ".hidden", 5000) == 0);
     STYPE("sypwd");
     cdp_key(c, "Enter");
@@ -1642,6 +1642,8 @@ int main(int argc, char **argv) {
     RUN(TAGROW("sypass") ".querySelector('.taglink').click()");
     ok("a tap on one tag finds the items of all", cdp_wait_bool(c,
         "view==='recall'&&['sy-1','sy-2','sy-3'].every(function(s){return " EL("out") ".innerText.indexOf(s)>=0})", 5000) == 0);
+    ok("and a line above them says whose they are", cdp_wait_bool(c,
+        "!!" EL("synline") "&&" EL("out") ".firstChild.id==='synline'&&" EL("synline") ".textContent==='Also the items tagged sypassword, sypwd.'", 5000) == 0);
     RUN("grpOpen()");
     ok("Delete all these items names the synonyms, and counts them as one tag", cdp_wait_bool(c,
         "!" EL("gsheet") ".hidden&&" EL("gsbody") ".textContent==='The 3 items found by sypass (also sypassword, sypwd) are deleted here,"
@@ -1660,6 +1662,18 @@ int main(int argc, char **argv) {
     RUN(EL("q") ".value='sybank';setView('recall')");
     ok("the line under a search in it names them", cdp_wait_bool(c,
         "!!" EL("scope") "&&" EL("scope") ".textContent.indexOf('Only items tagged sypass (also sypassword, sypwd). ')===0", 5000) == 0);
+    RUN("grpOpen()");
+    ok("Delete all these items in it too", cdp_wait_bool(c,
+        "!" EL("gsheet") ".hidden&&" EL("gsbody") ".textContent.indexOf('found by sypass sybank (also sypassword, sypwd) is')>0", 5000) == 0);
+    RUN(EL("gscancel") ".click()");
+    /* a note under a synonym of the project is in it */
+#define SAVEAS(k) RUN("openSheet();vkOut=true;" EL("v") ".value='sy-out " k "';" EL("vk") ".value='" k "';" EL("toast") ".firstChild.textContent='';window.__p=0;save().then(function(){window.__p=1})")
+    SAVEAS("sypwd");
+    cdp_wait_bool(c, "window.__p===1", 5000);
+    ok("saved without the project's tag but under its synonym is not outside it", truthy(c,
+        EL("toast") ".firstChild.textContent.indexOf('Saved outside')<0"));
+    SAVEAS("syelse");
+    ok("and under neither is", cdp_wait_bool(c, EL("toast") ".firstChild.textContent==='Saved outside sypass'", 5000) == 0);
     RUN(EL("anyk") ".setAttribute('aria-pressed','true');" EL("q") ".value='sybank sypwd';setView('recall')");
     ok("and a search for any of the tags inside it too", cdp_wait_bool(c,
         "view==='recall'&&" EL("out") ".innerText.indexOf('sy-3')>=0", 5000) == 0);
@@ -1671,7 +1685,7 @@ int main(int argc, char **argv) {
     STYPE("syq");
     RUN(EL("ssadd") ".click()");
     ok("a full group says so, and what was typed stays", cdp_wait_bool(c,
-        EL("sshelp") ".textContent==='Together that would be too many synonyms.'&&" EL("ssname") ".value==='syq'", 3000) == 0);
+        EL("sshelp") ".textContent==='At most 32 tags can be synonyms.'&&" EL("ssname") ".value==='syq'", 3000) == 0);
     RUN("window.__no=function(){return Promise.reject(new TypeError('x'))}");
     RUN(EL("ssadd") ".click()");
     ok("so does a server that is gone", cdp_wait_bool(c,
@@ -1693,7 +1707,65 @@ int main(int argc, char **argv) {
     RUN(SYNITEM("sypassword") ".click()");
     ok("a change made elsewhere is in the sheet when it opens", cdp_wait_bool(c,
         SCHIPS "==='sylate|sypwd'&&" SYNROW("sypassword") "==='= sylate, sypwd'", 5000) == 0);
-    RUN("closeSyn()");
+    /* an answer that comes late: to a closed sheet, to another tag's, to more typing */
+#define LATE(js) "window.fetch=function(u,o){if((''+u).indexOf('/api/synonym?')!==0)return window.__of.call(window,u,o);" \
+        "return new Promise(function(r){setTimeout(r,250)}).then(function(){return " js "})};"
+    RUN("syncFolderSaved=function(){return '/x'};syncFolderRun=function(){window.__push++};window.__push=0;"
+        LATE("window.__of.call(window,u,o)"));
+    STYPE("syslow");
+    RUN(EL("ssadd") ".click();" EL("ssclose") ".click()");
+    ok("closed before the answer, the shared folder still gets the change", cdp_wait_bool(c,
+        "window.__push===1&&" SYNROW("sypassword") "==='= sylate, sypwd, syslow'", 5000) == 0);
+    RUN(SYNITEM("sypassword") ".click()");
+    STYPE("syslow2");
+    RUN(EL("ssadd") ".click();" EL("ssname") ".value='sytyped'");
+    ok("what is typed during a save stays", cdp_wait_bool(c,
+        SCHIPS ".indexOf('syslow2')>=0&&" EL("ssname") ".value==='sytyped'", 5000) == 0);
+    RUN("window.__no=function(){return Promise.resolve(new Response('too many synonyms\\n',{status:400}))};" LATE("window.__no()"));
+    STYPE("syno");
+    RUN(EL("ssadd") ".click();closeSyn();" SYNITEM("sypass") ".click()");
+    ok("a refusal for one tag's sheet is not shown in another's, and is said", cdp_wait_bool(c,
+        EL("toast") ".firstChild.textContent==='At most 32 tags can be synonyms.'&&" EL("sshelp") ".hidden&&" SCHIPS "===''", 5000) == 0);
+    STYPE("sylate");
+    ok("the hint names who comes with a tag", truthy(c,
+        EL("sshelp") ".textContent==='No item is tagged sylate yet. Its synonyms come too: sypassword, sypwd, syslow, syslow2.'"));
+    RUN("closeSyn();window.fetch=window.__of;syncFolderSaved=window.__sv;syncFolderRun=window.__sr");
+    /* the menu of a search has them too, and the search follows a change */
+    RUN(EL("q") ".value='sypassword';setView('recall')");
+    cdp_wait_bool(c, "!!" EL("synline") "&&!" EL("grpw") ".hidden", 5000);
+    RUN(EL("grpbtn") ".click();" EL("grpsyn") ".click()");
+    ok("the menu of a search for one tag opens its synonyms", cdp_wait_bool(c,
+        EL("grpsyn") ".textContent==='Synonyms of sypassword'&&!" EL("ssheet") ".hidden&&" EL("sstitle") ".textContent==='Synonyms of sypassword'", 3000) == 0);
+    RUN("window.__p=0;(async function(){var w=function(n){return new Promise(function(r){setTimeout(r,n)})};"
+        "for(var k of ['sylate','syslow','syslow2']){await w(450);[].filter.call(document.querySelectorAll('#sschips .chip'),function(x){return x.firstChild.textContent===k})[0].querySelector('button').click();"
+        "while(" SCHIPS ".split('|').indexOf(k)>=0)await w(5)}" EL("ssclose") ".click();window.__p=1})()");
+    ok("and the search under it follows the change", cdp_wait_bool(c,
+        "window.__p===1&&!!" EL("synline") "&&" EL("synline") ".textContent==='Also the items tagged sypwd.'", 8000) == 0);
+    RUN(EL("q") ".value='sypassword sybank';setView('recall')");
+    ok("a search for two tags has no such entry", cdp_wait_bool(c, "rcQ==='sypassword sybank'&&" EL("grpsyn") ".hidden", 5000) == 0);
+    /* names the engine files otherwise, and one JavaScript has a use for */
+    RUN("window.__p=0;(async function(){var P={method:'POST'},put=function(k,v){return fetch('/api/put?keys='+encodeURIComponent(k),{method:'POST',body:v})};"
+        "await put('sytcp/ip','sy-4');await put('synet','sy-5');await put('sytcp/ip synet','sy-6');await put('constructor','sy-7');await put('__proto__ syzz','sy-8');"
+        "await fetch('/api/synonym?keys='+encodeURIComponent('sytcp/ip')+'&to=synet',P);window.__p=1})()");
+    cdp_wait_bool(c, "window.__p===1", 5000);
+    RUN(EL("q") ".value='sytcp/ip';setView('recall')");
+    ok("a tag with a slash has its synonyms", cdp_wait_bool(c,
+        "!!" EL("synline") "&&" EL("synline") ".textContent==='Also the items tagged synet.'", 5000) == 0);
+    RUN("grpOpen()");
+    ok("in the delete question too, and it is one tag with them", cdp_wait_bool(c,
+        "!" EL("gsheet") ".hidden&&" EL("gsbody") ".textContent.indexOf('The 3 items found by sytcp/ip (also synet) are')===0&&" EL("gsmore") ".hidden", 5000) == 0);
+    RUN(EL("gscancel") ".click();" EL("q") ".value='';setView('tags')");
+    ok("tags named constructor and __proto__ are rows as any other", cdp_wait_bool(c,
+        "view==='tags'&&!!" TAGROW("constructor") "&&!!" TAGROW("__proto__") "&&document.querySelectorAll('.tagrow').length===tgAll.length", 5000) == 0);
+    /* renamed to its own synonym */
+    RUN("openRename('sypassword')");
+    RUN("var i=" EL("rsname") ";i.value='sypwd';i.dispatchEvent(new Event('input'))");
+    ok("Rename tag says that the old name still finds them", truthy(c,
+        EL("rshelp") ".textContent==='sypwd already has 1 item. The items tagged sypassword join them. A search for sypassword still finds its items.'"));
+    RUN("closeRename();openRename('sypassword');var i=" EL("rsname") ";i.value='synew';i.dispatchEvent(new Event('input'));renameGo()");
+    RUN("[].filter.call(document.querySelectorAll('.tagrow'),function(r){return r.querySelector('.taglink').textContent==='synew'})[0].querySelector('.tagsyn').click()");
+    ok("renamed, a tap beside the name searches the new one too", cdp_wait_bool(c, "view==='recall'&&" EL("q") ".value==='synew'", 5000) == 0);
+    RUN("delFlush()");
     RUN(EL("q") ".value='sypass';setView('recall')");
     ok("and that tag finds its own items again", cdp_wait_bool(c,
         EL("out") ".innerText.indexOf('sy-1')>=0&&" EL("out") ".innerText.indexOf('sy-2')<0", 5000) == 0);

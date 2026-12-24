@@ -173,7 +173,7 @@ static const char PAGE[] =
 "#dsheet .ghost{font:inherit;padding:.6rem 1rem;border-radius:8px;cursor:pointer;color:var(--fg)}"
 ".danger-btn{background:var(--danger);color:var(--onacc);border:0;border-radius:8px;font:inherit;font-weight:600;padding:.6rem 1rem;cursor:pointer}"
 ".danger-btn[disabled]{opacity:.45;cursor:not-allowed}"
-/* the results' menu beside the count, and the two sheets it and the Tags row
+/* the results' menu beside the count, and the three sheets it and the Tags row
  * menu open: Delete all these items, Rename tag, Synonyms */
 "#grpw{position:relative;display:inline-flex}#grpw[hidden]{display:none}#grpbtn{margin:-8px -12px -8px -8px;color:var(--muted)}"
 "#gsheet,#rsheet,#ssheet{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}"
@@ -208,7 +208,7 @@ static const char PAGE[] =
 ".cal{border:0;background:none;color:var(--muted);cursor:pointer;padding:.3rem;flex:none;display:inline-flex;line-height:0}.cal:hover{color:var(--accent)}"
 ".tagfield .caldate,.calw .caldate{position:absolute;right:0;bottom:0;width:0;height:0;min-width:0;opacity:0;border:0;padding:0;margin:0;flex:none;pointer-events:none}"
 ".tagfield .caldate.open,.calw .caldate.open{position:static;width:auto;height:auto;opacity:1;pointer-events:auto;padding:.3rem;border:1px solid var(--line);border-radius:8px}"
-".scope{font-size:.85rem;color:var(--muted);text-align:center;margin-top:1.4rem}"
+".scope{font-size:.85rem;color:var(--muted);text-align:center;margin-top:1.4rem}#synline{margin:.2rem 0 .6rem;overflow-wrap:anywhere}"
 ".tagrow.proj{background:var(--fabbg);border-radius:10px;padding:0 .4rem;margin:0 -.4rem}.tagrow.proj .taglink{color:var(--fabfg);font-weight:600;display:flex;align-items:center;gap:.4rem}"
 "#toast{position:fixed;left:50%;bottom:82px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:1rem;background:#2b2b33;color:#fff;padding:.65rem 1.1rem;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.35)}"
 "#toast[hidden]{display:none}#toast button{color:#bbc3ff;border:0;background:none;text-decoration:underline;cursor:pointer;font:inherit}"
@@ -224,7 +224,7 @@ static const char PAGE[] =
 "<header id=bar><div class=barin><div class=titlerow><span class=brand>AIS</span><span id=count class=muted></span>"
 "<span id=grpw hidden><button id=grpbtn class=iconbtn aria-label='Actions for these results' aria-haspopup=menu aria-expanded=false>"
 "<svg viewBox='0 0 24 24' width=24 height=24 aria-hidden=true><path d='M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'/></svg></button>"
-"<div id=grpmenu class=pop role=menu hidden><button id=grpdel role=menuitem class=danger>Delete all these items</button></div></span>"
+"<div id=grpmenu class=pop role=menu hidden><button id=grpsyn role=menuitem></button><button id=grpdel role=menuitem class=danger>Delete all these items</button></div></span>"
 "<button id=menubtn class=iconbtn aria-label='More' aria-haspopup=menu aria-expanded=false>"
 "<svg viewBox='0 0 24 24' width=24 height=24 aria-hidden=true><path d='M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'/></svg></button>"
 "<div id=menu class=pop role=menu hidden><button id=cleanbtn role=menuitem>Free up space</button>"
@@ -272,9 +272,9 @@ static const char PAGE[] =
 "<div class=actions><button id=rscancel class=ghost>Cancel</button><button id=rsgo class=primary disabled>Rename</button></div></div></div>"
 /* Synonyms: the tags a search reads as one with this tag; each change is saved at once */
 "<div id=ssheet hidden role=dialog aria-modal=true aria-labelledby=sstitle><div class=card tabindex=-1><h2 id=sstitle></h2>"
-"<p>Tags that mean the same: a search for one finds the items of all. The items keep their own tags.</p>"
+"<p>A search for one finds the items of all. Each item keeps its own tags.</p>"
 "<div id=sschips class=chips></div>"
-"<label for=ssname class=muted style='font-size:.85rem'>Another tag</label>"
+"<label for=ssname class=muted style='font-size:.85rem'>Another tag for the same thing</label>"
 "<input id=ssname autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>"
 "<p id=sshelp class=hint aria-live=polite hidden></p><div id=sssuggest class=chips></div>"   /* tag-autocomplete chips for #ssname */
 "<div class=actions><button id=ssclose class=ghost>Close</button><button id=ssadd class=primary disabled>Add</button></div></div></div>"
@@ -573,7 +573,7 @@ static const char PAGE[] =
  * typed tags ORed and drops the rows not filed under it (meta names the tags) */
 "var u='/api/get?syn=1&keys='+encodeURIComponent(rcProj&&!rcOr?rcProj+' '+rcQ:rcQ)+rcOr+'&meta=1&count='+tlPage+(rcAfter>0?'&after='+rcAfter:'');"
 "var L=(await(await fetch(u)).text()).split('\\n').filter(function(s){return s.length});"
-"if(rcProj)await synLoad();"
+"try{await synLoad()}catch(e){}"
 "if(g!=viewGen)return;"                                  /* the view moved on: drop it */
 "var mb=$('rcmore');if(mb)mb.remove();var full=L.length==tlPage;"
 "if(L.length)rcAfter=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));"   /* the cursor: the last id fetched, shown or not */
@@ -589,7 +589,7 @@ static const char PAGE[] =
 "var r=document.createElement('div');r.className='hit';if(id)r.dataset.id=id;"
 "var w=valSpan(r,v);"
 "var km=document.createElement('div');km.className='meta';km.textContent=ks?metaKeys(ks):'(no tags)';r.appendChild(km);"
-"if(id)r.appendChild(rowActions(id,w));o.appendChild(r)});"
+"if(id)r.appendChild(rowActions(id,w));o.appendChild(r)});synLine();"
 "rcN+=L.length;$('count').textContent=rcN+' result'+(rcN==1?'':'s');"
 "if(full){rcMore=true;var b=document.createElement('button');b.id='rcmore';b.className='loadmore';b.textContent='Load more';b.onclick=pageMore;o.appendChild(b);if(rcProj)o.appendChild(scopeLine())}"
 "else{rcMore=false;await findAppend(g,rcN)}}"
@@ -823,7 +823,7 @@ static const char PAGE[] =
 "R.slice(0,10).forEach(function(r){var li=document.createElement('li');"
 "li.textContent=r.v+(r.extra?' (+'+r.extra+' more link'+(r.extra==1?'':'s')+' on this item)':'');"
 "ul.appendChild(li)});"
-"if(n>10){var li=document.createElement('li');li.textContent='... and '+(n-10)+' more. To see them all, tap the tag.';ul.appendChild(li)}"
+"if(n>10){var li=document.createElement('li');li.textContent='... and '+(n-10)+' more. To see them all'+(synOf(key).length?', and those of its synonyms':'')+', tap the tag.';ul.appendChild(li)}"
 "$('dsname').value='';$('dsname').placeholder=k;"
 "$('dsgo').textContent='Delete '+w;$('dsgo').disabled=true;"
 "$('dsheet').hidden=false;$('dsheet').querySelector('.card').focus()}"
@@ -833,7 +833,7 @@ static const char PAGE[] =
  * is the number that goes. Items found only by their text are not in the set. */
 "var gdPage=500,gd=null,gdPend=false,gdStale=false,gdBusy=Promise.resolve();"
 /* two spellings of one tag, as the engine folds a key (key_fold_cp) */
-"function foldKey(s){return s.replace(/[A-Z\\u00C0-\\u012F\\u0131-\\u0239\\u023B-\\u023D\\u023F-\\u024F\\u0370-\\u052F\\u1E00-\\u1E9D\\u1E9F-\\u1EFF]/g,function(c){return c.toLowerCase()})}"
+"function foldKey(s){return s.replace(/(^|\\s)\\./g,'$1_').replace(/[\\/\\\\]/g,'_').replace(/[A-Z\\u00C0-\\u012F\\u0131-\\u0239\\u023B-\\u023D\\u023F-\\u024F\\u0370-\\u052F\\u1E00-\\u1E9D\\u1E9F-\\u1EFF]/g,function(c){return c.toLowerCase()})}"
 /* the tag matches on screen: the rows above "Found in the text" */
 "function grpRows(){var a=[],c=$('out').children,i;"
 "for(i=0;i<c.length&&c[i].id!='vsep';i++)if(c[i].classList.contains('hit')&&c[i].dataset.id&&c[i].style.display!='none')a.push(c[i]);"
@@ -841,7 +841,7 @@ static const char PAGE[] =
 /* the menu shows for a tag search with two or more items on screen */
 "function grpSync(){var n=0,s={};"
 "if(view=='recall'&&!gdPend)grpRows().forEach(function(r){if(!s[r.dataset.id]){s[r.dataset.id]=1;n++}});"
-"$('grpw').hidden=n<2;if(n<2)$('grpmenu').hidden=true}"
+"$('grpw').hidden=n<2;if(n<2)$('grpmenu').hidden=true;$('grpsyn').hidden=!tagOne(rcQ);$('grpsyn').textContent='Synonyms of '+rcQ}"
 "new MutationObserver(grpSync).observe($('out'),{childList:true});"
 "function grpSay(t){if(delTimer)$('count').textContent=t;else note(t)}"
 /* one page of a list route, as lines; a refusal or a dead server throws */
@@ -906,20 +906,24 @@ static const char PAGE[] =
 "delUndoFn=function(){gdPend=false;$('q').value=d.raw;rcAll=!d.proj&&!!proj;recall()};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,8000)}"
 /* SYNONYMS: tags a search reads as one. syn: a tag of a group -> the whole group. */
-"var syn={},ssKey='',ssNew=false,ssAt=0;"      /* ssNew: a change not in the shared folder yet; ssAt: when the crosses were drawn */
-"async function synLoad(){var m={};(await grpLines('/api/synonyms')).forEach(function(l){var g=l.split(' ');g.forEach(function(k){m[k]=g})});syn=m}"
+"var syn=Object.create(null),ssKey='',ssNew=false,ssAt=0;"      /* no prototype: a tag may be named constructor; ssNew: a change not in the shared folder yet; ssAt: when the crosses were drawn */
+"async function synLoad(){var m=Object.create(null);(await grpLines('/api/synonyms')).forEach(function(l){var g=l.split(' ');g.forEach(function(k){m[k]=g})});syn=m}"
 "function synOf(k){k=foldKey(k);return(syn[k]||[]).filter(function(o){return o!=k})}"
-/* " (also password, pwd)": the synonyms of the tags KS that KS does not name */
-"function synAlso(ks){var s={};ks.forEach(function(k){synOf(k).forEach(function(o){s[o]=1})});ks.forEach(function(k){delete s[foldKey(k)]});"
-"var o=Object.keys(s).sort();return o.length?' (also '+o.join(', ')+')':''}"
+/* the synonyms of the tags KS that KS does not name, and " (also password, pwd)" */
+"function synOthers(ks){var s=Object.create(null);ks.forEach(function(k){synOf(k).forEach(function(o){s[o]=1})});ks.forEach(function(k){delete s[foldKey(k)]});return Object.keys(s).sort()}"
+"function synAlso(ks){var o=synOthers(ks);return o.length?' (also '+o.join(', ')+')':''}"
+/* above the results of a tag search: whose items are among them */
+"function synLine(){var o=synOthers(rcQ.split(' ')),l=$('synline');if(l)l.remove();if(!o.length||!$('out').querySelector('.hit'))return;"
+"l=document.createElement('p');l.id='synline';l.className='scope';l.textContent='Also the items tagged '+o.join(', ')+'.';$('out').insertBefore(l,$('out').firstChild)}"
 /* whether KEYS hold the tag or a synonym of it */
 "function synHas(keys,tag){return keys.split(' ').some(function(k){return k==tag||synOf(tag).indexOf(k)>=0})}"
 /* how many tags KEYS names, synonyms and spellings of one counted once */
-"function synCount(keys){var s={},n=0;keys.split(' ').forEach(function(k){k=foldKey(k);if(syn[k])k=syn[k][0];if(k&&!s[k]){s[k]=1;n++}});return n}"
+"function synCount(keys){var s=Object.create(null),n=0;keys.split(' ').forEach(function(k){k=foldKey(k);if(syn[k])k=syn[k][0];if(k&&!s[k]){s[k]=1;n++}});return n}"
 "function ssIn(f){return f==foldKey(ssKey)||synOf(ssKey).indexOf(f)>=0}"
 "function ssCheck(){var v=$('ssname').value.trim(),one=tagOne(v),f=foldKey(v),same=ssIn(f),t='';"
 "if(v&&!one)t='One tag: no space, comma or |, and no leading -.';"
-"else if(one&&!same){t='No item has this tag yet.';"
+"else if(one&&/^due:\\d{4}(-\\d\\d){0,2}$/i.test(v)){t='A due date has no synonyms.';same=true}"
+"else if(one&&!same){t='No item is tagged '+f+' yet.';"
 "tgAll.forEach(function(ln){var p=ln.indexOf('|'),c=ln.slice(0,p);if(c!==''&&ln.slice(p+1)==f)t=f+' has '+c+' item'+(+c==1?'':'s')+'.'});"
 "if(synOf(f).length)t+=' Its synonyms come too: '+synOf(f).join(', ')+'.'}"
 "$('sshelp').textContent=t;$('sshelp').hidden=!t;$('ssadd').disabled=!one||same}"
@@ -935,14 +939,17 @@ static const char PAGE[] =
 "if(ssKey!=k)return false;ssChips();ssCheck();return true}"
 "function openSyn(k){delFlush();ssKey=k;$('sstitle').textContent='Synonyms of '+k;"
 "$('ssname').value='';$('sssuggest').innerHTML='';ssChips();ssCheck();$('ssheet').hidden=false;"
-"if(synOf(k).length)$('ssheet').querySelector('.card').focus();else $('ssname').focus();ssLoad(k)}"
-"function closeSyn(){$('ssheet').hidden=true;ssKey='';if(ssNew&&syncFolderSaved())syncFolderRun(true);ssNew=false}"
+"if(synOf(k).length)$('ssheet').querySelector('.card').focus();else $('ssname').focus();ssLoad(k);"
+"if(view!='tags')grpLines('/api/tags').then(function(L){tgAll=L;if(ssKey==k)ssCheck()},function(){})}"
+"function closeSyn(){$('ssheet').hidden=true;ssKey='';ssDone()}"
+/* the sheet is closed: the search under it and the shared folder follow a change */
+"function ssDone(){if(!ssNew)return;ssNew=false;if(view=='recall'&&rcQ)recall();if(syncFolderSaved())syncFolderRun(true)}"
 /* one change, saved at once; the sheet stays open and the rows behind it follow */
 "async function ssSend(u,typed){var k=ssKey,t=\"Couldn't reach AIS.\";"
 "try{var r=await fetch(u,{method:'POST'});"
-"if(!r.ok)t=(await r.text()).trim()=='too many synonyms'?'Together that would be too many synonyms.':\"Couldn't save that.\";else{t='';ssNew=true}}catch(e){}"
+"if(!r.ok)t=(await r.text()).trim()=='too many synonyms'?'At most 32 tags can be synonyms.':\"Couldn't save that.\";else{t='';ssNew=true}}catch(e){}"
 "if(!t&&ssKey==k&&typed&&$('ssname').value==typed){$('ssname').value='';$('sssuggest').innerHTML=''}"
-"if(!await ssLoad(k))return;"
+"if(!await ssLoad(k)){if(t)note(t);if(!ssKey)ssDone();return}"      /* closed before the answer */
 "if(t){$('sshelp').textContent=t;$('sshelp').hidden=false}else if(typed)$('ssname').focus();else $('ssheet').querySelector('.card').focus()}"
 "function ssAdd(){if($('ssadd').disabled)return;$('ssadd').disabled=true;var v=$('ssname').value;"
 "ssSend('/api/synonym?keys='+encodeURIComponent(ssKey)+'&to='+encodeURIComponent(v.trim()),v)}"
@@ -957,6 +964,7 @@ static const char PAGE[] =
 "if(v&&!one)t='One tag: no space, comma or |, and no leading -.';"
 "else if(one&&!same)tgAll.forEach(function(ln){var p=ln.indexOf('|'),c=ln.slice(0,p),k=ln.slice(p+1);"
 "if(c!==''&&foldKey(k)==foldKey(v))t=k+' already has '+c+' item'+(+c==1?'':'s')+'. The items tagged '+rnKey+' join them.'});"
+"if(one&&synOf(rnKey).indexOf(foldKey(v))>=0)t+=(t&&' ')+'A search for '+rnKey+' still finds its items.';"
 "$('rshelp').textContent=t;$('rshelp').hidden=!t;$('rsgo').disabled=!one||same}"
 "function openRename(k){delFlush();rnKey=k;$('rstitle').textContent='Rename '+k;$('rsname').value=k;rnCheck();"
 "$('rsheet').hidden=false;$('rsname').focus();$('rsname').select()}"
@@ -966,7 +974,7 @@ static const char PAGE[] =
 "var row=tagRowOf(k),other=tagRowOf(nw,true),nk=foldKey(nw);"
 /* until the commit the row still acts for the old name: a tap on its name
  * searches the new one, any other tap settles the rename first */
-"var trap=function(e){e.stopPropagation();e.preventDefault();if(e.target.closest('.taglink')){$('q').value=nw;setView('recall')}else delFlush()};"
+"var trap=function(e){e.stopPropagation();e.preventDefault();if(e.target.closest('.taglink,.tagsyn')){$('q').value=nw;setView('recall')}else delFlush()};"
 "if(row){if(other&&other!=row)row.style.display='none';else rnName(row,nk);row.addEventListener('click',trap,true)}"
 "$('toast').firstChild.textContent='Renamed '+k+' to '+nw;"
 /* the project follows its tag, and returns to the old name when the engine refuses */
@@ -1036,7 +1044,7 @@ static const char PAGE[] =
  * keys attached); silence here reads as the first note vanishing. The toast is
  * skipped while a delete's Undo owns it. */
 "if(rt.indexOf('merged')==0)note('Already saved. Moved to today.');"
-"else if(proj&&vkOut)note('Saved outside '+proj);"
+"else if(proj&&vkOut){try{await synLoad()}catch(e){}if(!synHas(foldKey(k),proj))note('Saved outside '+proj)}"
 "if(syncFolderSaved())syncFolderRun(true)}"
 /* Tag autocomplete (Flutter parity): up to 6 existing tags beginning with the
  * token being typed, busiest first and case-insensitive, as
@@ -1064,7 +1072,7 @@ static const char PAGE[] =
 "wireSuggest('q','qsuggest',function(){setView('recall')});"   /* completing = searching */
 "wireSuggest('vk','vksuggest',null);"
 "wireSuggest('edtag','edsuggest',null);"
-"wireSuggest('ssname','sssuggest',ssCheck,ssIn);"
+"wireSuggest('ssname','sssuggest',function(){ssCheck();ssAdd()},ssIn);"   /* a tap adds it */
 "$('q').addEventListener('keydown',function(e){if(e.key=='Enter')setView('recall')});"
 "$('seg-recall').onclick=function(){setView('recall')};"
 "[].forEach.call(document.querySelectorAll('#bnav button'),function(b){b.onclick=function(){setView(b.dataset.v)}});"
@@ -1103,7 +1111,7 @@ static const char PAGE[] =
 "var r=await(await fetch('/api/del-under?keys='+encodeURIComponent(k),{method:'POST'})).text();"
 "var m=+(r.match(/\\d+/)||[0])[0];$('count').textContent='Deleted '+m+' item'+(m==1?'':'s');"
 "if(k==proj){proj='';projStore('');projRender()}loadTags()};"
-"$('grpbtn').onclick=function(){popToggle(this,$('grpmenu'))};$('grpdel').onclick=grpOpen;"
+"$('grpbtn').onclick=function(){popToggle(this,$('grpmenu'))};$('grpdel').onclick=grpOpen;$('grpsyn').onclick=function(){closePops();if(edLeave())openSyn(rcQ)};"
 "$('gscancel').onclick=closeGrp;$('gsgo').onclick=grpGo;backdrop('gsheet',closeGrp);"
 "$('rscancel').onclick=closeRename;$('rsgo').onclick=renameGo;backdrop('rsheet',closeRename);"
 "$('ssclose').onclick=closeSyn;$('ssadd').onclick=ssAdd;backdrop('ssheet',closeSyn);"
@@ -1252,7 +1260,7 @@ static const char PAGE[] =
 "function lockedLine(l){return l>0?'\\n\\n'+(l==1?'1 locked item stays here.':l+' locked items stay here.'):''}"
 "var TAGONLY=' They arrive tagged ',TAGREST=' only; other tags stay where they are. Nothing is deleted on either device.';"
 "function tagHostText(t,c){return 'Sync '+t+'?\\n\\n'+(c[0]>0?nItems(c[0])+' tagged '+t+(c[0]==1?' goes':' go')+' to the other device, and its items tagged '+t+' come here.'+TAGONLY+t+TAGREST+' This is one round: an item crossed off here later is not removed there.'"
-":'You have no items tagged '+t+', so nothing goes from here. The other device\\'s items tagged '+t+' come here, tagged '+t+' only. Nothing is deleted on either device.')+lockedLine(c[1])}"
+":'You have no items tagged '+t+', so nothing goes from here. The other device\\'s items tagged '+t+' come here, tagged '+t+' only. Nothing is deleted on either device.')+(synOf(t).length?'\\n\\nThe items tagged '+synOf(t).join(', ')+' stay here.':'')+lockedLine(c[1])}"
 /* the pages join by typing only, so the sentence is the typed one: the tag is
  * what THIS person typed, and the other device has to be showing the same */
 "function tagJoinText(t,c,url){return 'Sync one tag?\\n\\nYou typed the tag '+t+'; the other device ('+url.replace(/^https?:\\/\\//,'')+') must show the same tag. Its items tagged '+t+' come here'"
@@ -1266,7 +1274,7 @@ static const char PAGE[] =
 "async function tagGo(host){var t=$('stag').value.trim();if(!t){$('stagmsg').textContent='';return}"
 "var c=tagOk(t)?await tagCount(t):null;"
 "if(!c){$('stagmsg').textContent='One tag of at most 255 bytes: no space, comma or |, no leading -, and not a due: tag.';return}"
-"$('stagmsg').textContent='';if(host&&!confirm(tagHostText(t,c)))return;"
+"$('stagmsg').textContent='';try{await synLoad()}catch(e){}if(host&&!confirm(tagHostText(t,c)))return;"
 "syncTag=t;$('synctag').hidden=true;if(host)syncHost();else syncJoinPane()}"
 "function closeSync(){$('syncsheet').hidden=true;if(syncPoll){clearInterval(syncPoll);syncPoll=null}}"
 /* A code on screen is an invitation to scan it, so it is there only while it still

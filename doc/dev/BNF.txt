@@ -143,10 +143,14 @@ INDEX/edits     -- in-place value edits. REAL DATA for the same reason as tomb:
 <edits_file>   ::= ( <edits_line> "\n" )*
 <edits_line>   ::= <ts> "|" <hash> "|" <value>   ? the value hashing to <hash> became <value> ?
 
-INDEX/synonyms  -- tags a search reads as one, one line per pair, sorted, the lesser
-                   tag first, both folded. REAL DATA. Exported as "Y|" and the line.
+INDEX/synonyms  -- tags a search reads as one, one line per statement, only added to,
+                   keys folded. REAL DATA. Exported as "Y|" and the line.
 <synonyms_file> ::= ( <synonyms_line> "\n" )*
-<synonyms_line> ::= <ts> "|" <key> "|" [ <key> ]        ? without: the tag left its group ?
+<synonyms_line> ::= <ts> "|=|" <key> "|" <group> "|" <left> "|"     ? the tag is in it ?
+                  | <ts> "|-|" <key> "|" <group> "|" <left> "|"     ? it left ?
+                  | <ts> "|~|" <group> "|" <group> "|"              ? the two are one ?
+<group>         ::= 16 hex digits, lower case
+<left>          ::= [:digit:]+         ? how often the tag had left it before, up to 999999 ?
 
 INDEX/mts:       when each record was last edited on this device. Never exported.
 INDEX/sts:       the time a record must export at after surviving a peer's

@@ -16,9 +16,9 @@ Portable export (one file, like a bookmark export)
       ais --dump > my-index.txt
   Load it elsewhere (the inverse of dump):
       ais --import < my-index.txt
-  NOTE: dump records blob PATHS, not blob bodies, so include the blobs/ dir too
-  if you use documents (or back up the whole directory, or use
-  `ais --export`, which carries the bodies).
+  NOTE: a dump has blob PATHS and no synonyms, so include the blobs/ dir and the
+  synonyms file too if you use them (or back up the whole directory, or use
+  `ais --export`, which carries both).
 
 Format version
   Each index carries a one-line  version  file (the on-disk format number; 4

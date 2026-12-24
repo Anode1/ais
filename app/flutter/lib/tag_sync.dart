@@ -73,7 +73,8 @@ String _locked(int locked) => locked <= 0
         ? '\n\n1 locked item stays here.'
         : '\n\n$locked locked items stay here.';
 
-String tagHostBody(String tag, int n, int locked) {
+/// [stay]: the tag's synonyms, whose items a tag sync leaves out.
+String tagHostBody(String tag, int n, int locked, {List<String> stay = const []}) {
   final String head;
   if (n <= 0) {
     head = 'You have no items tagged $tag, so nothing goes from here. The other '
@@ -86,7 +87,9 @@ String tagHostBody(String tag, int n, int locked) {
         'either device. This is one round: an item crossed off here later is '
         'not removed there.';
   }
-  return head + _locked(locked);
+  return head +
+      (stay.isEmpty ? '' : '\n\nThe items tagged ${stay.join(', ')} stay here.') +
+      _locked(locked);
 }
 
 /// The joiner's confirm. [typed]: the user typed the tag (the pane), so the
@@ -139,13 +142,14 @@ String tagSyncReportText(String tag, TagSyncResult r, {required bool join}) {
 }
 
 /// Host confirm: true on Show a code.
-Future<bool> askTagHost(BuildContext context, String tag, int n, int locked) async =>
+Future<bool> askTagHost(BuildContext context, String tag, int n, int locked,
+        {List<String> stay = const []}) async =>
     await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
         title: Text('Sync $tag?'),
-        content: Text(tagHostBody(tag, n, locked)),
+        content: Text(tagHostBody(tag, n, locked, stay: stay)),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),

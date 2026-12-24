@@ -61,7 +61,9 @@ fi
 # --- uiautomator helpers (Flutter text is content-desc: GUI_TESTING.md) -------
 ui_dump() {
     "$ADB" shell uiautomator dump /sdcard/ais_sets.xml >/dev/null 2>&1 || return 1
-    "$ADB" shell cat /sdcard/ais_sets.xml 2>/dev/null | tr -d '\r'
+    # without the marks a row of synonyms has around each name (U+2068, U+2069)
+    "$ADB" shell cat /sdcard/ais_sets.xml 2>/dev/null | tr -d '\r' |
+        LC_ALL=C sed "s/$(printf '\342\201')[$(printf '\250\251')]//g; s/&#829[67];//g"
 }
 node_bounds() {
     printf '%s' "$1" | tr '<' '\n' | grep -F "$2" |
@@ -223,6 +225,8 @@ tap_text "content-desc=\"$TA  = $TC&#10;6" || die "no row to tap"
 sleep 4
 on_screen 'content-desc="8 results"' && ok "synonyms: a tap on the row finds them in the app" \
                                      || bad "synonyms: the app does not find 8"
+on_screen "Also the items tagged $TC." && ok "synonyms: and says whose they are" \
+                                       || bad "synonyms: no line above the results"
 tap_text 'content-desc="Tags&#10;' || die "no Tags tab after the search"
 sleep 3
 tap_row "content-desc=\"Actions for $TA\"" || die "no row menu for $TA with a synonym"

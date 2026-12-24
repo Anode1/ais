@@ -52,10 +52,12 @@ The everyday actions are recall and add; you can also fix or remove an item.
             "Remove tag"; both keep the items.
 
   Synonyms  If you file things sometimes under pass and sometimes under
-            password, open the tag list, choose "Synonyms" in the menu of
-            one and add the other. A search for either then finds the
-            items of both. The items keep their own tags: take the synonym
-            away and everything is as before.
+            password, open the menu of pass in the tag list, choose
+            "Synonyms" and add password. A search for either then finds the
+            items of both, and "Delete all these items" deletes both. Each
+            item keeps its own tags: take the synonym away and each tag
+            finds only its own items again. After a search for one tag the
+            menu beside the result count has "Synonyms" too.
 
 The timeline shows your most recent items; "Load more" reveals older ones.
 
@@ -78,6 +80,7 @@ PREFER TYPING? (any OS)
   ais --update 42 rome -- -venice   on item 42 (the id shown as id|value):
                                     add 'rome', remove 'venice'
   ais --del 42                      delete item 42
+  ais --synonym pass password       a search for either finds the items of both
   ais --due                         what is due, the item id first
   ais --help                        the full list of commands
 

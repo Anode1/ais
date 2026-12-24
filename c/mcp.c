@@ -802,7 +802,7 @@ static void tool_recall(ais *a, const jdoc *d, int args, const struct req *q)
     text_open(q);
     rc = ais_search(a, kv, nkeys, mode, 0, (int)(want + 1), on_id, &s);
     rows_done(&s, rc < 0 ? "the search failed" : "no match");
-    text_close(0);
+    text_close(rc < 0);
 }
 
 static AIS_NOINLINE void tool_find(ais *a, const jdoc *d, int args, const struct req *q)
