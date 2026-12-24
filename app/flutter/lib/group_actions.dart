@@ -1,5 +1,5 @@
 // Words and checks for the actions on a whole set: Delete all these items
-// (a search's results) and Rename tag (a Tags row). Pure, so the tests run
+// (a search's results), Rename tag and Synonyms (a Tags row). Pure, so the tests run
 // without an engine. The contract is mirrored by the web page and the PWA.
 
 /// [s] as the engine folds a key (key_fold_cp): Trip and trip, Рим and рим are
@@ -15,23 +15,57 @@ String foldKey(String s) => s.replaceAllMapped(
   return m[0]!.toLowerCase();
 });
 
-/// How many distinct tags a search names.
-int queryTagCount(String sent) => sent
+/// Tags a search reads as one: each tag of a group -> the whole group. Read
+/// from the engine's lines, one group a line.
+typedef Synonyms = Map<String, List<String>>;
+
+Synonyms synonymLines(String text) => {
+      for (final l in text.split('\n'))
+        if (l.isNotEmpty)
+          for (final k in l.split(' ')) k: l.split(' ')
+    };
+
+/// The other tags of [tag]'s group.
+List<String> synonymsOf(Synonyms syn, String tag) {
+  final k = foldKey(tag);
+  return [for (final o in syn[k] ?? const <String>[]) if (o != k) o];
+}
+
+/// " (also password, pwd)": the synonyms of [tags] that [tags] does not name;
+/// '' when there are none.
+String alsoSynonyms(Synonyms syn, Iterable<String> tags) {
+  final o = ({for (final t in tags) ...synonymsOf(syn, t)}..removeAll(tags.map(foldKey)))
+      .toList()
+    ..sort();
+  return o.isEmpty ? '' : ' (also ${o.join(', ')})';
+}
+
+/// Whether [keys], a record's tags, hold [tag] or a synonym of it.
+bool keysHold(String keys, String tag, [Synonyms syn = const {}]) {
+  final all = {foldKey(tag), ...synonymsOf(syn, tag)};
+  return foldKey(keys).split(RegExp(r'\s+')).any(all.contains);
+}
+
+/// How many distinct tags [sent] names, a group of synonyms being one.
+int queryTagCount(String sent, [Synonyms syn = const {}]) => sent
     .split(RegExp(r'\s+'))
     .where((t) => t.isNotEmpty)
     .map(foldKey)
+    .map((k) => syn[k]?.first ?? k)
     .toSet()
     .length;
 
 /// The search as the confirm names it: "trip italy", "trip or italy" with the
 /// any-tag switch on, and "trip or italy in work" for that inside a project.
-String queryWords(String sent, {required bool any, String scope = ''}) {
-  final words = sent
-      .split(RegExp(r'\s+'))
-      .where((t) => t.isNotEmpty)
-      .join(any ? ' or ' : ' ');
+/// The synonyms it reads too stand after it.
+String queryWords(String sent,
+    {required bool any, String scope = '', Synonyms syn = const {}}) {
+  final tags = sent.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
   // an any-tag search inside a project is sent without it and filtered after
-  return any && scope.isNotEmpty ? '$words in $scope' : words;
+  final inside = any && scope.isNotEmpty;
+  return tags.join(any ? ' or ' : ' ') +
+      (inside ? ' in $scope' : '') +
+      alsoSynonyms(syn, [...tags, if (inside) scope]);
 }
 
 String nItems(int n) => n == 1 ? '1 item' : '$n items';
@@ -83,6 +117,21 @@ const renameNotOneTag = 'One tag: no space, comma or |, and no leading -.';
 String renameJoins(String old, String to, int count) =>
     '$to already has ${nItems(count)}. The items tagged $old join them.';
 
+/// Under the field of the Synonyms dialog, for a [typed] that is one tag:
+/// how many items it has ([count] null = none), and who comes with it.
+String synonymHint(Synonyms syn, String typed, int? count) {
+  final k = foldKey(typed), o = synonymsOf(syn, typed);
+  return (count == null ? 'No item has this tag yet.' : '$k has ${nItems(count)}.') +
+      (o.isEmpty ? '' : ' Its synonyms come too: ${o.join(', ')}.');
+}
+
+/// What the engine's answer to a change of synonyms means, null when it took it.
+String? synonymProblem(int rc) => rc >= 0
+    ? null
+    : rc == -2
+        ? 'Together that would be too many synonyms.'
+        : "Couldn't save that.";
+
 /// The ids on a recall page, in order ("id|value" lines). A record with
 /// several links has a line for each, so its id repeats.
 List<int> recallLineIds(String text) {
@@ -96,7 +145,7 @@ List<int> recallLineIds(String text) {
 }
 
 /// id -> how many tags, from timeline lines "id|ts|keys|value".
-Map<int, int> timelineTagCounts(String text) {
+Map<int, int> timelineTagCounts(String text, [Synonyms syn = const {}]) {
   final out = <int, int>{};
   for (final l in text.split('\n')) {
     final a = l.indexOf('|');
@@ -104,11 +153,7 @@ Map<int, int> timelineTagCounts(String text) {
     final c = b < 0 ? -1 : l.indexOf('|', b + 1);
     final id = a > 0 ? int.tryParse(l.substring(0, a)) ?? 0 : 0;
     if (id <= 0 || c < 0) continue;
-    out[id] = l
-        .substring(b + 1, c)
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty)
-        .length;
+    out[id] = queryTagCount(l.substring(b + 1, c), syn);
   }
   return out;
 }

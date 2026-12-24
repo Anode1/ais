@@ -9,6 +9,7 @@
  * this file implements is spelled out here: ASCII, and a fold table of its own. */
 #include <string.h>
 
+#include "common.h"       /* AIS_KEY_NAME_MAX */
 #include "key.h"
 
 /* FOLD 0 lowercases ASCII alone: key_encode_v1. */
@@ -62,6 +63,12 @@ int key_beyond_ascii(const char *s)
     while (*s != '\0' && (unsigned char)*s < 0x80)
         s++;
     return *s != '\0';
+}
+
+int key_is_one(const char *key)
+{
+    return key != NULL && key[0] != '\0' && key[0] != '-' &&
+           strlen(key) <= AIS_KEY_NAME_MAX && strpbrk(key, " \t\r\n,|") == NULL;
 }
 
 int key_prefix(const char *enc, char *out, size_t outsz)

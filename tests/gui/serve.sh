@@ -405,6 +405,25 @@ empty "rename-tag: the old tag is gone" "$(curl -s "$B/api/get?keys=rold")"
 ok "rename-tag: the new tag finds the record" "r two" "$(curl -s "$B/api/get?keys=rnew")"
 ok "rename-tag: the record kept its other tag" "r one" "$(curl -s "$B/api/get?keys=rkeep+rnew")"
 
+# --- synonyms: a search asks for them, a delete preview does not -----------
+printf 's one' | curl -s -X POST --data-binary @- "$B/api/put?keys=sp" >/dev/null
+printf 's two' | curl -s -X POST --data-binary @- "$B/api/put?keys=spword" >/dev/null
+ok "synonym: added" "done" "$(curl -s -X POST "$B/api/synonym?keys=spword&to=sp")"
+ok "synonym: listed" "sp spword" "$(curl -s "$B/api/synonyms")"
+ok "synonym: a search by one finds the other's record" "s two" "$(curl -s "$B/api/get?keys=sp&syn=1")"
+ok "synonym: and its tags line" "|spword|s two" "$(curl -s "$B/api/get?keys=sp&syn=1&meta=1")"
+no "synonym: without syn=1 the tag is exact" "s two" "$(curl -s "$B/api/get?keys=sp")"
+ok "synonym: the project's Recent has both" "s two" "$(curl -s "$B/api/timeline?key=sp&count=50")"
+ok "synonym: and a text search in it" "s two" "$(curl -s "$B/api/find?q=s+two&key=sp")"
+ok "synonym: and the text says why" "not two tags" "$(curl -s -X POST "$B/api/synonym?keys=sp&to=SP")"
+ok "synonym: a tag without one is done too" "done" "$(curl -s -X POST "$B/api/del-synonym?keys=nosuch")"
+ok "synonym: one tag twice is refused" "400" \
+   "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/synonym?keys=sp&to=SP")"
+curl -s -X POST "$B/api/del-under?keys=sp" >/dev/null
+ok "synonym: delete-under keeps the other's record" "s two" "$(curl -s "$B/api/get?keys=spword")"
+curl -s -X POST "$B/api/del-synonym?keys=sp" >/dev/null
+empty "synonym: removed" "$(curl -s "$B/api/synonyms")"
+
 # --- delete a list of ids: what "Delete all these items" sends -------------
 printf 'g one' | curl -s -X POST --data-binary @- "$B/api/put?keys=gtag" >/dev/null
 printf 'g two' | curl -s -X POST --data-binary @- "$B/api/put?keys=gtag" >/dev/null

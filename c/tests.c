@@ -43,6 +43,7 @@
 #include "secret.h"
 #include "serve.h"     /* ais_serve: the hardening block forks a live server */
 #include "mcp.h"       /* ais_mcp: the key rule the CLI tests cannot reach */
+#include "syn.h"       /* syn_put: the merge rule sync relies on */
 #include "due.h"       /* due_key_check: the shape the front ends warn about */
 #include "b64.h"
 
@@ -1728,6 +1729,368 @@ static void test_an_older_index_is_refiled(void)
     CHECK(ais_rename_key(&a, "Москва", "москва") == -1, "refold: a rename to the same key is refused");
     ais_close(&a);
     scratch_rm(dir);
+}
+
+/* As query, reading synonyms as one. */
+static void search(ais *a, ais_mode mode, struct idvec *v, int nkeys, ...)
+{
+    char *keys[AIS_KEYS_MAX];
+    va_list ap;
+    int i;
+
+    va_start(ap, nkeys);
+    for (i = 0; i < nkeys; i++)
+        keys[i] = va_arg(ap, char *);
+    va_end(ap);
+    v->n = 0;
+    ais_search(a, keys, nkeys, mode, 0, 0, collect_id, v);
+}
+
+/* Tags made synonyms are one to a search; no record changes, and what deletes or
+ * removes a tag takes the exact one. */
+static void test_synonyms(void)
+{
+    const char *dir = "/tmp/ais_ut_syn";
+    char *pw[1] = { "pass" }, name[16], big[AIS_KEY_NAME_MAX + 2];
+    struct tlvec tl;
+    struct tagvec t;
+    struct idvec v;
+    struct keyvec k;
+    struct stat st;
+    ais a;
+    int i, rc;
+
+    printf("synonyms (syn.c):\n");
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_put(&a, "pass", "v1");
+    ais_put(&a, "password", "v2");
+    ais_put(&a, "pass password", "v3");
+    ais_put(&a, "pass bank", "v4");
+    ais_put(&a, "password bank", "v5");
+    ais_put(&a, "pwd", "v6");
+
+    search(&a, AIS_AND, &v, 1, "pass");
+    { long w[3] = {1, 3, 4}; CHECK(ids_eq(&v, w, 3), "synonym: none, the exact tag answers"); }
+    CHECK(stat("/tmp/ais_ut_syn/synonyms", &st) != 0, "synonym: and a search makes no file");
+
+    CHECK(ais_synonym_add(&a, "Password", "pass") == 0, "synonym: two tags");
+    for (i = 0; i < 2; i++) {
+        search(&a, AIS_AND, &v, 1, i ? "PASSWORD" : "pass");
+        { long w[5] = {1, 2, 3, 4, 5}; CHECK(ids_eq(&v, w, 5), "synonym: either finds both, each record once"); }
+    }
+    search(&a, AIS_AND, &v, 2, "bank", "pass");
+    { long w[2] = {4, 5}; CHECK(ids_eq(&v, w, 2), "synonym: with another tag"); }
+    search(&a, AIS_AND, &v, 2, "pass", "password");
+    CHECK(v.n == 5, "synonym: naming both is naming one");
+    search(&a, AIS_AND, &v, 2, "pass", "nothing");
+    CHECK(v.n == 0, "synonym: a tag nothing has still empties the search");
+    search(&a, AIS_OR, &v, 2, "pwd", "password");
+    CHECK(v.n == 6, "synonym: any of the tags");
+    v.n = 0;
+    ais_search(&a, pw, 1, AIS_AND, 2, 2, collect_id, &v);
+    { long w[2] = {3, 4}; CHECK(ids_eq(&v, w, 2), "synonym: a page of the joined set"); }
+    query(&a, AIS_AND, &v, 1, "pass");
+    { long w[3] = {1, 3, 4}; CHECK(ids_eq(&v, w, 3), "synonym: ais_get keeps to the exact tag"); }
+    t.n = 0;
+    ais_tags_prefix(&a, "pass", 6, collect_tag, &t);
+    CHECK(t.n == 2 && t.t[0].count == 3 && t.t[1].count == 3, "synonym: a tag's own count stays");
+
+    for (tl.n = 0, i = 0, rc = 0; rc == 0 && i < 9; i++) {
+        int n = tl.n;
+        rc = ais_timeline_key(&a, "pass", n ? tl.r[n - 1].id : 0, 2, "", "", collect_tl, &tl);
+        if (tl.n == n) break;
+    }
+    CHECK(rc == 0 && tl.n == 5 && tl.r[0].id == 5 && tl.r[4].id == 1,
+          "synonym: a tag's timeline too, page by page, newest first");
+
+    /* one group of three, each joined to the one before; the middle one leaves */
+    CHECK(ais_synonym_add(&a, "password", "pwd") == 0 && ais_synonym_add(&a, "pass", "pwd") == 0,
+          "synonym: a third, and what is joined already");
+    search(&a, AIS_AND, &v, 1, "pass");
+    CHECK(v.n == 6, "synonym: found through the one between");
+    k.n = 0;
+    CHECK(ais_synonyms(&a, collect_key, &k) == 0 && k.n == 1 &&
+          strcmp(k.keys[0], "pass password pwd") == 0, "synonym: a group is listed once");
+    CHECK(ais_synonym_del(&a, "PASSWORD") == 0, "synonym: the one between leaves");
+    search(&a, AIS_AND, &v, 1, "pwd");
+    { long w[4] = {1, 3, 4, 6}; CHECK(ids_eq(&v, w, 4), "synonym: the other two stay joined"); }
+    search(&a, AIS_AND, &v, 1, "password");
+    { long w[3] = {2, 3, 5}; CHECK(ids_eq(&v, w, 3), "synonym: and it answers as before"); }
+    CHECK(ais_synonym_del(&a, "password") == 1 && ais_synonym_del(&a, "nothing") == 1,
+          "synonym: a tag without one says so");
+
+    /* a rename gives the new name the old one's place */
+    CHECK(ais_rename_key(&a, "pwd", "код") == 1, "synonym: a tag of the group is renamed");
+    search(&a, AIS_AND, &v, 1, "pass");
+    CHECK(v.n == 4, "synonym: the others find its records under the new name");
+    search(&a, AIS_AND, &v, 1, "КОД");
+    CHECK(v.n == 4, "synonym: and it finds theirs, whatever the case");
+    k.n = 0;
+    CHECK(ais_synonyms(&a, collect_key, &k) == 0 && k.n == 1 && strcmp(k.keys[0], "pass код") == 0,
+          "synonym: the old name is no synonym any more");
+
+    memset(big, 'x', sizeof big - 1);
+    big[sizeof big - 1] = '\0';
+    CHECK(ais_synonym_add(&a, "Pass", "pass") == -3 && ais_synonym_add(&a, "pass", "a b") == -3 &&
+          ais_synonym_add(&a, "pass", "a|b") == -3 && ais_synonym_add(&a, "pass", "-x") == -3 &&
+          ais_synonym_add(&a, "", "pass") == -3 && ais_synonym_add(&a, "pass", "") == -3 &&
+          ais_synonym_add(&a, "pass", big) == -3,
+          "synonym: one tag, or no tag, is refused");
+
+    ais_synonym_add(&a, "pass", "password");
+    CHECK(ais_del(&a, 1) == 0 && ais_compact(&a) == 0, "synonym: compacted");
+    ais_close(&a);
+    ais_open(&a, dir);
+    search(&a, AIS_AND, &v, 1, "password");
+    { long w[5] = {2, 3, 4, 5, 6}; CHECK(ids_eq(&v, w, 5), "synonym: it holds after that"); }
+    /* the two that take a tag by name */
+    CHECK(ais_untag_key(&a, "password") == 3, "synonym: untag takes the exact tag");
+    query(&a, AIS_AND, &v, 1, "pass");
+    { long w[2] = {3, 4}; CHECK(ids_eq(&v, w, 2), "synonym: its synonym keeps its records"); }
+    ais_update(&a, 2, "password");
+    CHECK(ais_del_key(&a, "pass") == 2, "synonym: del-under takes the exact tag");
+    search(&a, AIS_AND, &v, 1, "pass");
+    { long w[2] = {2, 6}; CHECK(ids_eq(&v, w, 2), "synonym: a record under the synonym stays"); }
+
+    for (i = 0, rc = 0; i < AIS_SYN_MAX && rc == 0; i++) {
+        snprintf(name, sizeof name, "s%d", i);
+        rc = ais_synonym_add(&a, "s", name);
+    }
+    CHECK(i == AIS_SYN_MAX && rc == -2, "synonym: a full group takes no more");
+    search(&a, AIS_AND, &v, 1, "s0");
+    CHECK(v.n == 0, "synonym: a group without a record finds nothing");
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* What B knows reaches A, as an export read on the other device. */
+static void syn_tell(ais *b, ais *a)
+{
+    FILE *fp = tmpfile();
+
+    feed_export(b, fp);
+    rewind(fp);
+    feed_import_from(a, fp);
+    fclose(fp);
+}
+
+/* The groups of A as one string: "a b;c d". */
+static const char *syn_list(ais *a)
+{
+    static char out[4096];
+    struct keyvec k;
+    int i;
+
+    k.n = 0;
+    out[0] = '\0';
+    if (ais_synonyms(a, collect_key, &k) != 0)
+        return "error";
+    for (i = 0; i < k.n; i++)
+        snprintf(out + strlen(out), sizeof out - strlen(out), "%s%s", i ? ";" : "", k.keys[i]);
+    return out;
+}
+
+/* Two devices agree in whatever order the statements come, and a damaged or
+ * foreign line costs itself. */
+static void test_synonyms_merge(void)
+{
+    static const struct { const char *ts, *x, *y; } say[] = {
+        { "2026-01-01T00:00:00Z", "a", "b" }, { "2026-01-02T00:00:00Z", "b", "" },
+        { "2026-01-03T00:00:00Z", "a", "c" }, { "2026-01-03T00:00:00Z", "c", "" },
+        { "2026-01-04T00:00:00Z", "c", "b" }, { "2026-01-02T12:00:00Z", "b", "c" },
+        { "2099-01-01T00:00:00Z", "d", "e" },
+    };
+    const char *dir = "/tmp/ais_ut_syn2", *dirb = "/tmp/ais_ut_syn3", *want =
+        "2026-01-01T00:00:00Z|a|b\n2026-01-03T00:00:00Z|a|c\n2026-01-02T00:00:00Z|b|\n"
+        "2026-01-04T00:00:00Z|b|c\n2026-01-03T00:00:00Z|c|\n2099-01-01T00:00:00Z|d|e\n";
+    int n = (int)(sizeof say / sizeof say[0]), i, round;
+    char name[16], out[1024];
+    size_t len;
+    struct idvec v;
+    FILE *fp;
+    ais a, b;
+
+    for (round = 0; round < 2; round++) {
+        scratch_rm(dir);
+        ais_open(&a, dir);
+        for (i = 0; i < n; i++) {
+            int j = round ? n - 1 - i : i;
+            syn_put(&a, say[j].ts, say[j].x, say[j].y);
+        }
+        CHECK(file_has(dir, "synonyms", want) && strcmp(syn_list(&a), "b c;d e") == 0,
+              "synonym merge: a pair older than a leaving is over, one later holds, in either order");
+        CHECK(syn_put(&a, say[4].ts, "b", "c") == 0 && syn_put(&a, "yesterday", "b", "c") == -1,
+              "synonym merge: heard again it changes nothing, and a time is a time");
+        ais_close(&a);
+    }
+
+    /* the stream another device reads, one on its way and one hand-written */
+    ais_open(&a, dir);
+    fp = tmpfile();
+    feed_export(&a, fp);
+    rewind(fp);
+    len = fread(out, 1, sizeof out - 1, fp);
+    out[len] = '\0';
+    CHECK(strncmp(out, "Y|2026-01-01T00:00:00Z|a|b\n", 27) == 0 &&
+          strstr(out, "\nY|2026-01-02T00:00:00Z|b|\n") != NULL && len == strlen(want) + 12,
+          "synonym merge: every statement is in the export");
+    fputs("Y|2026-01-06T00:00:00Z|Рим|rome\nY|2026-01-06T00:00:00Z|x|y|later\n"
+          "Y|2026-01-06T00:00:00Z|x y|z\nY|2026-01-06T00:00:00Z|x\n", fp);
+    rewind(fp);
+    scratch_rm(dirb);
+    ais_open(&b, dirb);
+    syn_put(&b, "2026-01-09T00:00:00Z", "a", "b");             /* later here: stands */
+    feed_import_from(&b, fp);
+    fclose(fp);
+    CHECK(strcmp(syn_list(&b), "a b c;d e;rome рим") == 0 && !file_has(dirb, "store", "|"),
+          "synonym merge: read back, the later statement holds and a bad line is no record");
+    CHECK(ais_synonym_del(&a, "e") == 0 && strcmp(syn_list(&a), "b c") == 0 &&
+          ais_synonym_add(&a, "d", "e") == 0 && strcmp(syn_list(&a), "b c;d e") == 0,
+          "synonym merge: a change here holds against a clock ahead of ours");
+    ais_close(&a);
+    ais_close(&b);
+
+    /* one tag out on each device: both are out */
+    scratch_rm(dir); scratch_rm(dirb);
+    ais_open(&a, dir); ais_open(&b, dirb);
+    for (i = 0; i < 2; i++)
+        syn_put(&a, "2026-01-01T00:00:00Z", "a", i ? "b" : "c");
+    syn_tell(&a, &b);
+    CHECK(strcmp(syn_list(&b), "a b c") == 0, "synonym merge: a group arrives");
+    ais_synonym_del(&a, "a");
+    syn_put(&b, "2026-02-01T00:00:00Z", "b", "");        /* the earlier of the two */
+    CHECK(strcmp(syn_list(&a), "b c") == 0, "synonym merge: the rest of it stays here");
+    CHECK(strcmp(syn_list(&b), "a c") == 0, "synonym merge: and there");
+    syn_tell(&a, &b); syn_tell(&b, &a);
+    CHECK(syn_list(&a)[0] == '\0' && syn_list(&b)[0] == '\0',
+          "synonym merge: a tag taken out on each device is out on both");
+
+    /* said again after a removal elsewhere, it is the later word */
+    syn_put(&a, "2098-01-01T00:00:00Z", "m", "n");
+    syn_tell(&a, &b);
+    syn_put(&b, "2098-01-02T00:00:00Z", "n", "");
+    syn_put(&a, "2098-01-03T00:00:00Z", "m", "n");
+    syn_tell(&a, &b); syn_tell(&b, &a);
+    CHECK(strcmp(syn_list(&a), "m n") == 0 && strcmp(syn_list(&b), "m n") == 0,
+          "synonym merge: the pair said again holds against an older removal");
+    ais_close(&a); ais_close(&b);
+
+    /* two groups that a sync joins past the limit: all of it is read, and it can shrink */
+    scratch_rm(dir); scratch_rm(dirb);
+    ais_open(&a, dir); ais_open(&b, dirb);
+    for (i = 0; i < 26; i++) {
+        snprintf(name, sizeof name, "a%d", i);
+        ais_synonym_add(&a, "hub", name);
+        snprintf(name, sizeof name, "b%d", i);
+        ais_synonym_add(&b, "hub", name);
+        ais_put(&b, name, name);
+    }
+    syn_tell(&a, &b);
+    search(&b, AIS_AND, &v, 1, "b25");
+    CHECK(v.n == 26, "synonym merge: a search reads a group past the limit whole");
+    CHECK(strchr(syn_list(&b), ';') == NULL, "synonym merge: and it is listed once");
+    CHECK(ais_synonym_add(&b, "hub", "one-more") == -2, "synonym merge: it takes no more");
+    CHECK(ais_synonym_del(&b, "hub") == 0 && ais_synonym_del(&b, "hub") == 1,
+          "synonym merge: the tag in its middle leaves at once");
+    search(&b, AIS_AND, &v, 1, "a3");
+    CHECK(v.n == 26 && strchr(syn_list(&b), ';') == NULL, "synonym merge: the others stay one");
+    ais_close(&a); ais_close(&b);
+
+    /* a full group keeps its size when a tag of it is renamed */
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_put(&a, "t0", "note");
+    for (i = 1; i < AIS_SYN_MAX; i++) {
+        snprintf(name, sizeof name, "t%d", i);
+        ais_synonym_add(&a, "t0", name);
+    }
+    CHECK(ais_rename_key(&a, "t0", "fresh") == 1, "synonym: a tag of a full group is renamed");
+    search(&a, AIS_AND, &v, 1, "t2");
+    CHECK(v.n == 1 && strstr(syn_list(&a), "fresh ") != NULL && strstr(syn_list(&a), "t0") == NULL,
+          "synonym: the new name has its place");
+
+    old_file(dir, "synonyms",
+             "2026-01-01T00:00:00Z|Kot|Кот\n"          /* by hand, capitals */
+             "a note to myself\n2026-01-01T00:00:00Z|x|x\n2026-01-01T00:00:00Z|x|y|maybe\n"
+             "2026-01-01T00:00:00Z|p|q\n2026-06-01T00:00:00Z|p|q\n2026-03-01T00:00:00Z|q|\n"
+             "2026-01-01T00:00:00Z|q|rest", "w");
+    CHECK(strcmp(syn_list(&a), "kot кот;p q") == 0,
+          "synonym: a line that is none, or was cut short, costs itself; of two the later holds");
+    CHECK(ais_synonym_add(&a, "p", "r") == 0 && file_has(dir, "synonyms", "a note to myself\n"),
+          "synonym: and an add keeps what it cannot read");
+    ais_close(&a);
+    scratch_rm(dir); scratch_rm(dirb);
+}
+
+/* Random adds and removals against a table that says which group each tag is in;
+ * then on two devices, which must agree whenever both have told the other. */
+static void test_synonyms_random(void)
+{
+    const char *dir[2] = { "/tmp/ais_ut_syn2", "/tmp/ais_ut_syn3" };
+    int g[8], i, j, k, step, bad = 0;
+    unsigned r = 12345;
+    char want[256], line[64], *x;
+    ais d[2];
+
+    for (i = 0; i < 2; i++) {
+        scratch_rm(dir[i]);
+        ais_open(&d[i], dir[i]);
+    }
+    for (i = 0; i < 8; i++)
+        g[i] = i;
+    for (step = 0; step < 200 && !bad; step++) {
+        char p[2] = "a", q[2] = "a";
+        r = r * 1103515245u + 12345u;
+        i = (int)(r >> 16) % 8;
+        j = (int)(r >> 20) % 8;
+        p[0] = (char)('a' + i);
+        q[0] = (char)('a' + j);
+        if ((r >> 24) % 3 != 0) {
+            int from = g[i], to = g[j];
+            if (i != j && ais_synonym_add(&d[0], p, q) != 0) bad = 1;
+            for (k = 0; k < 8; k++)
+                if (g[k] == from) g[k] = to;
+        } else {
+            if (ais_synonym_del(&d[0], p) < 0) bad = 1;
+            g[i] = 1000 + step;
+        }
+        want[0] = '\0';
+        for (i = 0; i < 8; i++) {
+            for (x = line, j = 0, k = 0; j < 8; j++)
+                if (g[j] == g[i]) {
+                    if (j < i) break;
+                    x += sprintf(x, "%s%c", k++ ? " " : "", 'a' + j);
+                }
+            if (j == 8 && k > 1)
+                snprintf(want + strlen(want), sizeof want - strlen(want), "%s%s", want[0] ? ";" : "", line);
+        }
+        if (strcmp(syn_list(&d[0]), want) != 0) {
+            printf("  step %d: want %s, got %s\n", step, want, syn_list(&d[0]));
+            bad = 1;
+        }
+    }
+    CHECK(!bad, "synonym: random adds and removals make the groups they should");
+    for (step = 0; step < 150 && !bad; step++) {
+        char p[2] = "a", q[2] = "a";
+        r = r * 1103515245u + 12345u;
+        k = (int)(r >> 28) & 1;
+        p[0] = (char)('a' + (r >> 16) % 8);
+        q[0] = (char)('a' + (r >> 20) % 8);
+        if ((r >> 24) % 3 != 0) ais_synonym_add(&d[k], p, q);
+        else ais_synonym_del(&d[k], p);
+        if (step % 10 == 9) {
+            char one[256];
+            syn_tell(&d[0], &d[1]); syn_tell(&d[1], &d[0]);
+            snprintf(one, sizeof one, "%s", syn_list(&d[0]));
+            if (strcmp(one, syn_list(&d[1])) != 0) bad = 1;
+        }
+    }
+    CHECK(!bad, "synonym merge: after random changes on two devices they agree");
+    for (i = 0; i < 2; i++) {
+        ais_close(&d[i]);
+        scratch_rm(dir[i]);
+    }
 }
 
 /* A change of a tag's capitals only, as the three front ends send it, on an index
@@ -10130,6 +10493,9 @@ int main(void)
     test_an_older_release_syncs_spellings();
     test_two_spellings_are_listed_once();
     test_a_failed_write_is_noticed();
+    test_synonyms();
+    test_synonyms_merge();
+    test_synonyms_random();
     test_a_respelled_tag_stays();
     test_find();
     printf("record:\n");

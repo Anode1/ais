@@ -108,12 +108,25 @@ ok "mixed mesh: the new device's record reached the old one" "added after the up
 ok "mixed mesh: the old device's document reached the new one" "old device document" \
    "$("$NEW" -f "$A" onlyhere 2>/dev/null)"
 
+# synonyms: the old device keeps answering for the exact tag, loses nothing by
+# reading past them, and has them once it updates
+"$NEW" -f "$A" --synonym oldside fresh >/dev/null 2>&1
 n1=$("$NEW" -f "$A" --dump 2>/dev/null | grep -c .)
 for r in 1 2 3; do
     "$OLD" -f "$B" -y --sync-folder "$F" >/dev/null 2>&1
     "$NEW" -f "$A" -y --sync-folder "$F" >/dev/null 2>&1
 done
 okeq "mixed mesh: further rounds add nothing" "$n1" "$("$NEW" -f "$A" --dump 2>/dev/null | grep -c .)"
+okeq "synonyms: nor on the old device" "$("$NEW" -f "$A" --dump 2>/dev/null | sort | cksum)" \
+     "$("$OLD" -f "$B" --dump 2>/dev/null | sort | cksum)"
+okeq "synonyms: a search on the new device joins the two" "2" "$("$NEW" -f "$A" fresh 2>/dev/null | grep -c .)"
+cp -r "$B" "$W/b2"
+okeq "synonyms: they are still there after the old device's rounds" "fresh oldside" "$("$NEW" -f "$A" --synonym)"
+"$NEW" -f "$W/b2" -y --sync-folder "$F" >/dev/null 2>&1
+okeq "synonyms: the old device has them after its update" "fresh oldside" "$("$NEW" -f "$W/b2" --synonym 2>&1)"
+"$OLD" -f "$A" -v "the old build saves beside them" fresh >/dev/null 2>&1
+"$OLD" -f "$A" --compact -y >/dev/null 2>&1
+okeq "synonyms: the old build used here leaves the file alone" "fresh oldside" "$("$NEW" -f "$A" --synonym)"
 
 # --- the one case that does NOT settle until everyone updates ------------------
 #     Two documents minted by OLD binaries in the same second share a name. The

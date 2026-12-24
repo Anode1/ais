@@ -18,6 +18,7 @@
 #include "doc.h"
 #include "feed.h"
 #include "key.h"         /* key_encode: a tag sync matches its key as the index files it */
+#include "syn.h"
 #include "win.h"        /* mkdir() shim on native Windows */
 #include "log.h"
 #include "secret.h"
@@ -731,6 +732,14 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
             }
         }
 
+        if (line[0] == 'Y' && line[1] == '|') {        /* Y|ts|tag|tag, Y|ts|tag| (synonyms) */
+            int r = syn_merge(a, line + 2);
+            if (r == -1)
+                fprintf(stderr, "import: could not store the synonyms: %.60s\n", line);
+            if (r != -2)                               /* no form we read: reported below */
+                continue;
+        }
+
         if (line[0] == 'B' && line[1] == '|') {        /* B|blobs/<name>|<size> + raw bytes */
             /* Write the document body back before the record that points at it.
              * The header is followed by exactly <size> raw bytes, which are NOT
@@ -914,7 +923,7 @@ void feed_import(ais *a) { feed_import_from(a, stdin); }
 
 /* The merge/export stream: B| bodies, E| edits, A|ts|keys|value (with M| and C|)
  * for every live record, then D|ts|hash for every content-addressed tombstone, K|
- * detaches and T| attaches. Adds precede deletes so a delete in the same stream
+ * detaches, T| attaches and Y| synonyms. Adds precede deletes so a delete in the same stream
  * applies after its add. */
 struct exp_ctx { ais *a; FILE *out; int hasktomb; int hassts; };
 /* Effective keys: drop any locally-detached (ktomb'd) key, so the export never carries
@@ -1194,6 +1203,8 @@ int feed_export_capped(ais *a, FILE *out, size_t blob_cap)
      * side before a key can be attached to it. Only keys put on an already
      * existing record are in katt, so a never-re-tagged index emits none. */
     katt_each(a, exp_kborn, &E);
+    if (syn_export(a, out, "Y|") != 0)
+        fprintf(stderr, "export: could not read the synonyms, left out\n");
     return 0;
 }
 
@@ -1417,7 +1428,7 @@ int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
         if (rl < 0)
             continue;                         /* over-long: refused whole */
         chomp(line);
-        /* A| and M| only. D| K| E| C| T|, a plain line and any verb not known
+        /* A| and M| only. D| K| E| C| T| Y|, a plain line and any verb not known
          * here are dropped: each of them can delete, detach, rewrite or re-key
          * a record the tag does not cover. */
         isadd = (line[0] == 'A');

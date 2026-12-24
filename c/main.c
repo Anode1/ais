@@ -7,12 +7,12 @@
  *   -k KEY        an explicit key (the same as a bare KEY)
  *   -i            interactive: ask keys per piped line
  *   --CMD         a command: find add update set del del-under (del-key, its
- *                 old name) untag dedupe-docs dump keys tags timeline due stats
- *                 compact init import import-interactively import-bookmarks
- *                 import-keep export sync sync-folder where serve mcp project
- *                 default switch indexes forget doc. Operands are the bare
- *                 args; values come through -v. The list is longopts[] below;
- *                 keep them in step.
+ *                 old name) untag synonym del-synonym dedupe-docs dump keys
+ *                 tags timeline due stats compact init import
+ *                 import-interactively import-bookmarks import-keep export
+ *                 sync sync-folder where serve mcp project default switch
+ *                 indexes forget doc. Operands are the bare args; values come
+ *                 through -v. The list is longopts[] below; keep them in step.
  * No bare word is ever a command, so a tag named "doc" or "find" recalls fine.
  *
  * INDEX location precedence: -f DIR > nearest .ais/ > the current named index
@@ -45,6 +45,7 @@
 #include "serve.h"
 #include "sync.h"
 #include "secret.h"
+#include "key.h"          /* key_encode: --synonym prints one tag's group */
 #include "due.h"          /* due_key_check: warn once about a key that never comes due */
 
 /* Stamped from the git tag at build time (-DAIS_VERSION, c/Makefile, the single
@@ -118,6 +119,26 @@ static int shred_value_cb(long id, const char *value, void *vp)
 {
     (void)id;
     ais_doc_discard((const char *)vp, value);
+    return 0;
+}
+
+/* --synonym KEY: print the group KEY is in. GROUP has a space between its tags. */
+struct syn_want { char enc[AIS_KEY_MAX]; int found; };
+static int syn_print(const char *group, void *vp)
+{
+    struct syn_want *w = vp;
+    const char *p = group;
+    size_t n = strlen(w->enc);
+
+    if (n > 0) {
+        while (p != NULL && !(strncmp(p, w->enc, n) == 0 && (p[n] == ' ' || p[n] == '\0')))
+            if ((p = strchr(p, ' ')) != NULL)
+                p++;
+        if (p == NULL)
+            return 0;
+    }
+    w->found = 1;
+    puts(group);
     return 0;
 }
 
@@ -439,7 +460,7 @@ static long do_get(ais *a, char *const keys[], int nkeys, ais_mode mode,
     g.printed_any = 0;
     g.reveal = secret_reveal_context();    /* only an interactive recall reveals secrets */
     g.reveal_failed = 0;
-    if (ais_get(a, keys, nkeys, mode, on_id, &g) < 0)
+    if (ais_search(a, keys, nkeys, mode, 0, 0, on_id, &g) < 0)
         die("get failed");
     if (reveal_failed != NULL)
         *reveal_failed = g.reveal_failed;
@@ -554,7 +575,8 @@ enum { OPT_HELP = 1000, OPT_VERSION, OPT_TOKEN, OPT_JUST, OPT_PURGE,
        CMD_COMPACT, CMD_INIT, CMD_IMPORT, CMD_IMPORTI, CMD_WHERE, CMD_SERVE, CMD_PROJECT,
        CMD_DOC, CMD_TIMELINE, CMD_TAGS, CMD_DEFAULT, CMD_UPDATE, CMD_SET, CMD_UNTAG,
        CMD_SWITCH, CMD_INDEXES, CMD_FORGET, CMD_EXPORT, CMD_SYNC, CMD_SYNCFOLDER,
-       CMD_DEDUPE, CMD_IMPORTBM, CMD_IMPORTKEEP, CMD_MCP, CMD_DUE };
+       CMD_DEDUPE, CMD_IMPORTBM, CMD_IMPORTKEEP, CMD_MCP, CMD_DUE, CMD_SYNONYM,
+       CMD_DELSYNONYM };
 static const struct option longopts[] = {
     { "index",       required_argument, NULL, 'f' },
     { "or",          no_argument,       NULL, 'o' },
@@ -580,6 +602,8 @@ static const struct option longopts[] = {
     { "del-under",   no_argument,       NULL, CMD_DELKEY },
     { "dedupe-docs", no_argument,       NULL, CMD_DEDUPE },
     { "untag",       no_argument,       NULL, CMD_UNTAG },
+    { "synonym",     no_argument,       NULL, CMD_SYNONYM },
+    { "del-synonym", no_argument,       NULL, CMD_DELSYNONYM },
     { "dump",        no_argument,       NULL, CMD_DUMP },
     { "keys",        no_argument,       NULL, CMD_KEYS },
     { "tags",        no_argument,       NULL, CMD_TAGS },
@@ -680,7 +704,7 @@ int main(int argc, char **argv)
         case CMD_DEFAULT: case CMD_UPDATE: case CMD_SET: case CMD_UNTAG:
         case CMD_SWITCH: case CMD_INDEXES: case CMD_FORGET: case CMD_SYNC:
         case CMD_SYNCFOLDER: case CMD_DEDUPE: case CMD_IMPORTBM: case CMD_IMPORTKEEP:
-        case CMD_MCP: case CMD_DUE:
+        case CMD_MCP: case CMD_DUE: case CMD_SYNONYM: case CMD_DELSYNONYM:
             if (cmd != 0) die("only one command at a time");
             cmd = c;
             break;
@@ -1067,6 +1091,43 @@ int main(int argc, char **argv)
                 if (done < 0) die("untag failed");
                 printf("untagged %ld\n", done);
             } else { fprintf(stderr, "aborted\n"); ais_close(&a); return 1; }
+            break;
+        }
+        case CMD_SYNONYM: {
+            /* KEY OTHER...: each OTHER becomes a synonym of KEY. KEY: its group. None:
+             * all of them. */
+            const char *key = (optind < argc) ? argv[optind] : NULL;
+            struct syn_want w = { "", 0 };
+            char enc[AIS_KEY_MAX];
+            int i, r;
+            if (key != NULL && key_encode(key, w.enc, sizeof w.enc) != 0)
+                die("--synonym: '%s' is no tag", key);
+            for (i = optind + 1; i < argc; i++)      /* all of them good before the first is added */
+                if (!key_is_one(key) || !key_is_one(argv[i]) ||
+                    key_encode(argv[i], enc, sizeof enc) != 0 || strcmp(enc, w.enc) == 0)
+                    die("--synonym: '%s' and '%s' are not two tags (no blank, comma or '|', "
+                        "no leading '-')", key, argv[i]);
+            for (i = optind + 1; i < argc; i++) {
+                r = ais_synonym_add(&a, key, argv[i]);
+                if (r == -2)
+                    die("--synonym: stopped at '%s': with '%s' that is too many synonyms",
+                        argv[i], key);
+                if (r != 0)
+                    die("--synonym: cannot write the synonyms");
+            }
+            if (ais_synonyms(&a, syn_print, &w) < 0) die("cannot read the synonyms");
+            if (key != NULL && !w.found) {
+                fprintf(stderr, "'%s' has no synonym\n", key);
+                rc = 1;
+            }
+            break;
+        }
+        case CMD_DELSYNONYM: {
+            const char *key = (optind < argc) ? argv[optind] : NULL;
+            if (key == NULL) die("--del-synonym needs a KEY");
+            rc = ais_synonym_del(&a, key);
+            if (rc < 0) die("--del-synonym: cannot write the synonyms");
+            if (rc == 1) fprintf(stderr, "'%s' has no synonym\n", key);
             break;
         }
         case CMD_DELKEY: {

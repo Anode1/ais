@@ -127,8 +127,10 @@ settle() { ring; lan "$P1" "$P2"; ring; ring; }
 #   * a document value is replaced by a checksum of the BODY, because the blob
 #     FILE NAME is minted locally and legitimately differs between devices
 #   * the key set is sorted, since attach order is a local accident
+# and the synonyms.
 norm() {
     d=$1
+    { "$AIS" -f "$d" --synonym 2>/dev/null | sed 's/^/synonyms: /'
     "$AIS" -f "$d" --dump 2>/dev/null | while IFS= read -r line; do
         case $line in
             '-v '*)   keys=''      ; val=${line#-v } ;;
@@ -141,7 +143,7 @@ norm() {
         esac
         # deliberately unquoted: split the key field into words to sort them
         printf '%s| %s\n' "$(printf '%s\n' $keys | LC_ALL=C sort | tr '\n' ' ')" "$val"
-    done | LC_ALL=C sort
+    done; } | LC_ALL=C sort
 }
 
 # same LABEL DIR... -- every named device must hold the identical live state
@@ -209,8 +211,11 @@ lan "$PA" "$P1" || {
 "$AIS" -f "$P1" -v 'http://p1/link-two'  beta   >/dev/null
 "$AIS" -f "$P1" -v 'multi/first' -v 'multi/second' links >/dev/null
 
+"$AIS" -f "$P1" --synonym gamma delta    >/dev/null
+
 lan "$P1" "$PB"
 "$AIS" -f "$PB" -v 'http://b/link-three' gamma  >/dev/null
+"$AIS" -f "$PB" --synonym delta beta     >/dev/null
 sleep 1                                    # a distinct second: a distinct blob name
 printf 'phoneB journal\n' | "$AIS" -f "$PB" --doc journal >/dev/null
 
@@ -246,6 +251,8 @@ okeq      "lap1: and its UTF-8 keys still recall it (on pc2)" \
           "значение" "$("$AIS" -f "$P2" ключ 日本語 2>/dev/null | cut -d'|' -f2-)"
 everywhere "lap1: a multi-link record's first value"      'multi/first'   "$PA" "$P1" "$PB" "$P2"
 everywhere "lap1: and its second value"                   'multi/second'  "$PA" "$P1" "$PB" "$P2"
+okeq      "lap1: synonyms made on pc1 and phoneB are one group on phoneA" \
+          "beta delta gamma" "$("$AIS" -f "$PA" --synonym)"
 okeq      "lap1: the two links are ONE record on phoneB"  "1" \
           "$("$AIS" -f "$PB" links 2>/dev/null | cut -d'|' -f1 | sort -u | grep -c .)"
 okeq      "lap1: both journal documents travelled" "2" \
@@ -269,6 +276,8 @@ DEAD='http://p1/link-two'
 NOTEID=$(id_of "$P1" 'a note with spaces')
 "$AIS" -f "$P1" --update "$NOTEID" -- -alpha >/dev/null 2>&1   # detach one tag
 "$AIS" -f "$P2" --untag delta -y >/dev/null 2>&1               # drop a tag everywhere
+
+"$AIS" -f "$P2" --del-synonym beta
 
 lan "$PA" "$P1"; lan "$P1" "$P2"; lan "$P2" "$PA"
 lan "$PA" "$P1"; lan "$P1" "$P2"
@@ -303,6 +312,8 @@ nowhere   "lap3: the stale peer did not resurrect the deleted record" "$DEAD" "$
 everywhere "lap3: the third link phoneB added reached everyone" 'multi/third' "$PA" "$P1" "$PB" "$P2"
 okeq      "lap3: as a link on the SAME record, not a new one (pc2)" "1" \
           "$("$AIS" -f "$P2" links 2>/dev/null | cut -d'|' -f1 | sort -u | grep -c .)"
+okeq      "lap3: a synonym removed meanwhile is gone from phoneB" \
+          "delta gamma" "$("$AIS" -f "$PB" --synonym)"
 okeq      "lap3: the tag phoneB attached recalls on pc2" \
           "http://a/link-one" "$("$AIS" -f "$P2" starred 2>/dev/null | cut -d'|' -f2-)"
 okeq      "lap3: 'alpha' does not recall the detached note on phoneB" "" \

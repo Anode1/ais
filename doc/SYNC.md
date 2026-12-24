@@ -30,6 +30,7 @@ encrypted relay when the devices are apart. Open source, on Android, Linux, Wind
     ktomb       real data: which tags were taken off, so a removal propagates
     edits       real data: in-place value edits, so an edit reaches every device
                 and an old copy of the value cannot bring the old text back
+    synonyms    real data: which tags a search reads as one
     blobs/      real data: documents saved by `doc`
     version     on-disk format version (see below)
     next_id     rebuildable from store
@@ -182,6 +183,7 @@ and does not do:
   other person saved that item after you did so.
 - **Removals do not cross.** Crossing an item off here does not remove it
   there: a list kept level this way only grows.
+- **A synonym does not come along.** The items under exactly the tag you typed cross.
 - **Only that tag crosses.** An item arrives under the one tag; its other tags
   stay on the device they were on.
 - **Locked items stay.** A password or other locked note is not sent.

@@ -499,8 +499,8 @@ char *ais_embed_recall_page(void *handle, const char *keys, int or_mode,
      * AFTER/COUNT page it: emit the COUNT records with id > AFTER (0/0 = the
      * whole set); the host passes the page's largest id back as AFTER. */
     if (nkeys > 0)
-        ais_get_page(a, kv, nkeys, or_mode ? AIS_OR : AIS_AND,
-                     after, count, on_id, &c);
+        ais_search(a, kv, nkeys, or_mode ? AIS_OR : AIS_AND,
+                   after, count, on_id, &c);
 
     return buf_finish(&b, c.oom);
 }
@@ -655,6 +655,37 @@ char *ais_embed_tags_prefix(void *handle, const char *prefix, int count)
         return NULL;
     ais_tags_prefix((ais *)handle, prefix, count, tag_emit, &c);   /* -1: nothing starts so, "" */
     return buf_finish(&b, c.oom);
+}
+
+/* ---- synonyms ------------------------------------------------------------ */
+static int syn_emit(const char *group, void *vp)
+{
+    struct emit_ctx *c = vp;
+
+    if (buf_add(c->b, group, strlen(group)) < 0 || buf_add(c->b, "\n", 1) < 0)
+        c->oom = 1;
+    return c->oom ? -1 : 0;
+}
+
+char *ais_embed_synonyms(void *handle)
+{
+    struct buf b = { NULL, 0, 0 };
+    struct emit_ctx c = { &b, 0 };
+
+    if (handle == NULL)
+        return NULL;
+    ais_synonyms((ais *)handle, syn_emit, &c);
+    return buf_finish(&b, c.oom);
+}
+
+int ais_embed_synonym_add(void *handle, const char *tag, const char *other)
+{
+    return (handle == NULL) ? -1 : ais_synonym_add((ais *)handle, tag, other);
+}
+
+int ais_embed_synonym_del(void *handle, const char *tag)
+{
+    return (handle == NULL) ? -1 : ais_synonym_del((ais *)handle, tag);
 }
 
 /* ---- keys: a record's CURRENT (visible) keys, by id ---------------------- */

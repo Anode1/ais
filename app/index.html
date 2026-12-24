@@ -17,7 +17,7 @@
 #syncsheet[hidden] { display: none; }   /* the `hidden` attr must win over display:flex */
 @media (min-width: 600px) { #syncsheet { align-items: center; } }
 #syncsheet .card { max-height: 88vh; overflow-y: auto; }
-#syncsheet .card:focus { outline: none; }   /* a container, not a control */
+#syncsheet .card:focus, #ssheet .card:focus { outline: none; }   /* a container, not a control */
 /* the wide accent button of the embedded page, for the actions that stand alone
    outside an .actions row (folder Sync, and the empty-folder override) */
 .getbtn { border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600;
@@ -30,18 +30,18 @@
   border-radius: 10px; padding: .6rem; }
 .fldrow { display: flex; gap: .5rem; align-items: center; }
 .fldrow input { flex: 1; margin-bottom: 0; }
-/* the results' menu beside the count, and the two sheets it and the Tags row
-   menu open: Delete all these items, Rename tag */
+/* the results' menu beside the count, and the three sheets it and the Tags row
+   menu open: Delete all these items, Rename tag, Synonyms */
 #grpw { position: relative; display: inline-flex; }
 #grpw[hidden] { display: none; }
 #grpbtn { margin: -8px -12px -8px -8px; color: var(--muted); }
-#gsheet, #rsheet { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .35);
+#gsheet, #rsheet, #ssheet { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .35);
   display: flex; align-items: flex-end; justify-content: center; }
-#gsheet[hidden], #rsheet[hidden] { display: none; }
-@media (min-width: 600px) { #gsheet, #rsheet { align-items: center; } }
-#gsheet .card, #rsheet .card { max-height: 85vh; overflow-y: auto; overflow-wrap: anywhere; }   /* a long tag wraps */
+#gsheet[hidden], #rsheet[hidden], #ssheet[hidden] { display: none; }
+@media (min-width: 600px) { #gsheet, #rsheet, #ssheet { align-items: center; } }
+#gsheet .card, #rsheet .card, #ssheet .card { max-height: 85vh; overflow-y: auto; overflow-wrap: anywhere; }   /* a long tag wraps */
 #gsheet p { margin: .2rem 0 .6rem; }
-#rsheet input { font-size: 16px; }       /* under 16px, iOS zooms on focus */
+#rsheet input, #ssheet input { font-size: 16px; }       /* under 16px, iOS zooms on focus */
 </style>
 
 <!-- frosted header: title + count, then a rounded search row (recall-first) -->
@@ -206,6 +206,23 @@
   </div>
 </div>
 
+<!-- Synonyms: the tags a search reads as one with this tag; each change is saved at once -->
+<div id="ssheet" hidden role="dialog" aria-modal="true" aria-labelledby="sstitle">
+  <div class="card" tabindex="-1">
+    <h2 id="sstitle"></h2>
+    <p>Tags that mean the same: a search for one finds the items of all. The items keep their own tags.</p>
+    <div id="sschips" class="chips"></div>
+    <label for="ssname" class="muted" style="font-size:.85rem">Another tag</label>
+    <input id="ssname" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <p id="sshelp" class="hint" aria-live="polite" hidden></p>
+    <div id="sssuggest" class="chips"></div>  <!-- tag-autocomplete chips for #ssname -->
+    <div class="actions">
+      <button id="ssclose" class="ghost">Close</button>
+      <button id="ssadd" class="primary" disabled>Add</button>
+    </div>
+  </div>
+</div>
+
 <!-- Sync sheet: the same three ways to move records that the embedded page
      offers, in the same order. A nearby device (one hosts and waits, the other
      joins), a file to carry by hand, or a shared folder that syncs itself.
@@ -349,7 +366,7 @@ function scopeLine() {
     l.onclick = function () { rcAll = true; recall(); };
     s.appendChild(l);
   }
-  s.querySelector('b').textContent = rcProj;
+  s.querySelector('b').textContent = rcProj + synAlso([rcProj]);
   return s;
 }
 // once a range is set the Date chip names it: "12–20 Aug", "From 3 Sep"
@@ -384,9 +401,11 @@ function closePops() {
 }
 function popToggle(btn, box) {
   var was = box.hidden; closePops(); if (!was) return;
-  var up = btn.getBoundingClientRect().bottom > window.innerHeight - 200;
+  box.hidden = false;
+  var r = btn.getBoundingClientRect(), h = box.offsetHeight;
+  var up = r.bottom + h > window.innerHeight && r.top > h;
   box.style.top = up ? 'auto' : ''; box.style.bottom = up ? '100%' : '';
-  box.hidden = false; btn.setAttribute('aria-expanded', 'true');
+  btn.setAttribute('aria-expanded', 'true');
 }
 
 // fillVal: append V to NODE, turning every embedded http(s) URL into a real link
@@ -845,13 +864,14 @@ async function recall() {
   rcQ = q; rcOr = oo;                   // the search on screen, for Delete all these items
   // inside a project the AND query carries the project; an OR query keeps the
   // typed tags ORed and drops the rows not filed under it (meta names the tags)
-  var u = '/api/get?keys=' + encodeURIComponent(rcProj && !oo ? rcProj + ' ' + q : q) + oo + (rcProj && oo ? '&meta=1' : '');
+  var u = '/api/get?syn=1&keys=' + encodeURIComponent(rcProj && !oo ? rcProj + ' ' + q : q) + oo + (rcProj && oo ? '&meta=1' : '');
   var t = await (await fetch(u)).text();
+  if (rcProj) await synLoad();
   if (g != gen) return;                 // the view moved on: drop it
   if (rcProj && oo)
     t = t.split('\n').filter(function (ln) {
       var p = ln.indexOf('|'), r = ln.indexOf('|', p + 1);
-      return r > 0 && (' ' + ln.slice(p + 1, r) + ' ').indexOf(' ' + rcProj + ' ') >= 0;
+      return r > 0 && synHas(ln.slice(p + 1, r), rcProj);
     }).map(function (ln) { var p = ln.indexOf('|'), r = ln.indexOf('|', p + 1); return ln.slice(0, p) + ln.slice(r); }).join('\n');
   var tagN = render(t, q);
   await findAppend(g, tagN);
@@ -1076,6 +1096,7 @@ function setCount(text){
 async function loadTags() {
   var g = gen; $('out').innerHTML = '';
   var t = await (await fetch('/api/tags')).text();
+  await synLoad();
   if (g != gen) return;                 // the view moved on: drop it
   var lines = t.split('\n').filter(function (s){ return s.length; });
   tgAll = lines;                        // Rename tag reads the counts from it
@@ -1093,6 +1114,9 @@ async function loadTags() {
     var b = document.createElement('button'); b.className = 'taglink'; b.textContent = key;
     if (key == proj) b.insertBefore($('pchip').querySelector('svg').cloneNode(true), b.firstChild);
     b.onclick = function () { $('q').value = key; setView('recall'); };
+    var sn = document.createElement('span'); sn.className = 'tagsyn';
+    sn.textContent = synOf(key).length ? '= ' + synOf(key).join(', ') : '';
+    sn.onclick = b.onclick;
     var n = document.createElement('span'); n.className = 'tagcount'; n.textContent = count;
     // both tag actions sit behind the row's menu; the delete opens the typed confirm
     var m = document.createElement('button'); m.className = 'iconbtn tagmenu';
@@ -1116,9 +1140,12 @@ async function loadTags() {
     var rn = document.createElement('button'); rn.setAttribute('role', 'menuitem');
     rn.textContent = 'Rename tag';
     rn.onclick = function () { closePops(); openRename(key); };
-    box.appendChild(pj); box.appendChild(sy); box.appendChild(rn); box.appendChild(u); if (count !== '') box.appendChild(x);
+    var ss = document.createElement('button'); ss.setAttribute('role', 'menuitem');
+    ss.textContent = 'Synonyms';
+    ss.onclick = function () { closePops(); openSyn(key); };
+    box.appendChild(pj); box.appendChild(sy); box.appendChild(ss); box.appendChild(rn); box.appendChild(u); if (count !== '') box.appendChild(x);
     m.onclick = function () { popToggle(m, box); };
-    row.appendChild(b); row.appendChild(n); row.appendChild(m); row.appendChild(box);
+    row.appendChild(b); row.appendChild(sn); row.appendChild(n); row.appendChild(m); row.appendChild(box);
     out.appendChild(row);
   });
 }
@@ -1237,14 +1264,14 @@ async function grpOpen() {
   delFlush();      // a pending delete would still be counted
   if (view != 'recall' || !rcQ) return;
   var g = gen, q = rcQ, or = rcOr, pj = rcProj, keys = pj && !or ? pj + ' ' + q : q;
-  // the tags the query names, each once ("Trip" and "trip" are one tag)
-  var names = {}, nk = 0;
-  keys.split(' ').forEach(function (k) { k = foldKey(k); if (k && !names[k]) { names[k] = 1; nk++; } });
+  var nk = 0;
   var ids = [], seen = {}, m = 0, after = 0, lost = false, was = $('count').textContent;
   $('count').textContent = 'Counting';
   try {
+    await synLoad();
+    nk = synCount(keys);
     for (;;) {
-      var L = await grpLines('/api/get?keys=' + encodeURIComponent(keys) + or + '&count=' + gdPage
+      var L = await grpLines('/api/get?syn=1&keys=' + encodeURIComponent(keys) + or + '&count=' + gdPage
         + (after > 0 ? '&after=' + after : ''));
       if (!L.length) break;
       var last = +L[L.length - 1].slice(0, L[L.length - 1].indexOf('|'));
@@ -1260,7 +1287,7 @@ async function grpOpen() {
       await grpWalk(or ? pj : keys.split(' ')[0], function (id, ks) {
         if (seen[id] != 1) return false;
         seen[id] = 2;
-        if (!or && ks.split(' ').filter(function (k) { return k; }).length > nk) m++;
+        if (!or && synCount(ks) > nk) m++;
         return !--left;
       });
     if (or && pj) ids = ids.filter(function (id) { return seen[id] == 2; });
@@ -1276,6 +1303,7 @@ async function grpOpen() {
   $('gstitle').textContent = 'Delete ' + w + '?';
   $('gsbody').textContent = 'The ' + w + ' found by '
     + (or ? tags.join(' or ') + (pj ? ' in ' + pj : '') : (pj ? pj + ' ' : '') + tags.join(' '))
+    + synAlso(pj ? tags.concat(pj) : tags)
     + (n == 1 ? ' is' : ' are') + ' deleted here, and on your other devices at the next sync.';
   $('gsmore').textContent = m == 1 ? '1 of them also has other tags.' : m + ' of them also have other tags.';
   $('gsmore').hidden = !m;
@@ -1325,6 +1353,111 @@ function grpGo() {
     // nothing was sent: the same search again brings the rows back
     function () { gdPend = false; $('q').value = d.raw; rcAll = !d.proj && !!proj; recall(); });
   clearTimeout(delTimer); delTimer = setTimeout(delFlush, 8000);   // a longer window than one item's
+}
+
+// SYNONYMS: tags a search reads as one. syn: a tag of a group -> the whole group.
+var syn = {}, ssKey = '';
+var ssNew = false, ssAt = 0;   // a change not in the shared folder yet; when the crosses were drawn
+async function synLoad() {
+  var m = {};
+  (await grpLines('/api/synonyms')).forEach(function (l) {
+    var g = l.split(' '); g.forEach(function (k) { m[k] = g; });
+  });
+  syn = m;
+}
+function synOf(k) { k = foldKey(k); return (syn[k] || []).filter(function (o) { return o != k; }); }
+// " (also password, pwd)": the synonyms of the tags KS that KS does not name
+function synAlso(ks) {
+  var s = {};
+  ks.forEach(function (k) { synOf(k).forEach(function (o) { s[o] = 1; }); });
+  ks.forEach(function (k) { delete s[foldKey(k)]; });
+  var o = Object.keys(s).sort();
+  return o.length ? ' (also ' + o.join(', ') + ')' : '';
+}
+// whether KEYS hold the tag or a synonym of it
+function synHas(keys, tag) {
+  return keys.split(' ').some(function (k) { return k == tag || synOf(tag).indexOf(k) >= 0; });
+}
+// how many tags KEYS names, synonyms and spellings of one counted once
+function synCount(keys) {
+  var s = {}, n = 0;
+  keys.split(' ').forEach(function (k) {
+    k = foldKey(k); if (syn[k]) k = syn[k][0];
+    if (k && !s[k]) { s[k] = 1; n++; }
+  });
+  return n;
+}
+function ssIn(f) { return f == foldKey(ssKey) || synOf(ssKey).indexOf(f) >= 0; }
+function ssCheck() {
+  var v = $('ssname').value.trim(), one = tagOne(v), f = foldKey(v), same = ssIn(f), t = '';
+  if (v && !one) t = 'One tag: no space, comma or |, and no leading -.';
+  else if (one && !same) {
+    t = 'No item has this tag yet.';
+    tgAll.forEach(function (ln) {
+      var p = ln.indexOf('|'), c = ln.slice(0, p);
+      if (c !== '' && ln.slice(p + 1) == f) t = f + ' has ' + c + ' item' + (+c == 1 ? '' : 's') + '.';
+    });
+    if (synOf(f).length) t += ' Its synonyms come too: ' + synOf(f).join(', ') + '.';
+  }
+  $('sshelp').textContent = t; $('sshelp').hidden = !t;
+  $('ssadd').disabled = !one || same;
+}
+function ssChips() {
+  var c = $('sschips'); c.innerHTML = ''; ssAt = Date.now();
+  synOf(ssKey).forEach(function (o) {
+    var s = document.createElement('span'); s.className = 'chip'; s.textContent = o;
+    var b = document.createElement('button'); b.textContent = '\u00d7';
+    b.setAttribute('aria-label', 'Remove ' + o);
+    b.onclick = function () {   // a double tap takes one: the next chip has slid under the finger
+      if (Date.now() - ssAt > 400) ssSend('/api/del-synonym?keys=' + encodeURIComponent(o));
+    };
+    s.appendChild(b); c.appendChild(s);
+  });
+}
+// the synonyms as they are now, on the rows and in the sheet if K's is open
+async function ssLoad(k) {
+  try { await synLoad(); } catch (e) {}
+  if (view == 'tags') [].forEach.call(document.querySelectorAll('.tagrow'), function (row) {
+    var o = synOf(row.querySelector('.taglink').textContent);
+    row.querySelector('.tagsyn').textContent = o.length ? '= ' + o.join(', ') : '';
+  });
+  if (ssKey != k) return false;
+  ssChips(); ssCheck();
+  return true;
+}
+function openSyn(k) {
+  delFlush(); ssKey = k;
+  $('sstitle').textContent = 'Synonyms of ' + k;
+  $('ssname').value = ''; $('sssuggest').innerHTML = ''; ssChips(); ssCheck();
+  $('ssheet').hidden = false;
+  if (synOf(k).length) $('ssheet').querySelector('.card').focus(); else $('ssname').focus();
+  ssLoad(k);
+}
+function closeSyn() {
+  $('ssheet').hidden = true; ssKey = '';
+  if (ssNew && syncFolderSaved()) syncFolderRun(true);
+  ssNew = false;
+}
+// one change, saved at once; the sheet stays open and the rows behind it follow
+async function ssSend(u, typed) {
+  var k = ssKey, t = "Couldn't reach AIS.";
+  try {
+    var r = await fetch(u, { method: 'POST' });
+    if (!r.ok) t = (await r.text()).trim() == 'too many synonyms' ? 'Together that would be too many synonyms.'
+                                                                  : "Couldn't save that.";
+    else { t = ''; ssNew = true; }
+  } catch (e) {}
+  if (!t && ssKey == k && typed && $('ssname').value == typed) { $('ssname').value = ''; $('sssuggest').innerHTML = ''; }
+  if (!await ssLoad(k)) return;
+  if (t) { $('sshelp').textContent = t; $('sshelp').hidden = false; }
+  else if (typed) $('ssname').focus();
+  else $('ssheet').querySelector('.card').focus();
+}
+function ssAdd() {
+  if ($('ssadd').disabled) return;
+  $('ssadd').disabled = true;              // until the answer
+  var v = $('ssname').value;
+  ssSend('/api/synonym?keys=' + encodeURIComponent(ssKey) + '&to=' + encodeURIComponent(v.trim()), v);
 }
 
 // RENAME TAG: deferred like Remove tag. The row shows the new name at once and
@@ -1510,7 +1643,7 @@ function tagToken(s) {
   var i = Math.max(s.lastIndexOf(' '), s.lastIndexOf(','));
   return i < 0 ? s : s.slice(i + 1);
 }
-async function suggestTags(inp, row, done) {
+async function suggestTags(inp, row, done, skip) {
   var tok = tagToken(inp.value);
   row.innerHTML = '';
   if (!tok) return;
@@ -1518,8 +1651,8 @@ async function suggestTags(inp, row, done) {
   if (tagToken(inp.value) != tok) return;   // typed on: stale
   row.innerHTML = '';
   t.split('\n').forEach(function (ln) {
-    if (!ln) return;
     var k = ln.slice(ln.indexOf('|') + 1);
+    if (!ln || skip && skip(k)) return;
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'chip'; b.textContent = k;
     b.onmousedown = function (e) { e.preventDefault(); };   // the field keeps focus
@@ -1532,16 +1665,17 @@ async function suggestTags(inp, row, done) {
     row.appendChild(b);
   });
 }
-function wireSuggest(id, rowid, done) {
+function wireSuggest(id, rowid, done, skip) {
   var i = $(id), r = $(rowid), w = 0;
   i.addEventListener('input', function () {
     r.innerHTML = ''; clearTimeout(w);   // no chip for the old token
-    w = setTimeout(function () { suggestTags(i, r, done); }, 100);
+    w = setTimeout(function () { suggestTags(i, r, done, skip); }, 100);
   });
 }
 wireSuggest('q', 'qsuggest', function () { setView('recall'); });   // completing = searching
 wireSuggest('vk', 'vksuggest', null);
 wireSuggest('edtag', 'edsuggest', null);
+wireSuggest('ssname', 'sssuggest', ssCheck, ssIn);
 $('q').addEventListener('keydown', function (e){ if (e.key=='Enter') setView('recall'); });
 [].forEach.call(document.querySelectorAll('#bnav button'), function (b) {
   b.onclick = function () { setView(b.dataset.v); };
@@ -1676,12 +1810,18 @@ backdrop('gsheet', closeGrp);
 $('rscancel').onclick = closeRename;
 $('rsgo').onclick = renameGo;
 backdrop('rsheet', closeRename);
+$('ssclose').onclick = closeSyn;
+$('ssadd').onclick = ssAdd;
+backdrop('ssheet', closeSyn);
+$('ssname').addEventListener('input', ssCheck);
+$('ssname').addEventListener('keydown', function (e) { if (e.key == 'Enter') ssAdd(); });
 $('rsname').oninput = rnCheck;
 $('rsname').onkeydown = function (e) { if (e.key == 'Enter') renameGo(); };
 document.addEventListener('keydown', function (e) {
   if (e.key != 'Escape') return;
   if (!$('gsheet').hidden) closeGrp();
   if (!$('rsheet').hidden) closeRename();
+  if (!$('ssheet').hidden) closeSyn();
 });
 document.addEventListener('keydown', function (e) {
   if (e.key != 'Escape') return;

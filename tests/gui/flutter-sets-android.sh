@@ -1,8 +1,8 @@
 #!/bin/sh
 # flutter-sets-android.sh -- a tag sync and the three actions on a set, driven
 # through the REAL app on a device: a CLI peer hosts "Sync one tag" and the app
-# joins by its ais://tag link; then Remove tag, Rename tag (to a new name and
-# into a tag that has items) and Delete all these items, each with its Undo.
+# joins by its ais://tag link; then Remove tag, Synonyms, Rename tag (to a new
+# name and into a tag that has items) and Delete all these items.
 #
 # The widget tests inject the engine's part of these actions, so the app's
 # isolates (untagAsync, renameTagAsync, matchIdsAsync, delIdsAsync) run here
@@ -200,6 +200,41 @@ pull
 is "$(under "$TB")" 0 "remove tag: the tag is off its items"
 is "$(records)" $((base + 11)) "remove tag: and the items are all kept"
 
+# --- SYNONYMS -------------------------------------------------------------------
+# A has 6 items and C 3, one of them the same. The CLI's recall reads synonyms too.
+tap_row "content-desc=\"Actions for $TA\"" || die "no row menu for $TA"
+sleep 2
+tap_text 'content-desc="Synonyms"' || die "no 'Synonyms' in the row menu"
+sleep 3
+on_screen "content-desc=\"Synonyms of $TA\"" || die "no Synonyms dialog"
+type_field "$TC" || die "could not type the synonym"
+on_screen "$TC has 3 items." && ok "synonyms: the dialog says the other tag has 3 items" \
+                             || bad "synonyms: no word that $TC has 3 items"
+tap_text 'content-desc="Add"' || die "no Add button"
+sleep 2
+on_screen "Remove $TC" && ok "synonyms: the dialog lists it" || bad "synonyms: $TC is not listed"
+tap_text 'content-desc="Close"' || die "no Close button"
+sleep 2
+on_screen "content-desc=\"$TA  = $TC&#10;6" && ok "synonyms: the row names it and keeps its own count" \
+                                            || bad "synonyms: the row of $TA does not say = $TC"
+pull
+is "$(under "$TA")" 8 "synonyms: one tag finds the 8 items of both"
+tap_text "content-desc=\"$TA  = $TC&#10;6" || die "no row to tap"
+sleep 4
+on_screen 'content-desc="8 results"' && ok "synonyms: a tap on the row finds them in the app" \
+                                     || bad "synonyms: the app does not find 8"
+tap_text 'content-desc="Tags&#10;' || die "no Tags tab after the search"
+sleep 3
+tap_row "content-desc=\"Actions for $TA\"" || die "no row menu for $TA with a synonym"
+sleep 2
+tap_text 'content-desc="Synonyms"' || die "no 'Synonyms' the second time"
+sleep 3
+tap_text "Remove $TC" || die "no cross for $TC"
+sleep 2
+tap_text 'content-desc="Close"' || die "no Close button the second time"
+pull
+is "$(under "$TA")" 6 "synonyms: taken out, each tag finds its own again"
+
 # --- RENAME TAG -----------------------------------------------------------------
 tap_row "content-desc=\"Actions for $TA\"" || die "no row menu for $TA"
 sleep 2
@@ -281,7 +316,7 @@ is "$(under "$TR")" 0 "delete all: still gone after a restart"
 "$AIS" -f "$work/idx/ais" --stats >/dev/null 2>&1 || bad "the app's index does not open with the CLI"
 
 if [ "$fail" -eq 0 ]; then
-    echo "  ok   tag sync, Remove tag, Rename tag, Delete all on Android ($pass checks on the index)"
+    echo "  ok   tag sync, Remove tag, Synonyms, Rename tag, Delete all on Android ($pass checks on the index)"
     exit 0
 fi
 echo "       screenshots of the failure(s) are in $work (kept)"

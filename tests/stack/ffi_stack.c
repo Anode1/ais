@@ -80,6 +80,18 @@ static void *work(void *unused)
     } else if (strcmp(g_mode, "rename") == 0) {
         /* the app's Rename tag: the same sweep, each update attaching too */
         g_rc = (ais_embed_rename_tag(h, "alpha", "omega") == 2) ? 0 : 11;
+    } else if (strcmp(g_mode, "synonym") == 0) {
+        /* the app's Synonyms, then a search and a project page over the group */
+        char *r = NULL, *t = NULL;
+        g_rc = 14;
+        if (ais_embed_synonym_add(h, "alpha", "omega") == 0 &&
+            ais_embed_synonym_add(h, "omega", "apple") == 0 &&
+            (r = ais_embed_recall(h, "omega", 0)) != NULL && strncmp(r, "1|", 2) == 0 &&
+            (t = ais_embed_timeline_key(h, "omega", 0, 10, "", "")) != NULL &&
+            strncmp(t, "2|", 2) == 0 && ais_embed_synonym_del(h, "omega") == 0)
+            g_rc = 0;
+        ais_embed_free(r);
+        ais_embed_free(t);
     } else if (strcmp(g_mode, "tagsync") == 0) {
         /* the app's Sync one tag, joining: the scoped export of what this index
          * holds under the tag, then the scoped import, record by record, through
@@ -107,7 +119,7 @@ int main(int argc, char **argv)
     size_t kb;
 
     if (argc < 5) {
-        fprintf(stderr, "usage: %s KB INDEX FOLDER|LINKS store|resurrect|folder|links|due|tags|tagsync\n", argv[0]);
+        fprintf(stderr, "usage: %s KB INDEX FOLDER|LINKS store|resurrect|folder|links|due|tags|synonym|tagsync\n", argv[0]);
         return 2;
     }
     kb = (size_t)atol(argv[1]);

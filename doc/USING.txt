@@ -51,6 +51,12 @@ The everyday actions are recall and add; you can also fix or remove an item.
             stay. In the tag list each tag's menu has "Rename tag" and
             "Remove tag"; both keep the items.
 
+  Synonyms  If you file things sometimes under pass and sometimes under
+            password, open the tag list, choose "Synonyms" in the menu of
+            one and add the other. A search for either then finds the
+            items of both. The items keep their own tags: take the synonym
+            away and everything is as before.
+
 The timeline shows your most recent items; "Load more" reveals older ones.
 
 Reminders  A keyword due:2028, due:2028-11 or due:2028-11-02 makes an item a

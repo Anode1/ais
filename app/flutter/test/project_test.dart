@@ -93,7 +93,7 @@ void main() {
       expect(find.text('Working in home on this device. New items get this tag.'),
           findsOneWidget);
       final first = tester.widget<ListTile>(find.byType(ListTile).first);
-      expect((first.title as Text).data, 'home');
+      expect((first.title as Text).textSpan!.toPlainText(), 'home');
       expect(tester.widget<TextField>(find.byType(TextField).first).decoration!.hintText,
           'more tags');
       await tester.tap(find.descendant(

@@ -151,7 +151,9 @@ static const char PAGE[] =
 ".meta{font-size:.8rem;color:var(--muted);margin-top:.2rem}"
 "#tlfrom,#tlto{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;padding:.3rem .5rem;font-size:.85rem}"
 ".tagrow{position:relative;display:flex;align-items:center;gap:.5rem;min-height:56px;padding-left:.2rem;border-bottom:1px solid var(--line)}"
-".taglink{flex:1;align-self:stretch;border:0;background:none;color:var(--accent);font:inherit;cursor:pointer;padding:0;text-align:left;word-break:break-word}"
+".taglink{flex:1 1 auto;align-self:stretch;border:0;background:none;color:var(--accent);font:inherit;cursor:pointer;padding:0;text-align:left;word-break:break-word}"
+/* the synonyms take the room the name leaves, so they stand beside it */
+".tagsyn{flex:1000 1 0;min-width:25%;font-size:.85rem;color:var(--muted);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tagsyn:empty{display:none}"
 ".tagcount{font-size:.85rem;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}"
 ".tagrow .iconbtn{margin:0 -4px 0 0;color:var(--muted)}"
 ".act{position:absolute;right:0;top:min(50%,2.4rem);transform:translateY(-50%);display:flex;flex-direction:row-reverse;align-items:center;gap:.4rem}"
@@ -167,22 +169,22 @@ static const char PAGE[] =
 "#dsheet .lead{color:var(--danger);font-weight:600;margin:.2rem 0}"
 "#dsheet .card{max-height:85vh;overflow-y:auto}"
 "#dsheet input{font-size:16px}"
-"#dsheet .card:focus{outline:none}"
+"#dsheet .card:focus,#ssheet .card:focus{outline:none}"
 "#dsheet .ghost{font:inherit;padding:.6rem 1rem;border-radius:8px;cursor:pointer;color:var(--fg)}"
 ".danger-btn{background:var(--danger);color:var(--onacc);border:0;border-radius:8px;font:inherit;font-weight:600;padding:.6rem 1rem;cursor:pointer}"
 ".danger-btn[disabled]{opacity:.45;cursor:not-allowed}"
 /* the results' menu beside the count, and the two sheets it and the Tags row
- * menu open: Delete all these items, Rename tag */
+ * menu open: Delete all these items, Rename tag, Synonyms */
 "#grpw{position:relative;display:inline-flex}#grpw[hidden]{display:none}#grpbtn{margin:-8px -12px -8px -8px;color:var(--muted)}"
-"#gsheet,#rsheet{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}"
-"#gsheet[hidden],#rsheet[hidden]{display:none}"
-"#gsheet .card,#rsheet .card{max-height:85vh;overflow-y:auto;overflow-wrap:anywhere}#gsheet p{margin:.2rem 0 .6rem}"
-"#gsheet .ghost,#rsheet .ghost{color:var(--fg)}#rsheet input{font-size:16px}"
+"#gsheet,#rsheet,#ssheet{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}"
+"#gsheet[hidden],#rsheet[hidden],#ssheet[hidden]{display:none}"
+"#gsheet .card,#rsheet .card,#ssheet .card{max-height:85vh;overflow-y:auto;overflow-wrap:anywhere}#gsheet p{margin:.2rem 0 .6rem}"
+"#gsheet .ghost,#rsheet .ghost,#ssheet .ghost{color:var(--fg)}#rsheet input,#ssheet input{font-size:16px}"
 ".loadmore{display:block;width:100%;margin:1rem 0;padding:.6rem;border:1px solid var(--line);background:var(--card);color:var(--accent);border-radius:8px;cursor:pointer;font:inherit}"
 ".loadmore:hover{background:var(--field)}"
 ".chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.2rem 0 .7rem}"
 ".chip{display:inline-flex;align-items:center;gap:.35rem;background:var(--field);border:1px solid var(--line);border-radius:16px;padding:.25rem .7rem;font-size:.9rem}"
-".chip button{border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:1rem;line-height:1;padding:0}"
+".chip button{border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:1rem;line-height:1;padding:.4rem .7rem;margin:-.4rem -.7rem -.4rem -.35rem}"
 ".chip button:hover{color:var(--danger)}"
 /* tag-autocomplete chips are BUTTONS (the .chip rule alone leaves a button its
  * browser font); an empty suggestion row must not keep the .chips margins */
@@ -268,6 +270,14 @@ static const char PAGE[] =
 "<input id=rsname autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>"
 "<p id=rshelp class=hint hidden></p>"
 "<div class=actions><button id=rscancel class=ghost>Cancel</button><button id=rsgo class=primary disabled>Rename</button></div></div></div>"
+/* Synonyms: the tags a search reads as one with this tag; each change is saved at once */
+"<div id=ssheet hidden role=dialog aria-modal=true aria-labelledby=sstitle><div class=card tabindex=-1><h2 id=sstitle></h2>"
+"<p>Tags that mean the same: a search for one finds the items of all. The items keep their own tags.</p>"
+"<div id=sschips class=chips></div>"
+"<label for=ssname class=muted style='font-size:.85rem'>Another tag</label>"
+"<input id=ssname autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>"
+"<p id=sshelp class=hint aria-live=polite hidden></p><div id=sssuggest class=chips></div>"   /* tag-autocomplete chips for #ssname */
+"<div class=actions><button id=ssclose class=ghost>Close</button><button id=ssadd class=primary disabled>Add</button></div></div></div>"
 "<div id=sheet hidden role=dialog aria-modal=true aria-labelledby=addtitle><div class=card><h2 id=addtitle>New item</h2>"
 /* The thing being saved first, its tags under it: the same order as the app's
  * Add sheet, and the order anyone describes the action in. */
@@ -413,8 +423,8 @@ static const char PAGE[] =
 /* menus: one open at a time; near the bottom of the window a menu opens upward */
 "function closePops(){[].forEach.call(document.querySelectorAll('.pop'),function(p){p.hidden=true});$('menubtn').setAttribute('aria-expanded','false')}"
 "function popToggle(btn,box){var was=box.hidden;closePops();if(!was)return;"
-"var up=btn.getBoundingClientRect().bottom>window.innerHeight-200;box.style.top=up?'auto':'';box.style.bottom=up?'100%':'';"
-"box.hidden=false;btn.setAttribute('aria-expanded','true')}"
+"box.hidden=false;var r=btn.getBoundingClientRect(),h=box.offsetHeight,up=r.bottom+h>window.innerHeight&&r.top>h;"
+"box.style.top=up?'auto':'';box.style.bottom=up?'100%':'';btn.setAttribute('aria-expanded','true')}"
 "var loadingMore=false;"                        /* one page fetch at a time (infinite scroll) */
 /* fillVal: append V to NODE, turning every embedded http(s) URL into a link, not
  * only values that are wholly a URL ("Title - https://..." keeps the title as text). */
@@ -561,12 +571,13 @@ static const char PAGE[] =
 "if(!rcQ)return;"
 /* inside a project the AND query carries the project; an OR query keeps the
  * typed tags ORed and drops the rows not filed under it (meta names the tags) */
-"var u='/api/get?keys='+encodeURIComponent(rcProj&&!rcOr?rcProj+' '+rcQ:rcQ)+rcOr+'&meta=1&count='+tlPage+(rcAfter>0?'&after='+rcAfter:'');"
+"var u='/api/get?syn=1&keys='+encodeURIComponent(rcProj&&!rcOr?rcProj+' '+rcQ:rcQ)+rcOr+'&meta=1&count='+tlPage+(rcAfter>0?'&after='+rcAfter:'');"
 "var L=(await(await fetch(u)).text()).split('\\n').filter(function(s){return s.length});"
+"if(rcProj)await synLoad();"
 "if(g!=viewGen)return;"                                  /* the view moved on: drop it */
 "var mb=$('rcmore');if(mb)mb.remove();var full=L.length==tlPage;"
 "if(L.length)rcAfter=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));"   /* the cursor: the last id fetched, shown or not */
-"if(rcProj&&rcOr)L=L.filter(function(ln){var p=ln.indexOf('|'),q=ln.indexOf('|',p+1);return(' '+ln.slice(p+1,q)+' ').indexOf(' '+rcProj+' ')>=0});"
+"if(rcProj&&rcOr)L=L.filter(function(ln){var p=ln.indexOf('|'),q=ln.indexOf('|',p+1);return synHas(ln.slice(p+1,q),rcProj)});"
 "if(!rcN&&!L.length&&full)return recall(true);"          /* a page filtered to nothing: the next */
 /* no tag match: the value half (findAppend) may still answer; only when both
  * halves are empty does the old empty state render */
@@ -587,7 +598,7 @@ static const char PAGE[] =
 "function scopeLine(){var s=$('scope');if(!s){s=document.createElement('p');s.id='scope';s.className='scope';"
 "s.appendChild(document.createTextNode('Only items tagged '));s.appendChild(document.createElement('b'));s.appendChild(document.createTextNode('. '));"
 "var l=document.createElement('button');l.className='link';l.textContent='Search all items';l.onclick=function(){rcAll=true;recall()};s.appendChild(l)}"
-"s.querySelector('b').textContent=rcProj;return s}"
+"s.querySelector('b').textContent=rcProj+synAlso([rcProj]);return s}"
 /* Value-ranked second half (both pages, mirrored): after the tag matches, ask
  * /api/find for records whose VALUE holds the trimmed query and append the
  * ones not already listed (deduped by id) under one separator row. The OR chip
@@ -741,7 +752,7 @@ static const char PAGE[] =
  * whole index, so the engine is asked once per load, not once per page. */
 "async function loadTags(more){var o=$('out');var g=viewGen;"
 "if(!more){tgN=0;o.className='';o.innerHTML='';"
-"var t=await(await fetch('/api/tags')).text();"
+"var t=await(await fetch('/api/tags')).text();await synLoad();"
 "if(g!=viewGen)return;"                                  /* the view moved on: drop it */
 "tgAll=t.split('\\n').filter(function(s){return s.length});"
 /* the project's row moves to the top (or is added there, count unknown) */
@@ -755,6 +766,7 @@ static const char PAGE[] =
 "var b=document.createElement('button');b.className='taglink';b.textContent=k;"
 "if(k==proj)b.insertBefore($('pchip').querySelector('svg').cloneNode(true),b.firstChild);"
 "b.onclick=function(){$('q').value=k;setView('recall')};"
+"var sn=document.createElement('span');sn.className='tagsyn';sn.textContent=synOf(k).length?'= '+synOf(k).join(', '):'';sn.onclick=b.onclick;"
 "var n=document.createElement('span');n.className='tagcount';n.textContent=c;"
 /* both tag actions sit behind the row's menu; the delete opens the typed confirm */
 "var m=document.createElement('button');m.className='iconbtn tagmenu';m.innerHTML=$('menubtn').innerHTML;"
@@ -772,8 +784,10 @@ static const char PAGE[] =
 "sy.onclick=function(){closePops();openTagSync(k)};"
 "var rn=document.createElement('button');rn.setAttribute('role','menuitem');rn.textContent='Rename tag';"
 "rn.onclick=function(){closePops();openRename(k)};"
-"box.appendChild(pj);box.appendChild(sy);box.appendChild(rn);box.appendChild(u);if(c!=='')box.appendChild(x);m.onclick=function(){popToggle(m,box)};"
-"row.appendChild(b);row.appendChild(n);row.appendChild(m);row.appendChild(box);o.appendChild(row)});"
+"var ss=document.createElement('button');ss.setAttribute('role','menuitem');ss.textContent='Synonyms';"
+"ss.onclick=function(){closePops();openSyn(k)};"
+"box.appendChild(pj);box.appendChild(sy);box.appendChild(ss);box.appendChild(rn);box.appendChild(u);if(c!=='')box.appendChild(x);m.onclick=function(){popToggle(m,box)};"
+"row.appendChild(b);row.appendChild(sn);row.appendChild(n);row.appendChild(m);row.appendChild(box);o.appendChild(row)});"
 "tgN+=L.length;$('count').textContent=tgN+' tag'+(tgN==1?'':'s');"
 "if(tgN<tgAll.length){tgMore=true;var mo=document.createElement('button');mo.id='tgmore';mo.className='loadmore';mo.textContent='Load more';mo.onclick=pageMore;o.appendChild(mo)}else tgMore=false}"
 /* The two tag-level operations, opposite in consequence: untag reuses the record
@@ -846,17 +860,16 @@ static const char PAGE[] =
 "async function grpOpen(){closePops();if(!edLeave())return;delFlush();"
 "if(view!='recall'||!rcQ)return;"
 "var g=viewGen,q=rcQ,or=rcOr,pj=rcProj,keys=pj&&!or?pj+' '+q:q;"
-/* the tags the query names, each once ("Trip" and "trip" are one tag) */
-"var names={},nk=0;keys.split(' ').forEach(function(k){k=foldKey(k);if(k&&!names[k]){names[k]=1;nk++}});"
-"var ids=[],seen={},m=0,after=0,lost=false,was=$('count').textContent;$('count').textContent='Counting';"
-"try{for(;;){var L=await grpLines('/api/get?keys='+encodeURIComponent(keys)+or+'&count='+gdPage+(after>0?'&after='+after:''));"
+"var nk=0,ids=[],seen={},m=0,after=0,lost=false,was=$('count').textContent;$('count').textContent='Counting';"
+"try{await synLoad();nk=synCount(keys);"
+"for(;;){var L=await grpLines('/api/get?syn=1&keys='+encodeURIComponent(keys)+or+'&count='+gdPage+(after>0?'&after='+after:''));"
 "if(!L.length)break;"
 "var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(!(last>after))break;after=last;"
 /* one line per link: an item counts once */
 "L.forEach(function(ln){var id=ln.slice(0,ln.indexOf('|'));if(!seen[id]){seen[id]=1;ids.push(id)}})}"
 "var left=ids.length;"
 "if(left&&(!or||pj))await grpWalk(or?pj:keys.split(' ')[0],function(id,ks){if(seen[id]!=1)return false;seen[id]=2;"
-"if(!or&&ks.split(' ').filter(function(k){return k}).length>nk)m++;return !--left});"
+"if(!or&&synCount(ks)>nk)m++;return !--left});"
 "if(or&&pj)ids=ids.filter(function(id){return seen[id]==2})}catch(e){lost=true}"
 "if($('count').textContent=='Counting')$('count').textContent=was;"
 "if(lost){grpSay(\"Couldn't reach AIS.\");return}"
@@ -865,7 +878,7 @@ static const char PAGE[] =
 "var n=ids.length;if(!n){recall();return}"
 "var w=n+' item'+(n==1?'':'s'),tags=q.split(' ').filter(function(k){return k});gd={ids:ids,raw:$('q').value,proj:pj};"
 "$('gstitle').textContent='Delete '+w+'?';"
-"$('gsbody').textContent='The '+w+' found by '+(or?tags.join(' or ')+(pj?' in '+pj:''):(pj?pj+' ':'')+tags.join(' '))"
+"$('gsbody').textContent='The '+w+' found by '+(or?tags.join(' or ')+(pj?' in '+pj:''):(pj?pj+' ':'')+tags.join(' '))+synAlso(pj?tags.concat(pj):tags)"
 "+(n==1?' is':' are')+' deleted here, and on your other devices at the next sync.';"
 "$('gsmore').textContent=m==1?'1 of them also has other tags.':m+' of them also have other tags.';$('gsmore').hidden=!m;"
 "$('gstext').hidden=!$('vsep');$('gsgo').textContent='Delete '+w;"
@@ -892,6 +905,47 @@ static const char PAGE[] =
 "delCommit=function(){grpCommit(d.ids)};"
 "delUndoFn=function(){gdPend=false;$('q').value=d.raw;rcAll=!d.proj&&!!proj;recall()};"
 "$('toast').hidden=false;delTimer=setTimeout(delFlush,8000)}"
+/* SYNONYMS: tags a search reads as one. syn: a tag of a group -> the whole group. */
+"var syn={},ssKey='',ssNew=false,ssAt=0;"      /* ssNew: a change not in the shared folder yet; ssAt: when the crosses were drawn */
+"async function synLoad(){var m={};(await grpLines('/api/synonyms')).forEach(function(l){var g=l.split(' ');g.forEach(function(k){m[k]=g})});syn=m}"
+"function synOf(k){k=foldKey(k);return(syn[k]||[]).filter(function(o){return o!=k})}"
+/* " (also password, pwd)": the synonyms of the tags KS that KS does not name */
+"function synAlso(ks){var s={};ks.forEach(function(k){synOf(k).forEach(function(o){s[o]=1})});ks.forEach(function(k){delete s[foldKey(k)]});"
+"var o=Object.keys(s).sort();return o.length?' (also '+o.join(', ')+')':''}"
+/* whether KEYS hold the tag or a synonym of it */
+"function synHas(keys,tag){return keys.split(' ').some(function(k){return k==tag||synOf(tag).indexOf(k)>=0})}"
+/* how many tags KEYS names, synonyms and spellings of one counted once */
+"function synCount(keys){var s={},n=0;keys.split(' ').forEach(function(k){k=foldKey(k);if(syn[k])k=syn[k][0];if(k&&!s[k]){s[k]=1;n++}});return n}"
+"function ssIn(f){return f==foldKey(ssKey)||synOf(ssKey).indexOf(f)>=0}"
+"function ssCheck(){var v=$('ssname').value.trim(),one=tagOne(v),f=foldKey(v),same=ssIn(f),t='';"
+"if(v&&!one)t='One tag: no space, comma or |, and no leading -.';"
+"else if(one&&!same){t='No item has this tag yet.';"
+"tgAll.forEach(function(ln){var p=ln.indexOf('|'),c=ln.slice(0,p);if(c!==''&&ln.slice(p+1)==f)t=f+' has '+c+' item'+(+c==1?'':'s')+'.'});"
+"if(synOf(f).length)t+=' Its synonyms come too: '+synOf(f).join(', ')+'.'}"
+"$('sshelp').textContent=t;$('sshelp').hidden=!t;$('ssadd').disabled=!one||same}"
+"function ssChips(){var c=$('sschips');c.innerHTML='';ssAt=Date.now();synOf(ssKey).forEach(function(o){"
+"var s=document.createElement('span');s.className='chip';s.textContent=o;"
+"var b=document.createElement('button');b.textContent='\\u00d7';b.setAttribute('aria-label','Remove '+o);"
+/* a double tap takes one: the next chip has slid under the finger */
+"b.onclick=function(){if(Date.now()-ssAt>400)ssSend('/api/del-synonym?keys='+encodeURIComponent(o))};s.appendChild(b);c.appendChild(s)})}"
+/* the synonyms as they are now, on the rows and in the sheet if TAG's is open */
+"async function ssLoad(k){try{await synLoad()}catch(e){}"
+"if(view=='tags')[].forEach.call(document.querySelectorAll('.tagrow'),function(row){var o=synOf(row.querySelector('.taglink').textContent);"
+"row.querySelector('.tagsyn').textContent=o.length?'= '+o.join(', '):''});"
+"if(ssKey!=k)return false;ssChips();ssCheck();return true}"
+"function openSyn(k){delFlush();ssKey=k;$('sstitle').textContent='Synonyms of '+k;"
+"$('ssname').value='';$('sssuggest').innerHTML='';ssChips();ssCheck();$('ssheet').hidden=false;"
+"if(synOf(k).length)$('ssheet').querySelector('.card').focus();else $('ssname').focus();ssLoad(k)}"
+"function closeSyn(){$('ssheet').hidden=true;ssKey='';if(ssNew&&syncFolderSaved())syncFolderRun(true);ssNew=false}"
+/* one change, saved at once; the sheet stays open and the rows behind it follow */
+"async function ssSend(u,typed){var k=ssKey,t=\"Couldn't reach AIS.\";"
+"try{var r=await fetch(u,{method:'POST'});"
+"if(!r.ok)t=(await r.text()).trim()=='too many synonyms'?'Together that would be too many synonyms.':\"Couldn't save that.\";else{t='';ssNew=true}}catch(e){}"
+"if(!t&&ssKey==k&&typed&&$('ssname').value==typed){$('ssname').value='';$('sssuggest').innerHTML=''}"
+"if(!await ssLoad(k))return;"
+"if(t){$('sshelp').textContent=t;$('sshelp').hidden=false}else if(typed)$('ssname').focus();else $('ssheet').querySelector('.card').focus()}"
+"function ssAdd(){if($('ssadd').disabled)return;$('ssadd').disabled=true;var v=$('ssname').value;"
+"ssSend('/api/synonym?keys='+encodeURIComponent(ssKey)+'&to='+encodeURIComponent(v.trim()),v)}"
 /* RENAME TAG: deferred like Remove tag. The row shows the new name at once and
  * the engine hears of it when the window lapses or the user moves on. */
 "var rnKey='';"
@@ -994,22 +1048,23 @@ static const char PAGE[] =
  * after it (the search field re-runs the search, the sheet fields just keep
  * typing). */
 "function tagToken(s){var i=Math.max(s.lastIndexOf(' '),s.lastIndexOf(','));return i<0?s:s.slice(i+1)}"
-"async function suggestTags(inp,row,done){var tok=tagToken(inp.value);row.innerHTML='';if(!tok)return;"
+"async function suggestTags(inp,row,done,skip){var tok=tagToken(inp.value);row.innerHTML='';if(!tok)return;"
 "var t=await(await fetch('/api/tags?prefix='+encodeURIComponent(tok)+'&count=6')).text();"
 "if(tagToken(inp.value)!=tok)return;"                    /* typed on: stale */
 "row.innerHTML='';"
-"t.split('\\n').forEach(function(ln){if(!ln)return;var k=ln.slice(ln.indexOf('|')+1);"
+"t.split('\\n').forEach(function(ln){var k=ln.slice(ln.indexOf('|')+1);if(!ln||skip&&skip(k))return;"
 "var b=document.createElement('button');b.type='button';b.className='chip';b.textContent=k;"
 "b.onmousedown=function(e){e.preventDefault()};"         /* the field keeps focus */
 "b.onclick=function(){var v=inp.value;inp.value=v.slice(0,v.length-tagToken(v).length)+k+' ';"
 "row.innerHTML='';inp.focus();if(done)done()};"
 "row.appendChild(b)})}"
-"function wireSuggest(id,rowid,done){var i=$(id),r=$(rowid),w=0;"
+"function wireSuggest(id,rowid,done,skip){var i=$(id),r=$(rowid),w=0;"
 "i.addEventListener('input',function(){r.innerHTML='';clearTimeout(w);"   /* no chip for the old token */
-"w=setTimeout(function(){suggestTags(i,r,done)},100)})}"
+"w=setTimeout(function(){suggestTags(i,r,done,skip)},100)})}"
 "wireSuggest('q','qsuggest',function(){setView('recall')});"   /* completing = searching */
 "wireSuggest('vk','vksuggest',null);"
 "wireSuggest('edtag','edsuggest',null);"
+"wireSuggest('ssname','sssuggest',ssCheck,ssIn);"
 "$('q').addEventListener('keydown',function(e){if(e.key=='Enter')setView('recall')});"
 "$('seg-recall').onclick=function(){setView('recall')};"
 "[].forEach.call(document.querySelectorAll('#bnav button'),function(b){b.onclick=function(){setView(b.dataset.v)}});"
@@ -1051,8 +1106,10 @@ static const char PAGE[] =
 "$('grpbtn').onclick=function(){popToggle(this,$('grpmenu'))};$('grpdel').onclick=grpOpen;"
 "$('gscancel').onclick=closeGrp;$('gsgo').onclick=grpGo;backdrop('gsheet',closeGrp);"
 "$('rscancel').onclick=closeRename;$('rsgo').onclick=renameGo;backdrop('rsheet',closeRename);"
+"$('ssclose').onclick=closeSyn;$('ssadd').onclick=ssAdd;backdrop('ssheet',closeSyn);"
+"$('ssname').addEventListener('input',ssCheck);$('ssname').addEventListener('keydown',function(e){if(e.key=='Enter')ssAdd()});"
 "$('rsname').oninput=rnCheck;$('rsname').onkeydown=function(e){if(e.key=='Enter')renameGo()};"
-"document.addEventListener('keydown',function(e){if(e.key!='Escape')return;if(!$('gsheet').hidden)closeGrp();if(!$('rsheet').hidden)closeRename()});"
+"document.addEventListener('keydown',function(e){if(e.key!='Escape')return;if(!$('gsheet').hidden)closeGrp();if(!$('rsheet').hidden)closeRename();if(!$('ssheet').hidden)closeSyn()});"
 "document.addEventListener('keydown',function(e){if(e.key!='Escape')return;closePops();if(!$('dsheet').hidden)closeDel();else if(!$('storesheet').hidden)$('storesheet').hidden=true;"
 "else if(!$('editsheet').hidden){if(editUntouched())$('editsheet').hidden=true}"
 "else if(!$('sheet').hidden){if(addUntouched())closeSheet()}});"
@@ -1741,10 +1798,13 @@ static int on_id(long id, void *vp)
 }
 
 /* Get records under the keys: AND (intersection) by default, OR (union) when
- * want_or is set (the "Match any tag" box). No automatic relaxation. */
-static void do_get(ais *a, char *keys, int want_or, long after, int count,
+ * want_or is set (the "Match any tag" box). No automatic relaxation. JOIN: a key
+ * stands for its synonyms too. */
+static void do_get(ais *a, char *keys, int want_or, int join, long after, int count,
                    int meta, int fd)
 {
+    int (*page)(ais *, char *const *, int, ais_mode, long, int, ais_id_cb, void *) =
+        join ? ais_search : ais_get_page;
     char *kv[AIS_KEYS_MAX];
     int nkeys = 0;
     char *tok, *save;
@@ -1762,8 +1822,8 @@ static void do_get(ais *a, char *keys, int want_or, long after, int count,
         struct pagekeys *pk = malloc(sizeof *pk);
         if (pk != NULL) {
             pk->n = 0; pk->over = 0; pk->oom = 0;
-            ais_get_page(a, kv, nkeys, want_or ? AIS_OR : AIS_AND, after, count,
-                         pagekeys_id, pk);
+            page(a, kv, nkeys, want_or ? AIS_OR : AIS_AND, after, count,
+                 pagekeys_id, pk);
             if (!pk->over && pk->n > 0 &&
                 ais_keys_of_ids(a, pk->id, pk->n, pagekeys_hit, pk) == 0 && !pk->oom)
                 s.pk = pk;
@@ -1773,7 +1833,7 @@ static void do_get(ais *a, char *keys, int want_or, long after, int count,
     }
     /* Keyset page: emit COUNT matches with id > AFTER (0/0 = the whole set), so
      * the page infinite-scrolls a large result instead of loading it whole. */
-    ais_get_page(a, kv, nkeys, want_or ? AIS_OR : AIS_AND, after, count, on_id, &s);
+    page(a, kv, nkeys, want_or ? AIS_OR : AIS_AND, after, count, on_id, &s);
     pagekeys_free(s.pk);
 }
 
@@ -1835,6 +1895,16 @@ static void find_key_next(struct find_key *k)
         k->id = atol(k->line);
     n = strlen(k->line);
     k->cont = (n > 0 && k->line[n - 1] != '\n');
+}
+
+/* One group of synonyms as a line. VP is the socket. */
+static int syn_line(const char *group, void *vp)
+{
+    int fd = *(int *)vp;
+
+    write_all(fd, group, strlen(group));
+    write_all(fd, "\n", 1);
+    return 0;
 }
 
 static int find_key_cb(long id, void *vp)
@@ -2321,6 +2391,7 @@ static void handle_req(ais *a, int fd, char *buf)
     long before = 0;                      /* ?before= cursor for /api/timeline paging */
     long after = 0;                       /* ?after= id cursor for /api/get paging    */
     int meta = 0;                         /* ?meta=1: /api/get lines carry keys too   */
+    int join = 0;                         /* ?syn=1: /api/get reads synonyms as one   */
     long afterc = 0;                      /* ?afterc= count cursor for /api/tags paging */
     char *afterk = nokeys;                /* ?afterk= key cursor for /api/tags paging */
     char *tprefix = nokeys;               /* ?prefix= for /api/tags: completions only */
@@ -2509,6 +2580,8 @@ static void handle_req(ais *a, int fd, char *buf)
             before = strtol(query + 7, NULL, 10);
         } else if (strncmp(query, "after=", 6) == 0) {
             after = strtol(query + 6, NULL, 10);
+        } else if (strncmp(query, "syn=", 4) == 0) {
+            join = (query[4] == '1');
         } else if (strncmp(query, "meta=", 5) == 0) {
             meta = (query[5] == '1');
         } else if (strncmp(query, "afterc=", 7) == 0) {
@@ -2542,7 +2615,7 @@ static void handle_req(ais *a, int fd, char *buf)
 
     if (strcmp(method, "GET") == 0 && strcmp(path, "/api/get") == 0) {
         send_head(fd, "text/plain");
-        do_get(a, keys, want_or, after, count, meta, fd);
+        do_get(a, keys, want_or, join, after, count, meta, fd);
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/find") == 0) {
         /* Content search over the values (?q=TEXT): the same "id|value" lines
          * /api/get emits, straight from ais_find (case-insensitive, as
@@ -2562,7 +2635,7 @@ static void handle_req(ais *a, int fd, char *buf)
                     ks[0] = tlkey;
                     find_key_next(&k);
                     if (k.have)
-                        ais_get(a, ks, 1, AIS_AND, find_key_cb, &k);
+                        ais_search(a, ks, 1, AIS_AND, 0, 0, find_key_cb, &k);
                 } else
                     while ((rn = fread(fb, 1, sizeof fb, fp)) > 0)
                         write_all(fd, fb, rn);
@@ -2685,6 +2758,28 @@ static void handle_req(ais *a, int fd, char *buf)
             static const char e[] = "HTTP/1.0 400 Bad Request\r\n"
                 "Connection: close\r\n\r\ncannot rename\n";
             write_all(fd, e, sizeof(e) - 1);
+        }
+    } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/synonyms") == 0) {
+        send_head(fd, "text/plain");
+        ais_synonyms(a, syn_line, &fd);
+    } else if (strcmp(method, "POST") == 0 && (strcmp(path, "/api/synonym") == 0 ||
+                                               strcmp(path, "/api/del-synonym") == 0)) {
+        /* ?keys=TAG&to=OTHER makes two tags synonyms; del- takes TAG out of its
+         * group. ONE tag each, as /api/untag takes it. */
+        int del = (path[5] == 'd');
+        int r = (keys[0] == '\0' || strcspn(keys, " \t") != strlen(keys)) ? -3
+              : del ? ais_synonym_del(a, keys) : ais_synonym_add(a, keys, tlto);
+        if (r >= 0) {
+            send_head(fd, "text/plain");
+            write_all(fd, "done\n", 5);
+        } else {
+            char e[128];
+            int len = snprintf(e, sizeof e, "HTTP/1.0 %s\r\nConnection: close\r\n\r\n%s\n",
+                               r == -1 ? "500 Internal Server Error" : "400 Bad Request",
+                               r == -1 ? "cannot write the synonyms"
+                             : r == -2 ? "too many synonyms"
+                             : del ? "not one tag" : "not two tags");
+            write_all(fd, e, (size_t)len);
         }
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/del-ids") == 0) {
         /* Delete the records whose ids the body lists (blanks or newlines

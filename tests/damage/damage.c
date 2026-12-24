@@ -5,7 +5,7 @@
  * there), the damaged index saves a note, deletes one, edits one and compacts
  * twice. Every note whose line was not touched must keep its text and tags, a
  * deleted one must stay deleted, the three new changes must hold, and the
- * timeline must list exactly the notes that are there.
+ * timeline must list exactly the notes that are there. The same for synonyms.
  *
  * Usage: damage DIR KIND     (a directory it may fill; the kind of damage, 0..3) */
 #include <dirent.h>
@@ -23,7 +23,7 @@
 #define EDITNOW 10
 
 struct file { char name[64]; char *data; long n; };
-struct view { char text[IDS + 1][160], tags[IDS + 1][160], recent[IDS + 1]; };
+struct view { char text[IDS + 1][160], tags[IDS + 1][160], recent[IDS + 1], syn[200]; };
 
 static struct file files[96];
 static int nfiles;
@@ -39,6 +39,9 @@ static int add_tag(long id, const char *k, void *out)
 static int add_recent(long id, const char *ts, const char *keys, const char *v, void *out)
 { (void)ts; (void)keys; (void)v; if (id >= 1 && id <= IDS) ((char *)out)[id] = 1; return 0; }
 
+static int add_syn(const char *group, void *out)
+{ strcat(out, "<"); strncat(out, group, 20); strcat(out, ">"); return 0; }
+
 static void look(ais *a, struct view *w)
 {
     long i;
@@ -50,6 +53,7 @@ static void look(ais *a, struct view *w)
             ais_keys_of_ids(a, &i, 1, add_tag, w->tags[i]);
     }
     ais_timeline(a, 0, 2 * IDS, NULL, NULL, add_recent, w->recent);
+    ais_synonyms(a, add_syn, w->syn);
 }
 
 /* Read every file under DIR/REL into files[] (KEEP), or remove them all. */
@@ -78,7 +82,7 @@ static void walk(const char *rel, int keep)
             struct file *f = &files[nfiles++];
             FILE *fp = fopen(path, "rb");
             snprintf(f->name, sizeof f->name, "%.63s", sub);
-            f->data = malloc((size_t)st.st_size + 1);
+            f->data = calloc((size_t)st.st_size + 1, 1);
             f->n = fp ? (long)fread(f->data, 1, (size_t)st.st_size, fp) : 0;
             if (fp) fclose(fp);
         }
@@ -135,6 +139,8 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
     int index = !strncmp(f->name, "idx/", 4);
     /* an id gone from "multi" with its whole line shows only at a compaction (LAYOUT.md) */
     int whole = !strcmp(f->name, "multi") && kind == 3 && at > 0 && f->data[at - 1] == '\n';
+    int syn = !strcmp(f->name, "synonyms");         /* aa=bb, then yy=zz */
+    long line2 = syn ? strchr(f->data, '\n') - f->data + 1 : 0;
     char hit[IDS + 1] = {0}, *d;
     struct view w;
     ais a;
@@ -164,6 +170,8 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
                 fail(f, how, at, whens[r], DELNOW, "cannot be deleted");
             if (!hit[EDITNOW] && ais_set_value(&a, EDITNOW, "text 10", "edited 10") != 0)
                 fail(f, how, at, whens[r], EDITNOW, "cannot be edited");
+            if (ais_synonym_add(&a, "mm", "nn") != 0)
+                fail(f, how, at, whens[r], 0, "a synonym is refused");
         } else if (ais_compact(&a) != 0) {
             fail(f, how, at, whens[r], 0, "compaction fails");
         }
@@ -172,6 +180,9 @@ static void one_case(struct file *f, int kind, long at, const struct view *was)
         if (now > 0 && now <= IDS &&
             (strcmp(w.text[now], "<saved after>") != 0 || strstr(w.tags[now], " new") == NULL))
             fail(f, how, at, whens[r], now, "was just saved and is not there");
+        if (strstr(w.syn, "<mm nn>") == NULL || (at >= line2 && strstr(w.syn, "<aa bb>") == NULL) ||
+            ((!syn || end < line2) && strstr(w.syn, "<yy zz>") == NULL))
+            fail(f, how, at, whens[r], 0, "a synonym is lost");
         if (w.text[DELNOW][0])
             fail(f, how, at, whens[r], DELNOW, "was just deleted and is there");
         if (!hit[EDITNOW] && strcmp(w.text[EDITNOW], "<edited 10>") != 0)
@@ -226,6 +237,8 @@ int main(int argc, char **argv)
     ais_put(&a, "t5 all", "text 05");               /* deleted, then saved again */
     ais_del(&a, 11);
     ais_del(&a, 12);
+    ais_synonym_add(&a, "aa", "bb");
+    ais_synonym_add(&a, "yy", "zz");
     look(&a, &was);
     ais_close(&a);
     walk("", 1);

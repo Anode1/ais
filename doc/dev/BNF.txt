@@ -143,6 +143,11 @@ INDEX/edits     -- in-place value edits. REAL DATA for the same reason as tomb:
 <edits_file>   ::= ( <edits_line> "\n" )*
 <edits_line>   ::= <ts> "|" <hash> "|" <value>   ? the value hashing to <hash> became <value> ?
 
+INDEX/synonyms  -- tags a search reads as one, one line per pair, sorted, the lesser
+                   tag first, both folded. REAL DATA. Exported as "Y|" and the line.
+<synonyms_file> ::= ( <synonyms_line> "\n" )*
+<synonyms_line> ::= <ts> "|" <key> "|" [ <key> ]        ? without: the tag left its group ?
+
 INDEX/mts:       when each record was last edited on this device. Never exported.
 INDEX/sts:       the time a record must export at after surviving a peer's
                    delete. Both are fixed-width slot files, like <off_file>:
@@ -166,7 +171,7 @@ INDEX/syncfolder: the folder the GUI syncs with
 ---- editable batch format (--dump / --import) -------------------------------
 `ais --dump` emits <kv_line>; `ais --import` (feed.c:feed_import_from) reads
 <import_line>, skipping blanks and "#" comments. An import line is EITHER a merge
-line (the prefixed export-wire forms `A|`/`D|`/`K|`/`T|`/`E|`/`C|`/`M|`/`B|` that
+line (the prefixed export-wire forms `A|`/`D|`/`K|`/`T|`/`E|`/`C|`/`M|`/`B|`/`Y|` that
 `--export` emits, <merge_line> below) OR
 <kv_line>, the CLI's own argument grammar. The parser tries the merge forms FIRST.
 
@@ -201,7 +206,7 @@ and that ambiguity is precisely why the format changed. See FORMAT_V2.md.
 <vmark>        ::= "-v" | "--value"
 <legacy_line>  ::= <keys> "|" <value> | <id> "|" <keys> "|" <value>   ? pre-v2 ?
 <merge_line>   ::= <add_line> | <del_line> | <detach_line> | <attach_line>
-                 | <edit_line> | <ctime_line> | <link_line> | <blob_section>
+                 | <edit_line> | <ctime_line> | <link_line> | <blob_section> | <synonym_line>
 <add_line>     ::= "A|" ( <ts> )? "|" <keys> "|" <value>   ? add; empty <ts> = oldest ?
 <del_line>     ::= "D|" <ts> "|" <hash>                     ? record tombstone ?
 <detach_line>  ::= "K|" <ts> "|" <hash> "|" <key>           ? per-key detach (ktomb) ?
@@ -209,6 +214,7 @@ and that ambiguity is precisely why the format changed. See FORMAT_V2.md.
 <edit_line>    ::= "E|" <ts> "|" <hash> "|" <value>         ? the value hashing to <hash> became <value>; emitted before the records ?
 <ctime_line>   ::= "C|" <ts> "|" <hash>                     ? the record's true creation time, when its add line carries a raised <ts> ?
 <link_line>    ::= "M|" <ts> "|" <hash> "|" <value>         ? another link on the record whose FIRST value hashes to <hash> ?
+<synonym_line> ::= "Y|" <synonyms_line>
 <blob_section> ::= "B|" <relpath> "|" <size> "\n" <size raw bytes>   ? a document body ?
 
 <hash>         ::= [:xdigit:]+   ? FNV-1a 64-bit hex of the record's <value> (MERGE.md) ?

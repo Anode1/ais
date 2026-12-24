@@ -186,7 +186,7 @@ libais.so: $(LIBSRC)
 # out (no CLI, listening sockets, or tty in a browser). embed.c reaches due.c
 # (ais_due) and import.c (import_links_fp); nm on the objects lists what the
 # seam pulls in when a module is added.
-WASM_SRC     = embed.c ais.c store.c post.c key.c merge.c compact.c stats.c find.c doc.c locate.c log.c \
+WASM_SRC     = embed.c ais.c store.c post.c key.c merge.c compact.c stats.c find.c syn.c doc.c locate.c log.c \
                due.c import.c sync.c feed.c secret.c b64.c win.c crypto/ais_crypto.c crypto/monocypher.c
 WASM_OUT     = ../app/engine/ais.js
 WASM_EXPORTS = _ais_embed_open,_ais_embed_close,_ais_embed_store,_ais_embed_recall,_ais_embed_timeline,_ais_embed_tags,_ais_embed_tags_prefix,_ais_embed_del,_ais_embed_update,_ais_embed_free,_malloc,_free

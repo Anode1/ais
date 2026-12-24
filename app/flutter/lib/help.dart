@@ -42,6 +42,14 @@ const _sets = (
       "tag's menu has Rename tag and Remove tag; both keep the items."
 );
 
+const _synonyms = (
+  'Synonyms',
+  'If you file things sometimes under pass and sometimes under password, '
+      "choose Synonyms in a tag's menu on the Tags view and add the other. A "
+      'search for either then finds the items of both. The items keep their own '
+      'tags.'
+);
+
 const _projects = (
   'Projects',
   'A project is a tag you work in for a while. Make it the project, in a '
@@ -88,6 +96,7 @@ const helpSections = <(String, String)>[
   _reminders,
   _find,
   _sets,
+  _synonyms,
   _projects,
   _secrets,
   (
@@ -118,6 +127,7 @@ const helpSectionsIos = <(String, String)>[
   _reminders,
   _find,
   _sets,
+  _synonyms,
   _projects,
   _secrets,
   (

@@ -182,6 +182,23 @@ above the main one, with writes held back while it runs; and in place when the
 caller cannot wait (a view change, a sync starting, the app leaving), which
 holds the screen for the same seconds on a set of thousands.
 
+## Synonyms
+
+A Tags row's menu has Synonyms: a sheet (the app: a dialog) with the tag's other
+names, a cross on each, and a field that adds one. A change is written at once and
+the sheet stays open. What reads synonyms as one tag, and what does not:
+
+| One tag | The exact tag |
+|---|---|
+| a search, all tags or any | a Tags row's count |
+| Recent and text search inside a project | Remove tag, Rename tag |
+| Delete all these items, which names them: "found by pass (also password)" | Delete N items under a tag (web pages) |
+| the count of items that also have other tags | Sync this tag |
+
+The row of a tag with synonyms shows them after its name: "pass = password".
+Renaming a tag gives the new name the old one's place among them. A full sync carries them
+(MERGE.md, "Synonyms").
+
 ## Reference shots
 
 Both web pages, one index, one viewport (1024x820), `#timeline`:

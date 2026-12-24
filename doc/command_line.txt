@@ -52,6 +52,11 @@ COMMANDS (--word; operands are bare args, values via -v; an ID is the number
   ais --del ID                   delete record ID (no live record ID: exit 1)
   ais --untag KEY                remove the tag KEY, KEEPING every record
   ais --del-under KEY            DELETE every record filed under KEY (not just the tag)
+  ais --synonym KEY OTHER...     make tags synonyms: a recall by any of them finds the
+                                 records of all. The records keep their own tags;
+                                 --untag, --del-under and --just take the exact tag
+  ais --synonym [KEY]            list the synonyms, or those of KEY
+  ais --del-synonym KEY          KEY is a tag of its own again
   ais --dedupe-docs              DELETE documents that are byte-for-byte copies of another
                                  (a sync before v0.3.20 minted X, X-1, X-1-1: X stays)
   ais --dump | --keys | --stats  print records / list keys / counts

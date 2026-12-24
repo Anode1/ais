@@ -21,6 +21,8 @@ is hashed: every file is plain text, readable, greppable, repairable by hand.
                       already existed (ktomb's mirror image)
       edits           in-place value edits: ts|hash|value, one per edit, kept like
                       tomb and exported as E| (MERGE.md)
+      synonyms        tags a search reads as one: ts|tag|tag, and ts|tag| for a tag
+                      that left its group (below)
       foldsync        DEVICE-LOCAL: shared folders this device has synced with, one
                       absolute path per line (never synced, never exported)
       syncfolder      DEVICE-LOCAL: the folder the GUI syncs with (written by the app)
@@ -43,7 +45,7 @@ warning with the byte offset where the line starts.
 with zeros for some of its bytes, a full disk a last line cut short, and what is
 left can name another record (`12` of `123`). So:
 
-- `tomb`, `ktomb`, `katt`, `edits` and the posting lists are read through
+- `tomb`, `ktomb`, `katt`, `edits`, `synonyms` and the posting lists are read through
   `store_side_gets`: a line counts when it ends in a newline and holds no zero
   byte. Appends go through `store_side_append`, which first cuts off a torn end,
   so the new line does not join it.
@@ -70,6 +72,29 @@ the save time, written on every put as UTC to the second, `YYYY-MM-DDThh:mm:ssZ`
 encoded keys. `value` is the literal resource: a URL, URI, absolute path, or a
 path relative to INDEX (relative keeps the whole INDEX portable). Because ids are
 monotonic, the store is physically in id order.
+
+### synonyms
+
+`pass` and `password` may name one thing. A line `ts|pass|password` says so since `ts`:
+the two keys folded, the lesser first, one line per pair, sorted. A line `ts|pwd|` says
+that `pwd` left its group at `ts`: a pair holds while it is later than that of either
+tag. A group is every tag connected by pairs that hold. Taking a tag out writes its
+`ts|tag|`, and a pair between those it connected, as old as the pairs it replaces
+(`ais_synonym_del`). Of two lines about the same thing the later stays (`syn_put`). They
+travel as `Y|` (MERGE.md).
+
+An add stops at 32 tags in a group. A sync can join two groups into a longer one, of
+which a search reads 128, and one search opens the posting lists of 128 tags at most:
+past that `ais_search` fails.
+
+The records keep the keys they were saved under, so removing a pair brings back every
+earlier answer, and an older release, which leaves the file alone, answers for the
+exact tag. The joining is at reading: `ais_search` and `ais_timeline_key` open the
+posting list of each tag of the group and take a record under any of them as under
+the key (`merge_run`'s terms). An index without the file pays one failed `fopen` per
+key. `ais_get` stays exact, and everything that acts on a tag asks it: `--untag`,
+`--del-under` and the shredding before it, `--just`, the due rows. A tag's count is
+its own. `ais_rename_key` gives the new name the old one's place in its group.
 
 ### mts, the edit clock
 
@@ -517,7 +542,7 @@ time, so `ls blobs/` reads chronologically; the random tag is what stops two
 DEVICES minting one name for two documents, and a same-second doc on the same
 device still gets a `-N` suffix), and `put`s that relative path as the value. The engine stays
 oblivious (it stores a path like any other); `doc.c` owns blob placement
-(`ais_doc_blobname_ext`). `blobs/` is REAL DATA, not rebuildable, as are `tomb`, `ktomb`, `katt`,
+(`ais_doc_blobname_ext`). `blobs/` is REAL DATA, not rebuildable, as are `tomb`, `ktomb`, `katt`, `synonyms`,
 `mts` and `sts` (lose `sts` and a record that survived a peer's delete is simply
 deleted again on the next sync; lose `katt` and a tag put back on is removed again by
 the peer that removed it); only
@@ -560,6 +585,7 @@ the duration of one mutating op. The model, and `next_id` under it:
     compact.c/.h   tombstones, the ktomb/katt/edits logs, the mts/sts slots, and
                    compaction
     find.c/.h      substring search over values (case folded, streaming)
+    syn.c/.h       synonyms: the pairs, the group a tag is in, and the later-wins rule
     due.c          reminders: which due:DATE keys have elapsed on a given day, and
                    their live records through ais_get (nothing of its own on disk)
     stats.c/.h     live records, keys and tombstones, counted in one pass
@@ -650,7 +676,10 @@ flag selects a command; else `-v`/`-i` mean store; else recall the keys.
     ais [-f DIR] --del-under KEY       DELETE every record filed under KEY
                                        (--del-key is the old name, kept as an alias)
 
-The two are one keystroke apart and opposite in consequence; GUI.md carries the
+    ais [-f DIR] --synonym [KEY [OTHER...]]  make OTHER synonyms of KEY; list them
+    ais [-f DIR] --del-synonym KEY     KEY is a tag of its own again
+
+`--untag` and `--del-under` are one keystroke apart and opposite in consequence; GUI.md carries the
 locked wording every surface uses and the web-GUI obligations.
 
     ais [-f DIR] --del ID | --dump | --keys | --stats | --compact

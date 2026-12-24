@@ -1,8 +1,8 @@
 #!/bin/sh
-# ffi-abi.sh -- names the code must not use, each one a defect that shipped.
+# ffi-abi.sh -- names the code must not use, each one a defect that was found.
 #
 # Every rule is a grep, so it runs with no device and no toolchain. A rule is
-# added when a bug of its class is found, with the build it broke.
+# added when a bug of its class is found.
 #
 # 1. The Dart binding fixes no integer at 64 bits. c/embed.h passes ids and
 #    counts as `long`, 32 bits on armeabi-v7a and on 64-bit Windows; bound as
@@ -19,6 +19,8 @@
 #    main.c goes through id_operand.
 # 6. A cast to time_t sits in a file that tests sizeof(time_t): it is 32 bits
 #    on armeabi-v7a, where an import date past 2038 came out as 1963.
+# 7. A file that calls rename() includes win.h: the Windows C library's own
+#    fails when the target exists, so a side file there is written once only.
 #
 # Exit 0 = pass, 1 = fail.
 
@@ -51,5 +53,10 @@ for f in $(grep -lE '\(time_t\)' "$root"/c/*.c | grep -v '/tests\.c$'); do
         bad "rule 6: $f casts to time_t without testing sizeof(time_t)"
 done
 
-[ $rc -eq 0 ] && echo "  ok   6 rules hold"
+for f in $(grep -lE '\brename\(' "$root"/c/*.c | grep -v '/tests\.c$'); do
+    grep -q '^# *include "win.h"' "$f" ||
+        bad "rule 7: $f calls rename() without win.h"
+done
+
+[ $rc -eq 0 ] && echo "  ok   7 rules hold"
 exit $rc

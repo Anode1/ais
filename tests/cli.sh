@@ -2225,6 +2225,37 @@ okempty "symblob: the link itself is gone, the target is not" \
 fi
 rm -rf "$SY"
 
+# ---- synonyms: a recall reads the tags as one, what takes a tag does not ----
+SN=$(mktemp -d "${TMPDIR:-/tmp}/ais_syn.XXXXXX") || exit 2
+"$AIS" -f "$SN" -v "bank code" pass bank >/dev/null
+"$AIS" -f "$SN" -v "mail code" password mail >/dev/null
+okeq    "synonym: --synonym prints the group"                "pass password" \
+        "$("$AIS" -f "$SN" --synonym password pass)"
+okeq    "synonym: either tag finds both records"             "1|bank code
+2|mail code"            "$("$AIS" -f "$SN" PASS)"
+okeq    "synonym: with another tag"                          "2|mail code" \
+        "$("$AIS" -f "$SN" pass mail)"
+okeq    "synonym: --untag counts the exact tag"              "untagged 1" \
+        "$("$AIS" -f "$SN" --untag pass -y)"
+okeq    "synonym: the list survives a compaction"            "pass password" \
+        "$("$AIS" -f "$SN" --compact -y >/dev/null; "$AIS" -f "$SN" --synonym)"
+"$AIS" -f "$SN" --update 1 pass >/dev/null
+"$AIS" -f "$SN" --del-under pass -y >/dev/null 2>&1
+okeq    "synonym: --del-under deletes under the exact tag"   "2|mail code" \
+        "$("$AIS" -f "$SN" pass)"
+"$AIS" -f "$SN" --del-synonym pass
+okeq    "synonym: a tag without one: --del-synonym says so"  "'sypo' has no synonym
+1"                      "$("$AIS" -f "$SN" --del-synonym sypo 2>&1; echo $?)"
+okeq    "synonym: one bad tag in a list, and none is added"  "1 0" \
+        "$("$AIS" -f "$SN" --synonym good better 'b ad' >/dev/null 2>&1; echo "$?" "$("$AIS" -f "$SN" --synonym | grep -c good)")"
+okeq    "synonym: --del-synonym, and the tag is its own"     "1" \
+        "$("$AIS" -f "$SN" pass >/dev/null; echo $?)"
+okeq    "synonym: a tag without one exits 1"                 "1" \
+        "$("$AIS" -f "$SN" --synonym pass >/dev/null 2>&1; echo $?)"
+ok      "synonym: two spellings of one tag are refused"      "not two tags" \
+        "$("$AIS" -f "$SN" --synonym pass Pass 2>&1)"
+rm -rf "$SN"
+
 # ---- a store line past AIS_LINE_MAX is one corrupt line, never two records --
 # Read with fgets it came back as a head and a TAIL, and a tail that parsed
 # became a live record the file never held, which --compact then wrote in.

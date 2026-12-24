@@ -300,7 +300,8 @@ int  ais_untag_key(ais *a, const char *key);
  * most AIS_KEY_NAME_MAX bytes, no blank, comma or '|', no leading '-', and not
  * the key KEY is filed as (Trip and trip are one key, a/b and a_b too). Every
  * record's edit time is stamped, as ais_untag_key does, so the rename outranks
- * a peer's earlier delete of it. Returns the number of records renamed (>= 0), or
+ * a peer's earlier delete of it. TO takes KEY's place among its synonyms, so they
+ * still find these records. Returns the number of records renamed (>= 0), or
  * -1 on error or a refused TO. */
 int  ais_rename_key(ais *a, const char *key, const char *to);
 
@@ -325,6 +326,26 @@ int  ais_get(ais *a, char *const keys[], int nkeys, ais_mode mode,
  * stays O(nkeys). Returns 0, or -1 on error. */
 int  ais_get_page(ais *a, char *const keys[], int nkeys, ais_mode mode,
                   long after, int count, ais_id_cb cb, void *ctx);
+
+/* ais_get_page for a search: a key stands for its synonyms too (below), so a record
+ * under any of them counts as under it. Fails when the keys stand for more than 128
+ * tags that have records. ais_get and ais_get_page answer for the exact
+ * keys, and whatever deletes, removes a tag or shares one asks them. */
+int  ais_search(ais *a, char *const keys[], int nkeys, ais_mode mode,
+                long after, int count, ais_id_cb cb, void *ctx);
+
+/* Synonyms: tags that a search reads as one (LAYOUT.md, "synonyms"). No record
+ * changes, so a synonym taken away leaves every search as it was before.
+ *
+ * Make KEY and OTHER synonyms, with all that either has already. Neither needs a
+ * record yet. 0, also when they were before; -1 when it cannot be written; -2 when
+ * the group would have more than AIS_SYN_MAX tags (syn.h); -3 when one is not one tag
+ * (ais_rename_key's rule for TO) or both are the same. */
+int  ais_synonym_add(ais *a, const char *key, const char *other);
+
+/* Take KEY out of its group; the others stay synonyms. 0; 1 when it has none; -1 on
+ * error. */
+int  ais_synonym_del(ais *a, const char *key);
 
 /* Callback for ais_record(): receives each value/link of one record. */
 typedef int (*ais_val_cb)(long id, const char *value, void *ctx);
@@ -352,6 +373,10 @@ typedef int (*ais_key_cb)(const char *key, void *ctx);
  * stop code, or -1 past 65536 keys or on allocation failure. Buffers the key names
  * (bounded by AIS_KEY_MAX each) in one heap block to sort them. */
 int  ais_keys(ais *a, ais_key_cb cb, void *ctx);
+
+/* Each group of synonyms once: its tags in one string, alphabetical, a space between.
+ * Returns 0, the callback's stop code, or -1. */
+int  ais_synonyms(ais *a, ais_key_cb cb, void *ctx);
 
 /* Stream every live record (tombstones merged out) to `out`, one per line. */
 void ais_dump(ais *a, FILE *out);

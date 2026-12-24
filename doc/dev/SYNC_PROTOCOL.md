@@ -23,6 +23,7 @@ URL); `ais --import <url> --token T` pulls and merges. Blob transfer is done (be
                              D|ts|hash         (record tombstones)
                              K|ts|hash|key     (key-detaches)
                              T|ts|hash|key     (key-ATTACHES; K|'s mirror)
+                             Y|ts|tag|tag      (synonyms; Y|ts|tag| left them)
                              │
                        aisc_seal_key(k_seal)    k_seal = subkey(token,"seal");
                              │                  the token itself is NEVER sent
@@ -66,6 +67,7 @@ Only the real, non-rebuildable data:
     edits      in-place value edits (E|)
     ktomb      key-detaches (K|)
     katt       key-attaches (T|)
+    synonyms   tags a search reads as one (Y|)
     blobs/     documents saved by `doc` (only the bodies a live record points at)
 
 `sts` reaches the stream only as a raised `A|` time with its `C|`. NOT `idx/`, `off`,
@@ -142,7 +144,7 @@ Inside the sealed blob, the *plaintext* is versioned and self-describing:
     blob section  zero or more  B|blobs/<name>|<size>\n  headers, each followed by <size> raw
                   bytes: the doc blob FILES themselves. The section ends at the first line
                   that does not start with "B|".
-    record stream the feed_export text (E|, C|, A|, M|, D|, K|, T|; the verbs below), from there to end of
+    record stream the feed_export text (E|, C|, A|, M|, D|, K|, T|, Y|; the verbs below), from there to end of
                   payload, unchanged from the one-way format, so this byte-0 gate is the
                   only thing an older peer would trip on.
 
@@ -174,7 +176,8 @@ tombstone, and `M|ts|hash|value` for every extra link on a multi-value record (e
 the extra line sits in the store, which may be after other records' `A|`);
 record tombstones (`D|ts|hash`); per-key detaches (`K|ts|hash|key`); and per-key ATTACHES (`T|ts|hash|key`),
 which say when a key went onto a record that already existed: without them a key any
-device had once detached could never be re-attached anywhere in the mesh.
+device had once detached could never be re-attached anywhere in the mesh; synonyms last
+(`Y|ts|tag|tag`, and `Y|ts|tag|` for a tag that left its group).
 
 The `E|` lines precede the adds so a peer edits its record before the `A|` for the new
 value can create a second one (`MERGE.md`).

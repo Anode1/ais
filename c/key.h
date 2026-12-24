@@ -40,6 +40,10 @@ int key_encode(const char *key, char *out, size_t outsz);
  * an index it wrote is filed under. */
 int key_encode_v1(const char *key, char *out, size_t outsz);
 
+/* Is KEY one tag as a person may type it: not empty, at most AIS_KEY_NAME_MAX bytes,
+ * no blank, comma or '|', no leading '-'? */
+int key_is_one(const char *key);
+
 /* Has S a byte outside ASCII? Only such a key can differ between the two. */
 int key_beyond_ascii(const char *s);
 

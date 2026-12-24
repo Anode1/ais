@@ -16,6 +16,7 @@
 #include "merge.h"
 #include "post.h"
 #include "store.h"
+#include "syn.h"
 #include "win.h"          /* rename() -> MoveFileEx shim on native Windows; empty on POSIX */
 
 const char *ais_version(void)
@@ -1686,19 +1687,33 @@ int ais_untag_key(ais *a, const char *key)
     return untag_core(a, key, NULL);
 }
 
+/* The records went from KEY to TO, which takes KEY's place among its synonyms. */
+static AIS_NOINLINE void rename_synonyms(ais *a, const char *key, const char *to)
+{
+    syn_group g;
+
+    if (syn_of(a, key, &g) != 0 || g.n < 2)
+        return;
+    if (ais_synonym_del(a, key) != 0 ||
+        (!syn_has(&g, to) && ais_synonym_add(a, syn_key(&g, 1), to) != 0))
+        debug("'%s' did not take the place of '%s' among its synonyms", to, key);
+}
+
 int ais_rename_key(ais *a, const char *key, const char *to)
 {
     char from[AIS_KEY_MAX], enc[AIS_KEY_MAX];
+    int n;
 
-    if (key == NULL || key[0] == '\0' || to == NULL || to[0] == '\0' || to[0] == '-')
-        return -1;
-    if (strlen(to) > AIS_KEY_NAME_MAX || strpbrk(to, " \t\r\n,|") != NULL)
+    if (key == NULL || key[0] == '\0' || !key_is_one(to))
         return -1;
     if (key_encode(key, from, sizeof from) != 0 || key_encode(to, enc, sizeof enc) != 0)
         return -1;
     if (strcmp(from, enc) == 0)           /* "x -x" would only detach */
         return -1;
-    return untag_core(a, key, enc);
+    n = untag_core(a, key, enc);
+    if (n >= 0)
+        rename_synonyms(a, from, enc);
+    return n;
 }
 
 /* Find a local record whose value hashes to the target (record identity = value).
@@ -2045,31 +2060,45 @@ int ais_merge_detach(ais *a, const char *hash, const char *key, const char *ts)
     return rc;
 }
 
+/* The posting lists one recall reads at a time. The keys alone always fit. */
+#define GET_STREAMS_MAX (2 * AIS_KEYS_MAX)
+
+/* ais_get, each key standing for its synonyms too when JOIN. */
+static int get_run(ais *a, char *const keys[], int nkeys, ais_mode mode, int join,
+                   ais_id_cb cb, void *ctx)
+{
+    post_stream streams[GET_STREAMS_MAX];
+    int term[GET_STREAMS_MAX];
+    syn_group g;
+    int i, k, m, n = 0, rc = 0;
+
+    if (nkeys > AIS_KEYS_MAX)
+        nkeys = AIS_KEYS_MAX;
+    for (k = 0; k < nkeys && rc == 0; k++) {
+        g.n = 1;
+        if (join)
+            rc = syn_of(a, keys[k], &g);
+        for (m = 0; m < g.n && rc == 0; m++) {
+            if (n == GET_STREAMS_MAX ||      /* an error: a part would look like all */
+                post_open(a, join ? syn_key(&g, m) : keys[k], &streams[n]) != 0)
+                rc = -1;
+            else if (streams[n].alive)
+                term[n++] = k;
+            else
+                post_close(&streams[n]);     /* nothing under it */
+        }
+    }
+    if (rc == 0)
+        rc = merge_run(a, streams, n, term, nkeys, mode, cb, ctx);
+    for (i = 0; i < n; i++)
+        post_close(&streams[i]);
+    return rc;
+}
+
 int ais_get(ais *a, char *const keys[], int nkeys, ais_mode mode,
             ais_id_cb cb, void *ctx)
 {
-    post_stream streams[AIS_KEYS_MAX];
-    int i, opened = 0, rc;
-
-    if (nkeys <= 0)
-        return 0;
-    if (nkeys > AIS_KEYS_MAX)
-        nkeys = AIS_KEYS_MAX;
-
-    for (i = 0; i < nkeys; i++) {
-        if (post_open(a, keys[i], &streams[i]) != 0) {
-            rc = -1;
-            goto cleanup;
-        }
-        opened++;
-    }
-
-    rc = merge_run(a, streams, nkeys, mode, cb, ctx);
-
-cleanup:
-    for (i = 0; i < opened; i++)
-        post_close(&streams[i]);
-    return rc;
+    return get_run(a, keys, nkeys, mode, 0, cb, ctx);
 }
 
 /* ais_get emits ascending, so the cursor is just the last id shown: skip ids <=
@@ -2088,16 +2117,28 @@ static int getpage_cb(long id, void *vp)
     return (++g->n >= g->limit) ? 1 : 0;   /* page full: stop the merge */
 }
 
-int ais_get_page(ais *a, char *const keys[], int nkeys, ais_mode mode,
-                 long after, int count, ais_id_cb cb, void *ctx)
+static int get_page(ais *a, char *const keys[], int nkeys, ais_mode mode, int join,
+                    long after, int count, ais_id_cb cb, void *ctx)
 {
     struct getpage_ctx g;
     int rc;
     if (count <= 0)                   /* unbounded == plain ais_get */
-        return ais_get(a, keys, nkeys, mode, cb, ctx);
+        return get_run(a, keys, nkeys, mode, join, cb, ctx);
     g.after = after; g.limit = count; g.n = 0; g.cb = cb; g.ctx = ctx;
-    rc = ais_get(a, keys, nkeys, mode, getpage_cb, &g);
+    rc = get_run(a, keys, nkeys, mode, join, getpage_cb, &g);
     return (rc < 0) ? rc : 0;         /* our page-full stop (1) is a normal finish */
+}
+
+int ais_get_page(ais *a, char *const keys[], int nkeys, ais_mode mode,
+                 long after, int count, ais_id_cb cb, void *ctx)
+{
+    return get_page(a, keys, nkeys, mode, 0, after, count, cb, ctx);
+}
+
+int ais_search(ais *a, char *const keys[], int nkeys, ais_mode mode,
+               long after, int count, ais_id_cb cb, void *ctx)
+{
+    return get_page(a, keys, nkeys, mode, 1, after, count, cb, ctx);
 }
 
 /* Context for ais_record: forward callback only for the matching id. */
@@ -2637,10 +2678,11 @@ int ais_timeline_key(ais *a, const char *key, long before_id, int count,
 {
     struct tl_emit e;
     struct tl_entry *top;
+    syn_group g;
     long bound;
-    int useoff, rc = 0;
+    int useoff, m, rc = 0;
 
-    if (key == NULL || key[0] == '\0')
+    if (key == NULL || key[0] == '\0' || syn_of(a, key, &g) != 0)
         return -1;
     if (count <= 0)
         count = AIS_TL_DEFAULT;
@@ -2661,43 +2703,45 @@ int ais_timeline_key(ais *a, const char *key, long before_id, int count,
      * keeps them (a hand-edited posting need not be ascending), then their rows
      * newest first. A date range drops rows only once they are read, so a short
      * page takes another pass below the smallest id picked; the loop ends when
-     * the page is full or the posting had fewer ids than asked. A detached key
+     * the page is full or the postings had fewer ids than asked. A detached key
      * leaves the posting at once (ais_post_keys), so no ktomb check is needed. */
     while (e.emitted < count) {
         post_stream s;
         int n = 0, i;
 
-        if (post_open(a, key, &s) != 0) { rc = -1; break; }
-        for (; s.alive; post_next(&s)) {
-            long id = s.head;
-            int slot, t;
-            if (id <= 0 || id >= bound)
-                continue;
-            for (i = 0; i < n; i++)
-                if (top[i].id == id)
-                    break;
-            if (i < n)
-                continue;                        /* repeated in the posting */
-            if (n < count) {
-                slot = n;
-            } else {
-                slot = 0;
-                for (i = 1; i < n; i++)
-                    if (top[i].id < top[slot].id)
-                        slot = i;
-                if (id <= top[slot].id)
+        for (m = 0; m < g.n && rc == 0; m++) {   /* the tag, then its synonyms */
+            if (post_open(a, syn_key(&g, m), &s) != 0) { rc = -1; break; }
+            for (; s.alive; post_next(&s)) {
+                long id = s.head;
+                int slot, t;
+                if (id <= 0 || id >= bound)
                     continue;
+                for (i = 0; i < n; i++)
+                    if (top[i].id == id)
+                        break;
+                if (i < n)
+                    continue;                        /* repeated, or under a synonym too */
+                if (n < count) {
+                    slot = n;
+                } else {
+                    slot = 0;
+                    for (i = 1; i < n; i++)
+                        if (top[i].id < top[slot].id)
+                            slot = i;
+                    if (id <= top[slot].id)
+                        continue;
+                }
+                t = tomb_contains(a, id);
+                if (t < 0) { rc = -1; break; }
+                if (t == 1)
+                    continue;                        /* deleted */
+                top[slot].id = id;
+                top[slot].off = -1;
+                if (slot == n)
+                    n++;
             }
-            t = tomb_contains(a, id);
-            if (t < 0) { rc = -1; break; }
-            if (t == 1)
-                continue;                        /* deleted */
-            top[slot].id = id;
-            top[slot].off = -1;
-            if (slot == n)
-                n++;
+            post_close(&s);
         }
-        post_close(&s);
         if (rc < 0 || n == 0)
             break;
         qsort(top, (size_t)n, sizeof(top[0]), tl_id_desc);

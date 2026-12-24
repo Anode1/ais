@@ -34,8 +34,8 @@ static int merge_emit(ais *a, long id, ais_id_cb cb, void *ctx, int *stop)
     return 0;
 }
 
-int merge_run(ais *a, post_stream *streams, int nstreams, ais_mode mode,
-              ais_id_cb cb, void *ctx)
+int merge_run(ais *a, post_stream *streams, int nstreams, const int *term, int nterms,
+              ais_mode mode, ais_id_cb cb, void *ctx)
 {
     long last = 0;        /* last id emitted; guards against duplicates ... */
     int  have_last = 0;   /* ... within a stream (e.g. a hand-edited index) */
@@ -53,14 +53,12 @@ int merge_run(ais *a, post_stream *streams, int nstreams, ais_mode mode,
         emit = !(have_last && min == last);
 
         if (mode == AIS_AND) {
-            /* min must be present in every stream to survive the intersection */
-            all = 1;
-            for (i = 0; i < nstreams; i++) {
-                if (!streams[i].alive || streams[i].head != min) {
-                    all = 0;
-                    break;
-                }
-            }
+            /* min must be present in every term to survive the intersection */
+            int t;
+            for (all = 1, i = 0, t = 0; all && t < nterms; t++)
+                for (all = 0; i < nstreams && term[i] == t; i++)
+                    if (streams[i].alive && streams[i].head == min)
+                        all = 1;
             if (all && emit) {
                 if (merge_emit(a, min, cb, ctx, &stop) != 0)
                     return -1;

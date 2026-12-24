@@ -58,7 +58,7 @@ spec. See LAYOUT.md (format), BNF.txt (grammar).
 ## Sync: bidirectional export/import
 - Merge = `--export` one side, `--import` the other, both ways; two-way
   convergence in one round is the `--sync` verb. The shipped interchange is the
-  merge stream (`B| E| C| A| M| D| K| T|`, SYNC_PROTOCOL.md: record-level, tombstone-union,
+  merge stream (`B| E| C| A| M| D| K| T| Y|`, SYNC_PROTOCOL.md: record-level, tombstone-union,
   timestamp last-writer-wins); the `+/-` key patch below remains planned, not the wire
   format today.
 - Adds union losslessly (a grow-only CRDT, no clock). Removes propagate as

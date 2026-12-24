@@ -69,7 +69,8 @@ model cannot tell a rewritten limit from the one it asked for. An argument no
 tool has is refused naming the ones it takes, since an invented `since` on
 `timeline` would otherwise be answered with the whole index and read as filtered.
 `match` is `all` or `any` and nothing else. Keys fold case, in recall as in
-find: `café` and `CAFÉ` are one key, `cafe` is another.
+find: `café` and `CAFÉ` are one key, `cafe` is another. In recall a key stands for
+its synonyms too (`ais --synonym`).
 
 ## What comes back
 

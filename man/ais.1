@@ -51,7 +51,7 @@ ais \- associative index: save values under keys, get them back by keys
 .B ais
 .RB [ \-f
 .IR DIR ]
-.BR \-\-del | \-\-set | \-\-del-under | \-\-dedupe-docs | \-\-untag | \-\-dump | \-\-keys | \-\-stats | \-\-timeline | \-\-due | \-\-tags | \-\-compact | \-\-export | \-\-import | \-\-import-interactively | \-\-import-bookmarks | \-\-import-keep | \-\-sync | \-\-sync-folder | \-\-where | \-\-project | \-\-switch | \-\-indexes | \-\-forget | \-\-default | \-\-serve | \-\-mcp | \-\-init
+.BR \-\-del | \-\-set | \-\-del-under | \-\-dedupe-docs | \-\-untag | \-\-synonym | \-\-del-synonym | \-\-dump | \-\-keys | \-\-stats | \-\-timeline | \-\-due | \-\-tags | \-\-compact | \-\-export | \-\-import | \-\-import-interactively | \-\-import-bookmarks | \-\-import-keep | \-\-sync | \-\-sync-folder | \-\-where | \-\-project | \-\-switch | \-\-indexes | \-\-forget | \-\-default | \-\-serve | \-\-mcp | \-\-init
 .RI [ ARG ]
 .SH DESCRIPTION
 .B ais
@@ -273,6 +273,17 @@ mean by "delete a key". Reversible: re-attaching the key restores it, and
 it propagates to synced peers. A record whose only key was KEY stays in the
 index, reachable by
 .BR \-\-find " and " \-\-timeline .
+.TP
+.B \-\-synonym \fR[\fIKEY\fR [\fIOTHER\fR...]]
+Make each OTHER a synonym of KEY: a recall by any of them finds the records of all.
+A record keeps the keys it has, and a key needs no record yet.
+.BR \-\-untag ", " \-\-del-under " and " \-\-just
+still take the exact key. A group holds 32 keys. With KEY alone, print its group;
+without, every group, one per line.
+.TP
+.B \-\-del-synonym \fIKEY\fR
+KEY is a key of its own again. The others of its group stay synonyms. Exit 1 when it
+had none.
 .TP
 .B \-\-doc \fR[\fIKEY ...\fR]
 Save standard input as a document: write it to

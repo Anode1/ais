@@ -768,7 +768,7 @@ static void tool_recall(ais *a, const jdoc *d, int args, const struct req *q)
     char msg[160];
     struct sink s;
     long want;
-    int nkeys, mi;
+    int nkeys, mi, rc;
 
     if (args_ok(d, args, q, "recall", "keys match limit") != 0)
         return;
@@ -800,8 +800,8 @@ static void tool_recall(ais *a, const jdoc *d, int args, const struct req *q)
         return;
     sink_init(&s, a, want);
     text_open(q);
-    ais_get_page(a, kv, nkeys, mode, 0, (int)(want + 1), on_id, &s);
-    rows_done(&s, "no match");
+    rc = ais_search(a, kv, nkeys, mode, 0, (int)(want + 1), on_id, &s);
+    rows_done(&s, rc < 0 ? "the search failed" : "no match");
     text_close(0);
 }
 
@@ -1173,6 +1173,7 @@ static const char TOOLS[] =
     "Returns one 'id|value' per line. "
     "Keys are the user's vocabulary, not a fixed namespace: call tags first if you do not know them, "
     "and keys fold case, so Venice finds venice; an accent is not folded. "
+    "A key the user gave a synonym finds the synonym's records too. "
     "A wrong key returns nothing rather than something plausible. "
     "A value starting with 'blobs/' is a document file, named relative to the index directory "
     "given above; one that does not resolve inside that directory comes back withheld. "

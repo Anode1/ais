@@ -379,6 +379,8 @@ and `--import <url>` consumes), NOT `--dump` output:
     E|<ts>|<hash>|<value>      # an in-place edit: the value hashing to <hash> became <value>
     M|<ts>|<hash>|<value>      # another link on the record whose first value hashes to <hash>
     B|blobs/<name>|<size>      # a document body: the header, then <size> raw bytes
+    Y|<ts>|<tag>|<tag>         # the two tags are synonyms, a line of `synonyms`
+    Y|<ts>|<tag>|              # the tag left its group
 
 The `K|` line carries a per-key detach: `<hash>` is the record's content hash and `<key>` is
 the single (encoded) key to strip, removed at `<ts>`. Like `D|` it is a portable, content-addressed
@@ -389,10 +391,20 @@ whole-record delete does, but scoped to one key, leaving the record and its othe
 `--import` applies `A` lines via `put`, `D` lines via the tomb/suppress path, `K` lines via
 `ais_merge_detach` (the `ktomb`/key-suppress path), `T` via `ais_merge_attach_many`, `E` via
 `ais_merge_edit`, `M` via `ais_merge_addval`, `C` as the next `A`'s attach time, and `B` by
-placing the body under `blobs/`, all under last-write-wins. A plain (unprefixed)
+placing the body under `blobs/`, `Y` via `syn_merge`, all under last-write-wins. A plain (unprefixed)
 line fed to `--import` from a file/stdin goes through `ais_put`, a local save stamped now
 (newest: it beats any tombstone and restamps a resurrected line), so a hand-edited or
 legacy dump still imports as adds.
+
+## Synonyms
+
+A `Y|` says that two tags are synonyms, or that one left its group (`LAYOUT.md`,
+"synonyms"). Each is a latest time, the later of two stays, and a pair as old as a
+leaving is over, so devices agree in whatever order they hear them. A tag taken out on
+one device is out on the others until it is made a synonym again; two tags taken out of
+one group on two devices are both out. A device on a release up to 0.3.48 skips
+the line with a notice and does not pass it on: two updated devices that meet only
+through it learn each other's synonyms once it is updated.
 
 ## Deletes resolve a batch at a time
 
@@ -449,7 +461,7 @@ against the ciphertext at leisure.
 | `B|` | the bodies of the documents whose lines are sent | placed when a line names it, removed again unless a live record holds that value once the line is merged; at most 4096 in one payload |
 | `A|` | line time, keys = TAG | taken if its keys hold TAG; filed under TAG alone (`ais_merge_put_key`) |
 | `M|` | the tag's records' further links | attached only to a record that carries TAG here, at the line's time lowered to this clock |
-| `E|` `C|` `D|` `K|` `T|` | never | dropped |
+| `E|` `C|` `D|` `K|` `T|` `Y|` | never | dropped |
 | a plain line, an unknown verb | never | dropped |
 
 `ais_merge_put_key` decides one arriving value:
@@ -500,8 +512,8 @@ Known and accepted:
   back to the device that made the edit;
 - a removal does not cross either. An item deleted or untagged on one side
   stays on the other, so a list kept level this way only grows;
-- a key is matched by `key_encode`, so `Shop` and `shop` are one tag and
-  `Рецепт` and `рецепт` are two;
+- a key is matched by `key_encode`, so `Shop` and `shop` are one tag, `Рецепт` and
+  `рецепт` too;
 - a `due:` key is refused as a scope: Done is a detach, and none crosses;
 - after `--compact --forget-deleted` a record deleted here returns at the next
   tag sync with a peer that still holds it.

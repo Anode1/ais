@@ -437,6 +437,10 @@ class RecallPage extends StatefulWidget {
   final int Function(String tag)? untagHook;
   // Same seam for Rename tag: how many items were renamed, -1 on error.
   final int Function(String tag, String to)? renameHook;
+  // Same seams for Synonyms: the engine's lines, and a change (OTHER null takes
+  // TAG out of its group) with the engine's code.
+  final String Function()? synonymsLookup;
+  final int Function(String tag, String? other)? synonymHook;
   // Same seams for Delete all these items: every id a search matches with how
   // many of them carry other tags, and the delete of a set (how many went).
   final (List<int>, int) Function(String sent, bool any)? matchIds;
@@ -460,6 +464,8 @@ class RecallPage extends StatefulWidget {
       this.syncTag,
       this.untagHook,
       this.renameHook,
+      this.synonymsLookup,
+      this.synonymHook,
       this.matchIds,
       this.deleteIdsHook,
       this.urlIsFar});
@@ -552,6 +558,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   // starts with it; the engine sees an ordinary tag. Kept per library in the
   // sidecar <dir>_project, beside _lastsync.
   String _project = '';
+  Synonyms _syn = const {}; // read again with every list a view loads
   bool _projectSaid = false; // engine-less stand-in for the <dir>_project_said flag
   bool _searchAll = false;   // the next search runs over all items, once
   String _resultScope = '';  // the project the shown results were searched in
@@ -849,6 +856,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final scope = _searchAll ? '' : _project;
     _searchAll = false;
     final sent = scope.isEmpty || _matchAny ? keys : '$scope $keys';
+    _loadSyn();
     final page = _recallHits(sent);
     final found = _findHits(_q.text.trim());
     _primeKeys([for (final h in page) h.id, for (final h in found) h.id]);
@@ -992,7 +1000,11 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   // Fresh tag-cloud load: the whole cloud in one engine call, the first page
   // shown, and the typed filter reset: text left in the field by an earlier
   // search is a query, not a filter on the cloud.
+  void _loadSyn() => _syn =
+      synonymLines(widget.synonymsLookup?.call() ?? _ais?.synonyms() ?? '');
+
   void _loadTags() {
+    _loadSyn();
     _tagFilter = null;
     _tagsTyped = '';
     final all = widget.tagCloud?.call() ?? _ais?.tags() ?? const <TagRow>[];
@@ -1027,6 +1039,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
 
   // Fresh timeline load: page one from the newest, within [_tlFrom, _tlTo].
   void _loadTimeline() {
+    _loadSyn();
     final page = widget.timelineLookup?.call(_project) ??
         widget.survival
             ?.timeline()
@@ -1755,8 +1768,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         .join(' ');
   }
 
-  bool _filedUnderKeys(String keys, String tag) =>
-      ' ${foldKey(keys)} '.contains(' $tag ');
+  bool _filedUnderKeys(String keys, String tag) => keysHold(keys, tag, _syn);
   bool _filedUnder(int id, String tag) => _filedUnderKeys(_keysFor(id), tag);
 
   String get _searchHint => _project.isEmpty
@@ -1818,7 +1830,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('Only items tagged $_resultScope. ',
+            Text(
+                'Only items tagged $_resultScope${alsoSynonyms(_syn, [_resultScope])}. ',
                 style: Theme.of(context)
                     .textTheme
                     .bodySmall
@@ -3555,6 +3568,34 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     ));
   }
 
+  // Synonyms from a Tags row: each change is written at once; the rows, the
+  // shared folder and the kept copy follow when the dialog closes.
+  Future<void> _synonyms(String tag) async {
+    if (_syncBlocks()) return;
+    setState(_loadSyn); // a rename settled by opening this moved the group
+    var changed = false;
+    await showDialog<void>(
+        context: context,
+        builder: (_) => _SynonymsDialog(
+              tag: tag,
+              synonyms: () => _syn,
+              count: (typed) => _tagNamed(typed, not: tag)?.count,
+              suggest: _tagMatches,
+              change: (t, other) {
+                final rc = widget.synonymHook?.call(t, other) ??
+                    _ais?.setSynonym(t, other) ??
+                    -1;
+                if (rc >= 0) changed = _backupDirty = true;
+                _loadSyn();
+                return rc;
+              },
+            ));
+    if (!changed || !mounted) return;
+    setState(() {});
+    _runFolderSync(silent: true);
+    _refreshBackupCopy();
+  }
+
   // Delete all these items, from the results' menu: every item the search
   // matches, counted once before the question, so what is confirmed is what
   // goes. Items found only by their text are not part of it.
@@ -3570,7 +3611,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             : await _ais!.matchIdsAsync(sent,
                 orMode: any,
                 scope: any ? scope : '',
-                named: any ? 0 : queryTagCount(sent));
+                named: any ? 0 : queryTagCount(sent, _syn),
+                syn: _syn);
     if (!mounted || ids.isEmpty || sent != _querySent) return;
     final n = ids.length;
     final ok = await showDialog<bool>(
@@ -3579,7 +3621,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
               scrollable: true,
               title: Text('Delete ${nItems(n)}?'),
               content: Text(deleteAllBody(
-                  n, queryWords(sent, any: any, scope: scope),
+                  n, queryWords(sent, any: any, scope: scope, syn: _syn),
                   others: others,
                   textRows: textRows)),
               actions: [
@@ -4885,15 +4927,28 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
           if (i >= tags.length) return _loadingFooter();
           final t = tags[i];
           final isProject = t.key == _project;
+          // a rename inside its Undo window: the engine has the old name still
+          final others = synonymsOf(_syn,
+              t.key == _groupFace?.showAs ? _groupFace!.hideTag! : t.key);
           return ListTile(
-            // One-line rows at 56dp whatever the platform's density default.
+            // One-line rows at 56dp whatever the platform's density default;
+            // a long tag with synonyms takes a second line.
             visualDensity: VisualDensity.standard,
             minTileHeight: 56,
             tileColor: isProject ? cs.primaryContainer : null,
             leading: Icon(isProject ? Icons.label : Icons.label_outline,
                 color: isProject ? cs.onPrimaryContainer : cs.onSurfaceVariant),
-            title: Text(t.key,
-                maxLines: 1,
+            title: Text.rich(
+                TextSpan(text: t.key, children: [
+                  if (others.isNotEmpty)
+                    TextSpan(
+                        text: '  = ${others.join(', ')}',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: isProject
+                                ? cs.onPrimaryContainer
+                                : cs.onSurfaceVariant)),
+                ]),
+                maxLines: others.isEmpty ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: isProject
                     ? TextStyle(
@@ -4921,6 +4976,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                     }
                   } else if (a == 'tag-sync') {
                     _tagSyncPane(t.key);
+                  } else if (a == 'synonyms') {
+                    _synonyms(t.key);
                   } else if (a == 'rename') {
                     _renameTag(t.key);
                   } else if (a == 'untag') {
@@ -4933,6 +4990,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
                       child: Text(isProject ? 'Leave project' : 'Make it the project')),
                   const PopupMenuItem(
                       value: 'tag-sync', child: Text('Sync this tag')),
+                  const PopupMenuItem(
+                      value: 'synonyms', child: Text('Synonyms')),
                   const PopupMenuItem(
                       value: 'rename', child: Text('Rename tag')),
                   const PopupMenuItem(
@@ -6208,6 +6267,148 @@ class _RenameTagDialogState extends State<_RenameTagDialog> {
         FilledButton(
             onPressed: check == RenameCheck.ok ? go : null,
             child: const Text('Rename')),
+      ],
+    );
+  }
+}
+
+// "Synonyms of TAG": the group with a cross on each, and a field that adds one.
+// It stays open, so several can be added in a row.
+class _SynonymsDialog extends StatefulWidget {
+  final String tag;
+  final Synonyms Function() synonyms; // as the engine has them now
+  final int? Function(String typed) count; // the items under a tag, null = no tag
+  final List<String> Function(String prefix) suggest;
+  final int Function(String tag, String? other) change; // the engine's code
+  const _SynonymsDialog(
+      {required this.tag,
+      required this.synonyms,
+      required this.count,
+      required this.suggest,
+      required this.change});
+  @override
+  State<_SynonymsDialog> createState() => _SynonymsDialogState();
+}
+
+class _SynonymsDialogState extends State<_SynonymsDialog> {
+  final _ctrl = TextEditingController();
+  final _focus = FocusNode();
+  final _entry = GlobalKey(); // the field, its message and the suggestions
+  Timer? _removed;
+  String? _problem;
+
+  @override
+  void dispose() {
+    _removed?.cancel();
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _change(String tag, String? other) {
+    final rc = widget.change(tag, other);
+    setState(() => _problem = synonymProblem(rc));
+    if (rc >= 0 && other != null) _ctrl.clear();
+  }
+
+  // A double tap takes one: the next chip has slid under the finger.
+  void _remove(String tag) {
+    if (_removed?.isActive ?? false) return;
+    _removed = Timer(const Duration(milliseconds: 400), () {});
+    _change(tag, null);
+  }
+
+  // The tag itself and what it has already are nothing to add.
+  List<String> _suggest(String prefix) {
+    final has = {foldKey(widget.tag), ...synonymsOf(widget.synonyms(), widget.tag)};
+    return widget.suggest(prefix).where((t) => !has.contains(t)).toList();
+  }
+
+  // A message or a suggestion that appears above the keyboard is scrolled to.
+  bool _grew(SizeChangedLayoutNotification _) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final at = _entry.currentContext;
+      if (at != null && at.mounted && _focus.hasFocus) {
+        Scrollable.ensureVisible(at,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      }
+    });
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final syn = widget.synonyms(), others = synonymsOf(syn, widget.tag);
+    final typed = _ctrl.text.trim();
+    final check = others.contains(foldKey(typed))
+        ? RenameCheck.same
+        : renameCheck(widget.tag, typed);
+    void add() {
+      if (check == RenameCheck.ok) _change(widget.tag, typed);
+      _focus.requestFocus();
+    }
+
+    return AlertDialog(
+      scrollable: true,
+      title: Text('Synonyms of ${widget.tag}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Tags that mean the same: a search for one finds the '
+              'items of all. The items keep their own tags.'),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final o in others)
+              InputChip(
+                label: Text(o),
+                visualDensity: VisualDensity.compact,
+                onDeleted: () => _remove(o),
+                deleteButtonTooltipMessage: 'Remove $o',
+              ),
+          ]),
+          NotificationListener<SizeChangedLayoutNotification>(
+            onNotification: _grew,
+            child: SizeChangedLayoutNotifier(
+              key: _entry,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(
+                  controller: _ctrl,
+                  focusNode: _focus,
+                  autofocus: others.isEmpty,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textCapitalization: TextCapitalization.none,
+                  onChanged: (_) => setState(() => _problem = null),
+                  onSubmitted: (_) => add(),
+                  decoration: InputDecoration(
+                    labelText: 'Another tag',
+                    errorText: _problem ??
+                        (check == RenameCheck.notOneTag ? renameNotOneTag : null),
+                    errorMaxLines: 3,
+                    helperText: check == RenameCheck.ok
+                        ? synonymHint(syn, typed, widget.count(typed))
+                        : null,
+                    helperMaxLines: 4,
+                  ),
+                ),
+                TagSuggestRow(
+                    controller: _ctrl,
+                    focusNode: _focus,
+                    lookup: _suggest,
+                    onCompleted: () => setState(() => _problem = null)),
+              ]),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close')),
+        FilledButton(
+            onPressed: check == RenameCheck.ok ? add : null,
+            child: const Text('Add')),
       ],
     );
   }

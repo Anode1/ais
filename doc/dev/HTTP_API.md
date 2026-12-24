@@ -17,9 +17,10 @@ shapes the CLI prints. A GUI that can be debugged with `curl` is the point.
 
 | Method | Path | Answers |
 | --- | --- | --- |
-| GET | `/api/get?keys=A+B[&or=1][&count=N][&after=ID][&meta=1]` | `id\|value` per line, one line per LINK; `meta=1` emits `id\|keys\|value` (the record's visible tags, space-separated, possibly empty) |
-| GET | `/api/find?q=TEXT[&key=TAG]` | `id\|value` per line: live records whose value contains TEXT as a case-insensitive substring, as `--find` prints; `key=` keeps only the records filed under TAG (the project). Values come verbatim from the store, so a document row is its `blobs/` path: the search covers stored values, not document bodies. Both pages append these after the tag matches, deduped by id, under one "Found in the text" separator |
-| GET | `/api/timeline?count=N[&before=ID][&from=D][&to=D][&key=TAG]` | `id\|ts\|keys\|value`, newest first; `key=` restricts the page to one tag (the project) |
+| GET | `/api/get?keys=A+B[&or=1][&syn=1][&count=N][&after=ID][&meta=1]` | `id\|value` per line, one line per LINK; `meta=1` emits `id\|keys\|value` (the record's visible tags, space-separated, possibly empty); `syn=1` reads a tag's synonyms as the tag. Without it the answer is for the exact tag, which is what a delete preview needs |
+| GET | `/api/find?q=TEXT[&key=TAG]` | `id\|value` per line: live records whose value contains TEXT as a case-insensitive substring, as `--find` prints; `key=` keeps only the records filed under TAG or a synonym (the project). Values come verbatim from the store, so a document row is its `blobs/` path: the search covers stored values, not document bodies. Both pages append these after the tag matches, deduped by id, under one "Found in the text" separator |
+| GET | `/api/timeline?count=N[&before=ID][&from=D][&to=D][&key=TAG]` | `id\|ts\|keys\|value`, newest first; `key=` restricts the page to one tag and its synonyms (the project) |
+| GET | `/api/synonyms` | one group of synonyms per line, its tags alphabetical, a space between |
 | GET | `/api/tags[?count=N&afterc=C&afterk=K]` | `count\|key`, busiest first |
 | GET | `/api/tags?prefix=P[&count=N]` | the N (1..32, default 6) busiest keys beginning with P, case folded, read from their own shard: the per-keystroke completion call |
 | GET | `/api/due` | `id\|ts\|keys\|value`, id ascending: every record under a `due:YYYY[-MM[-DD]]` key whose day has come, judged by the server's local day; empty when nothing is due |
@@ -69,8 +70,10 @@ thing you were protecting.
 | POST | `/api/untag?keys=KEY` | remove the tag, KEEP every record |
 | POST | `/api/del-under?keys=KEY` | DELETE every record filed under the tag |
 | POST | `/api/rename-tag?keys=OLD&to=NEW` | rename the tag on every record (`ais_rename_key`); replies `renamed N`. NEW that another tag has merges the two. 400 `cannot rename` when NEW is not one tag (empty, over 255 bytes, a blank, comma or `\|`, a leading `-`) or is filed as OLD is (`Trip` and `trip`, `a/b` and `a_b`) |
+| POST | `/api/synonym?keys=TAG&to=OTHER` | make the two tags synonyms, with all either has (`ais_synonym_add`); replies `done`. 400 `not two tags` by the rule for NEW above, 400 `too many synonyms` past 32 in a group, 500 `cannot write the synonyms` |
+| POST | `/api/del-synonym?keys=TAG` | take TAG out of its group; the others stay synonyms. Replies `done`, also when it had none; 400 `not one tag`, 500 as above |
 
-All three take **one** tag in `keys`, not the whitespace-separated list every
+All of them take **one** tag in `keys`, not the whitespace-separated list every
 other endpoint takes, and refuse a value containing whitespace with a 400.
 Folding `a b` to `a_b` and answering 200 for a tag that cannot exist is worse
 than saying no.

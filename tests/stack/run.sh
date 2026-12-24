@@ -85,7 +85,7 @@ check() {                       # check <mode> <label> <limit-KB>
         "$root/c/ais" -f "$idx" -v "two" alpha >/dev/null
         "$root/c/ais" -f "$idx" --del 2 -y >/dev/null       # a tomb, so the id set is read
         m=$mode
-    elif [ "$mode" = untag ] || [ "$mode" = rename ]; then
+    elif [ "$mode" = untag ] || [ "$mode" = rename ] || [ "$mode" = synonym ]; then
         "$root/c/ais" -f "$idx" --init >/dev/null
         "$root/c/ais" -f "$idx" -v "one" alpha apple >/dev/null
         "$root/c/ais" -f "$idx" -v "two" alpha >/dev/null
@@ -109,7 +109,7 @@ check() {                       # check <mode> <label> <limit-KB>
     fi
 }
 
-# Measured floors today: 224 / 288 / 352 / 340 / 340 / 160 / 144 KB, 224 for Remove tag and Rename tag, 160 for the tags of a search page, and 320 for the tag sync below (a CSV and an HTML
+# Measured floors today: 224 / 288 / 352 / 340 / 340 / 160 / 144 KB, 224 for Remove tag and Rename tag, 160 for the tags of a search page and for synonyms, and 320 for the tag sync below (a CSV and an HTML
 # alike, since each parser's frame is gone before the store pass runs). Each
 # limit is one 64 KB step above its floor, exactly one AIS_LINE_MAX buffer of
 # room, so re-adding a line-sized buffer to any of these paths trips it, which
@@ -124,6 +124,7 @@ check tags      "tag completions (a keystroke)" 208   # shard readdir + tomb set
 check keysmany  "the tags of a search page" 224   # the tag list, then ais_get per tag (floor 160)
 check untag     "remove a tag"             272   # one ais_update per record (floor 224)
 check rename    "rename a tag"             272   # the same sweep (floor 224)
+check synonym   "synonyms, and a search over them" 224   # the pairs, then a stream per tag of the group (floor 160)
 check relock    "edit a locked note"       240   # decrypt, seal, set_value (floor 192)
 
 # Sync one tag, joining. It needs a live host, so it is set up here and not in

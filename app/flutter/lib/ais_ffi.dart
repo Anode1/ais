@@ -52,6 +52,7 @@ typedef _ServeC = Int32 Function(Pointer<Void>, Int32, Pointer<Utf8>);
 typedef _ServeD = int Function(Pointer<Void>, int, Pointer<Utf8>);
 typedef _UntagC = Int32 Function(Pointer<Void>, Pointer<Utf8>); // (handle, tag)
 typedef _UntagD = int Function(Pointer<Void>, Pointer<Utf8>);
+typedef _SynListC = Pointer<Utf8> Function(Pointer<Void>);
 typedef _RenameC = Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>); // (handle, tag, to)
 typedef _RenameD = int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _TagCountC = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>); // (handle, tag)
@@ -270,6 +271,12 @@ class AisEngine {
   late final _UntagD _untag = _lib.lookupFunction<_UntagC, _UntagD>('ais_embed_untag');
   late final _RenameD _rename =
       _lib.lookupFunction<_RenameC, _RenameD>('ais_embed_rename_tag');
+  late final _SynListC _synListFn =
+      _lib.lookupFunction<_SynListC, _SynListC>('ais_embed_synonyms');
+  late final _RenameD _synAdd =
+      _lib.lookupFunction<_RenameC, _RenameD>('ais_embed_synonym_add');
+  late final _UntagD _synDel =
+      _lib.lookupFunction<_UntagC, _UntagD>('ais_embed_synonym_del');
   late final _SetValTextD _setValueText =
       _lib.lookupFunction<_SetValTextC, _SetValTextD>('ais_embed_set_value_text');
   late final _DisplayD _docReadFn =
@@ -774,6 +781,30 @@ class AisEngine {
     });
   }
 
+  /// The groups of synonyms, one a line, a space between the tags.
+  String synonyms() {
+    final p = _synListFn(_h);
+    if (p == nullptr) return '';
+    try {
+      return engineText(p);
+    } finally {
+      _free(p);
+    }
+  }
+
+  /// Make [other] a synonym of [tag]; with [other] null take [tag] out of its
+  /// group. 0, -1 on error or a name that is not one tag, -2 when the group is
+  /// full. One small file is written: on the calling isolate.
+  int setSynonym(String tag, String? other) {
+    final t = tag.toNativeUtf8(), o = (other ?? '').toNativeUtf8();
+    try {
+      return other == null ? _synDel(_h, t) : _synAdd(_h, t, o);
+    } finally {
+      calloc.free(t);
+      calloc.free(o);
+    }
+  }
+
   /// Rename [tag] to [to] on every record under it. Returns how many records
   /// were renamed, -1 on error or a [to] that is not one tag. On the calling
   /// isolate, as [untag].
@@ -812,7 +843,10 @@ class AisEngine {
   /// come from the timeline of one tag (one store pass a page), not a lookup
   /// per record, which costs a store scan each.
   Future<(List<int>, int)> matchIdsAsync(String keys,
-      {bool orMode = false, String scope = '', int named = 0}) {
+      {bool orMode = false,
+      String scope = '',
+      int named = 0,
+      Synonyms syn = const {}}) {
     final addr = _h.address;
     return Isolate.run(() {
       final lib = _load();
@@ -857,7 +891,7 @@ class AisEngine {
             } finally {
               freeFn(p);
             }
-            final rows = timelineTagCounts(text);
+            final rows = timelineTagCounts(text, syn);
             tagCounts.addAll(rows);
             if (rows.length < step) break;
             before = rows.keys.last; // the page's last row, as Recent pages on

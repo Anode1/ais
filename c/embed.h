@@ -42,9 +42,11 @@
 void *ais_embed_open(const char *dir);
 
 /* Recall records under space-separated KEYS. or_mode is the mode switch:
- * 0 = AND (intersection), non-zero = OR (union); no automatic relaxation.
- * Returns a newly allocated, NUL-terminated buffer of "id|value\n" lines (empty
- * string if no matches); free with ais_embed_free(). NULL on bad args / OOM. */
+ * 0 = AND (intersection), non-zero = OR (union); no automatic relaxation. A key
+ * stands for its synonyms too (ais_search), here, in the page call below and in
+ * ais_embed_timeline_key. Returns a newly allocated, NUL-terminated buffer of
+ * "id|value\n" lines (empty string if no matches); free with ais_embed_free().
+ * NULL on bad args / OOM. */
 char *ais_embed_recall(void *handle, const char *keys, int or_mode);
 
 /* Keyset page of ais_embed_recall, for scrolling a large match set: emit the
@@ -93,6 +95,16 @@ int   ais_embed_untag(void *handle, const char *tag);
  * app's "Rename tag". Returns how many records were renamed, or -1 on error or
  * a TO that is not one key. Same cost as ais_embed_untag. */
 int   ais_embed_rename_tag(void *handle, const char *tag, const char *to);
+
+/* Synonyms, tags that a search reads as one: each group as a line of its tags,
+ * alphabetical, a space between. Free with ais_embed_free(). */
+char *ais_embed_synonyms(void *handle);
+
+/* Make TAG and OTHER synonyms; take TAG out of its group. ais_synonym_add's and
+ * ais_synonym_del's codes: done from 0 up; -1 on error; -2 when the group is full;
+ * -3 for a name that is not one tag. */
+int   ais_embed_synonym_add(void *handle, const char *tag, const char *other);
+int   ais_embed_synonym_del(void *handle, const char *tag);
 
 /* Edit record ID's keys: each bare token in KEYS attaches, each "-key" detaches.
  * The id and value are unchanged. Returns 0, or -1 if id is unknown/deleted. */
