@@ -1423,6 +1423,10 @@ static void test_rename_key(void)
     ais_put(&a, "travel",    "r4");      /* id 4: the target already exists */
     ais_put(&a, "home",      "r5");
     ais_del(&a, 3);
+    /* the peer, before the rename: a save after it would rightly keep the key */
+    ais_open(&b, dirb);
+    ais_put(&b, "trp italy", "r1");
+    ais_put(&b, "trp",       "r2");
 
     CHECK(ais_rename_key(&a, "trp", "") == -1 && ais_rename_key(&a, "trp", "-x") == -1 &&
           ais_rename_key(&a, "trp", "a b") == -1 && ais_rename_key(&a, "trp", "a,b") == -1 &&
@@ -1451,9 +1455,6 @@ static void test_rename_key(void)
     CHECK(v.n == 0, "rename: the old key stays empty after compaction");
 
     /* a peer that held the records under the old key follows at the next import */
-    ais_open(&b, dirb);
-    ais_put(&b, "trp italy", "r1");
-    ais_put(&b, "trp",       "r2");
     f = tmpfile();
     CHECK(f != NULL, "rename: a temp file for the export");
     if (f != NULL) {
@@ -3751,12 +3752,11 @@ static void test_merge_roundtrip(void)
     ais_open(&A, da);
     ais_open(&B, db);
 
+    ais_put(&B, "paris", "Cafe de Flore");    /* first: a save after the delete outranks it */
     ais_put(&A, "venice", "Hotel Danieli");
     ais_put(&A, "paris", "Cafe de Flore");   /* A id 2, deleted below */
     ais_put(&A, "rome", "Trattoria");
-    ais_del(&A, 2);                            /* A deletes 'paris' */
-
-    ais_put(&B, "paris", "Cafe de Flore");    /* B independently still has 'paris' */
+    ais_del(&A, 2);                            /* A deletes 'paris', B still has it */
 
     tmp = tmpfile();
     CHECK(tmp != NULL, "merge: tmpfile opened");
