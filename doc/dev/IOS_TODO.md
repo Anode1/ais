@@ -169,6 +169,10 @@ A sync between the iPhone (0.3.34) and an Android phone (0.3.29) succeeded on
       fills the results without switching the view; typing goes through
       `_recallLive()`. Fixed: speech goes through `_recallLive()` too.
       Unverified on a device.
+- [ ] Locked notes (2026-12-24, `GUI.md`): unlock a note, open the app
+      switcher; the AIS card must be blank. Edit it, spend two minutes in
+      another app, come back: "locked, unsaved changes kept", and Unlock returns
+      the edit. Tested on an Android emulator and in widget tests only.
 - [x] The Sync sheet offered "Set a sync folder" on iOS, where
       file_selector_ios has no directory picker; the tap did nothing. The
       folder group is now hidden on iOS (2026-10-09).
