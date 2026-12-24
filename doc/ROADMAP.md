@@ -310,12 +310,6 @@ Each is understood, loses no data, and is left for a stated reason.
   and it waits for a second request. The web page also refuses a plain note
   over 64 KB, which the app files as a document.
 
-- **An ASCII letter followed by a non-ASCII one shards by half a character.**
-  `key_prefix` takes two bytes when the first character is ASCII, so `hôtel`
-  files under `h` and the first byte of `ô`. APFS refuses such a name, so on
-  macOS and iOS the tag should fail to file; not tried on a device. The fix is
-  the whole second character in `key_prefix` there.
-
 - **The UI is English only.** A translation is wanted when a request or the install
   figures name a country.
 

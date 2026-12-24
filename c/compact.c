@@ -1998,6 +1998,41 @@ int compact_recover(ais *a)
     return 1;
 }
 
+/* On Apple's systems a release up to 0.3.48 could not file a key like "hôtel"
+ * (key_prefix), nor then the other keys of its record, and every compaction failed on
+ * it. The store has them: file them now. */
+struct unfiled { ais *a; long last; };
+
+static int unfiled_line(long id, const char *ts, const char *keys, const char *value, void *vp)
+{
+    struct unfiled *u = vp;
+    char tok[AIS_KEY_MAX];
+    const char *p = keys;
+    int cut = 0;
+
+    (void)ts; (void)value;
+    if (id == u->last)
+        return 0;                            /* the first line carries the keys */
+    u->last = id;
+    while (!cut && next_key(&p, tok))
+        cut = ((unsigned char)tok[0] < 0x80 && (unsigned char)tok[1] >= 0x80);
+    if (!cut || tomb_contains(u->a, id) != 0)
+        return 0;
+    for (p = keys; next_key(&p, tok); )
+        if (ktomb_contains(u->a, id, tok) == 0 && post_insert(u->a, tok, id) != 0)
+            debug("could not file record %ld under '%s'", id, tok);
+    return 0;
+}
+
+static int file_unfiled(ais *a)
+{
+    struct unfiled u;
+
+    u.a = a;
+    u.last = 0;
+    return store_each_record(a, unfiled_line, &u);
+}
+
 /* See compact.h. The mark is last, and inside idx/, so a compaction by an older
  * release takes it away with the tree it rebuilds. */
 int compact_refold(ais *a)
@@ -2015,7 +2050,7 @@ int compact_refold(ais *a)
     if (store_wlock(a) != 0)
         return -1;
     if ((filed && post_refold(a, all, 0) != 0) || ktomb_refold(a, filed, filed && !all) != 0 ||
-        (all && fold_mark(a, 1) != 0))
+        (AIS_SHARD_CHARS && all && file_unfiled(a) != 0) || (all && fold_mark(a, 1) != 0))
         rc = -1;
     store_wunlock(a);
     return rc;

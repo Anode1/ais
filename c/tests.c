@@ -6625,6 +6625,11 @@ static void test_shard_prefix_is_a_whole_character(void)
           "shard: nor is a four-byte one");
     CHECK(key_prefix("\xe6", pre, sizeof pre) == 0 && strcmp(pre, "\xe6") == 0,
           "shard: a malformed sequence keeps only the bytes that are there");
+    CHECK(key_prefix("hôtel", pre, sizeof pre) == 0 &&
+          strcmp(pre, AIS_SHARD_CHARS ? "hô" : "h\xc3") == 0,
+          "shard: a second character is whole on Apple's systems, a byte elsewhere");
+    CHECK(key_prefix("a🌍", pre, sizeof pre) == 0 && strcmp(pre, AIS_SHARD_CHARS ? "a🌍" : "a\xf0") == 0,
+          "shard: the longest second character fits");
 
     /* and end to end, which is what actually failed on a device */
     scratch_rm(dir);
@@ -6632,8 +6637,46 @@ static void test_shard_prefix_is_a_whole_character(void)
     CHECK(ais_put(&a, "日本語", "meaning") > 0, "shard: a CJK key saves");
     query(&a, AIS_AND, &v, 1, "日本語");
     CHECK(v.n == 1, "shard: and recalls its record");
+    /* one tag of this kind left its record under none, and stopped compaction */
+    CHECK(ais_put(&a, "hôtel trip", "two bytes in") > 0 && ais_put(&a, "trip xП a日", "more") > 0,
+          "shard: a key with an accent behind its first letter saves");
+    query(&a, AIS_AND, &v, 2, "HÔTEL", "trip");
+    CHECK(v.n == 1, "shard: and recalls, with the record's other key");
+    CHECK(ais_compact(&a) == 0, "shard: and compacts");
+    query(&a, AIS_AND, &v, 3, "xп", "a日", "trip");
+    CHECK(v.n == 1, "shard: whatever the script behind the letter");
+    {
+        struct tagvec t;
+        t.n = 0;
+        ais_tags_prefix(&a, "h", 6, collect_tag, &t);
+        ais_tags_prefix(&a, "hÔ", 6, collect_tag, &t);
+        CHECK(t.n == 2 && strcmp(t.t[0].key, "hôtel") == 0 && strcmp(t.t[1].key, "hôtel") == 0,
+              "shard: and completes from one letter and from two");
+    }
     ais_close(&a);
     scratch_rm(dir);
+
+    /* Apple's systems: a record the older release stored and could not file */
+    if (AIS_SHARD_CHARS) {
+        mkdir(dir, 0777);
+        old_file(dir, "store",
+                 "1|2026-01-01T00:00:00Z|plain|filed\n"
+                 "2|2026-01-01T00:00:00Z|hôtel trip gone|unfiled\n"
+                 "3|2026-01-01T00:00:00Z|zürich trip|deleted\n", "w");
+        old_file(dir, "tomb", "3|2026-02-01T00:00:00Z|3333333333333333\n", "w");
+        old_file(dir, "ktomb", "2|2026-02-01T00:00:00Z|2222222222222222|gone\n", "w");
+        old_post(dir, "pl", "plain", 1);
+        ais_open(&a, dir);
+        query(&a, AIS_AND, &v, 2, "hôtel", "trip");
+        CHECK(v.n == 1, "shard: the first open files it under its keys");
+        query(&a, AIS_AND, &v, 1, "gone");
+        CHECK(v.n == 0, "shard: but not under a removed one");
+        query(&a, AIS_AND, &v, 1, "zürich");
+        CHECK(v.n == 0, "shard: nor a deleted record");
+        CHECK(ais_compact(&a) == 0, "shard: and it compacts again");
+        ais_close(&a);
+        scratch_rm(dir);
+    }
 }
 
 /* Key encoding must not ask the LOCALE anything, case included (key_fold_cp).

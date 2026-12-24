@@ -75,6 +75,12 @@ int key_prefix(const char *enc, char *out, size_t outsz)
     if (c0 < 0x80) {
         /* ASCII: one char if the key is a single char, else the first two. */
         n = (enc[1] == '\0' || outsz < 3) ? 1 : 2;
+        if (AIS_SHARD_CHARS && n == 2) {
+            int len;
+            key_utf8_cp(enc + 1, &len);
+            if (1 + (size_t)len < outsz)
+                n = 1 + (size_t)len;
+        }
     } else {
         /* Non-ASCII: the whole FIRST CHARACTER, however many bytes it takes.
          *

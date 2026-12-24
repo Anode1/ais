@@ -15,8 +15,19 @@
 
 #include <stddef.h>
 
-/* the longest shard name (4 bytes of one character) plus its NUL */
-#define AIS_PREFIX_MAX 5
+/* 1: a shard is named by whole characters, "hô" for "hôtel". Apple's file system
+ * refuses the half of one that two bytes leave there. The others keep the name every
+ * release has used. A build may set it to test the one on the other. */
+#ifndef AIS_SHARD_CHARS
+#ifdef __APPLE__
+#define AIS_SHARD_CHARS 1
+#else
+#define AIS_SHARD_CHARS 0
+#endif
+#endif
+
+/* the longest shard name (a letter and 4 bytes of one character) plus its NUL */
+#define AIS_PREFIX_MAX 6
 
 /* Encode KEY into OUT (size OUTSZ): lowercase (key_fold_cp); space, control, 0x7F,
  * '|', '/', '\' and a leading '.' all map to '_'. As many bytes as KEY, truncated to
@@ -32,11 +43,11 @@ int key_encode_v1(const char *key, char *out, size_t outsz);
 /* Has S a byte outside ASCII? Only such a key can differ between the two. */
 int key_beyond_ascii(const char *s);
 
-/* The shard directory name for an encoded key: two characters for ASCII, and
- * for anything else the whole FIRST character, 2 to 4 bytes. Never a partial
- * UTF-8 sequence -- APFS refuses a filename that is not valid UTF-8, so a
- * truncated prefix meant the posting could not be written at all on macOS and
- * iOS. OUT needs AIS_PREFIX_MAX bytes. */
+/* The shard directory name for an encoded key: the first two bytes when the first
+ * is ASCII (the second character whole with AIS_SHARD_CHARS), else the whole FIRST
+ * character, 2 to 4 bytes. APFS refuses a filename that is not valid UTF-8, so a
+ * truncated one meant the posting could not be written at all on macOS and iOS. OUT
+ * needs AIS_PREFIX_MAX bytes. */
 int key_prefix(const char *enc, char *out, size_t outsz);
 
 /* The file name a posting takes on THIS platform for an encoded key, and the

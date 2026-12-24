@@ -46,8 +46,9 @@ void sts_effective(const ais *a, long id, const char *line_ts, char *out, size_t
 int compact_recover(ais *a);
 
 /* Bring an index written by a release up to 0.3.48, which lowercased only ASCII in
- * a key, to key_encode's names: idx/ and ktomb. Call once at open. A listing of idx/
- * and a read of ktomb when there is nothing to do. 0, or -1. */
+ * a key, to key_encode's names: idx/ and ktomb. On Apple's systems, also file the
+ * records it could not (AIS_SHARD_CHARS). Call once at open. A listing of idx/ and a
+ * read of ktomb when there is nothing to do. 0, or -1. */
 int compact_refold(ais *a);
 
 /* Stream each tomb entry (id, ts, hash) through CB (ts/hash "" for a legacy v1

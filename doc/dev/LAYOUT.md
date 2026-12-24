@@ -270,12 +270,13 @@ three front ends fold the same letters (`foldKey`), and one checksum over the
 table is in the test of each. The file is that
 one key's list of record ids, one per line, ascending. `<p>` is a short
 NAVIGABLE prefix of the key: an ASCII first byte takes the first two
-characters (one for a one-character key), a non-ASCII first byte takes the
-whole first character, never a partial UTF-8 sequence: `idx/ap/apple`,
-`idx/日/日本語`. Two BYTES was the rule
-until a three-byte character showed what that means: the directory name was half
-a character, which Linux stores happily and APFS refuses, so on macOS and iOS the
-posting was never written and the key recalled nothing.
+bytes (one for a one-character key), a non-ASCII first byte takes the
+whole first character: `idx/ap/apple`, `idx/日/日本語`. APFS refuses a name with
+half a character in it, so on macOS and iOS the second character is whole too
+(`AIS_SHARD_CHARS`): `idx/hô/hôtel` there, `h` and the first byte of `ô` elsewhere,
+as every release has named it. Releases up to 0.3.48 used the two bytes there as
+well: such a key left its record under none of its keys and failed every
+compaction. The first open files those records from the store (`file_unfiled`).
 Because the key IS the filename and the encoding keeps the length, a
 key is capped at 255 bytes (`AIS_KEY_NAME_MAX`, POSIX `NAME_MAX`): every write
 path refuses a longer one before the store line is written, since a posting that
