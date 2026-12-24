@@ -183,6 +183,84 @@ void main() {
     expect(saved.length, 1);
   });
 
+  // The fields the lock switch adds were under the keyboard, with nothing to say
+  // they exist. The keyboard is up already, or comes up with the focus.
+  for (final (up, height, text) in [
+    (true, 800.0, 1.0),
+    (false, 800.0, 1.0),
+    (true, 640.0, 1.0), // a small phone
+    (true, 932.0, 2.0), // the largest letters
+  ]) {
+    testWidgets(
+        'the lock switch shows both password fields, '
+        'keyboard ${up ? 'up' : 'down'}, height $height, text x$text',
+        (tester) async {
+      tester.view.physicalSize = Size(392, height);
+      tester.platformDispatcher.textScaleFactorTestValue = text;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1;
+      const keyboard = FakeViewPadding(bottom: 300);
+      if (up) tester.view.viewInsets = keyboard;
+      addTearDown(tester.view.reset);
+      await openSheet(tester);
+      await fill(tester, 'What to remember', 'one\ntwo\nthree\nfour\nfive');
+      await tester.ensureVisible(find.byType(Switch));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = keyboard;
+      await tester.pumpAndSettle();
+      final seen = tester.getRect(find.byType(SingleChildScrollView).first);
+      expect(seen.bottom, lessThanOrEqualTo(height - 300));
+      for (final f in [
+        find.widgetWithText(TextField, 'Password'),
+        find.widgetWithText(TextField, 'Repeat password'),
+        find.textContaining('Forget this password'),
+      ]) {
+        expect(tester.getRect(f).top, greaterThanOrEqualTo(seen.top));
+        expect(tester.getRect(f).bottom, lessThanOrEqualTo(seen.bottom));
+      }
+      final pw = tester.widget<EditableText>(find.descendant(
+          of: find.widgetWithText(TextField, 'Password'),
+          matching: find.byType(EditableText)));
+      expect(pw.focusNode.hasFocus, isTrue);
+    });
+  }
+
+  // Landscape leaves about one field above the keyboard: it is the password.
+  testWidgets('the lock switch in landscape shows the password field',
+      (tester) async {
+    tester.view.physicalSize = const Size(914, 411);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await openSheet(tester);
+    await tester.ensureVisible(find.byType(Switch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 261);
+    await tester.pumpAndSettle();
+    final pw = tester.widget<EditableText>(find.descendant(
+        of: find.widgetWithText(TextField, 'Password'),
+        matching: find.byType(EditableText)));
+    expect(pw.focusNode.hasFocus, isTrue);
+    final seen = tester.getRect(find.byType(SingleChildScrollView).first);
+    final text = tester.getRect(find.descendant(
+        of: find.widgetWithText(TextField, 'Password'),
+        matching: find.byType(EditableText)));
+    expect(text.top, greaterThanOrEqualTo(seen.top));
+    expect(text.bottom, lessThanOrEqualTo(seen.bottom));
+    // the keyboard's own button goes on to the second field, not away
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    final again = find.descendant(
+        of: find.widgetWithText(TextField, 'Repeat password'),
+        matching: find.byType(EditableText));
+    expect(tester.widget<EditableText>(again).focusNode.hasFocus, isTrue);
+    expect(tester.getRect(again).top, greaterThanOrEqualTo(seen.top));
+    expect(tester.getRect(again).bottom, lessThanOrEqualTo(seen.bottom));
+  });
+
   // A phone in landscape with the keyboard up: the pinned split would leave a
   // slit for the fields (and overflowed with the error line showing). There the
   // whole form scrolls: the note field is in view, nothing overflows, and Save

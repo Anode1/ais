@@ -437,6 +437,7 @@ void main() {
       expect([f.autocorrect, f.enableSuggestions], [false, false]);
       expect(f.smartDashesType, SmartDashesType.disabled);
     }
+    await tester.ensureVisible(find.text('Lock with a password'));
     await tester.tap(find.text('Lock with a password'));
     await settle(tester);
     expect(private, [true, false]);

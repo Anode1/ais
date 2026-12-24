@@ -81,6 +81,10 @@ phone's keyboard shows that itself). A wrong password stays in the field,
 selected, under **Wrong password. Try again.** The keyboard is told not to
 correct, learn or restyle a password, shown or not.
 
+In the Add sheet **Lock with a password**, switched on, moves to the password
+field, and the app scrolls the repeat field and the warning into view with it: a
+phone's keyboard covers what the switch adds.
+
 Until it is unlocked a note has no Copy, Share or Edit text.
 
 A locked note edits once it is unlocked: Unlock shows the text in the same

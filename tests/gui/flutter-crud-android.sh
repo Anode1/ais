@@ -65,6 +65,8 @@ if [ -z "$dev" ]; then
     done
     [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] || {
         echo "  SKIP emulator did not finish booting"; exit 77; }
+    # adb's typing counts as a hardware keyboard, which keeps the real one away
+    "$ADB" shell settings put secure show_ime_with_hard_keyboard 1 >/dev/null 2>&1
 fi
 
 # --- uiautomator helpers -----------------------------------------------------
@@ -290,15 +292,27 @@ ui_dump | grep -q "$MARK" && bad "delete: the record is back after a restart" \
 LTAG="locktag$$"
 secure() { "$ADB" shell dumpsys window windows 2>/dev/null | tr -d '\r' |
            awk -v p="$PKG/" '/Window #/ { w = index($0, p) } w && /fl=/ { print }' | grep -q SECURE; }
-secret() { tap_field "$1" || return 1; sleep 2; "$ADB" shell input text pw77 >/dev/null 2>&1; sleep 1; }
+# password_bounds N: the Nth password field, wherever scrolling left the others
+password_bounds() { nth_field_bounds "$(ui_dump | tr '<' '\n' | grep -F 'password="true"' | sed 's/^/</')" "$1"; }
+secret() { b=$(password_bounds "$1"); [ -n "$b" ] || return 1; tap_bounds "$b"; sleep 2; "$ADB" shell input text pw77 >/dev/null 2>&1; sleep 1; }
 unlock() { tap_text 'content-desc="Unlock"' 5 && sleep 2 && secret 1 && "$ADB" shell input keyevent KEYCODE_ENTER && sleep 5; }
 tap_text 'Add something' 3 || tap_text 'Add' 5 || { echo "  FAIL no Add control for the locked note"; exit 1; }
 sleep 3
 type_into 1 "LOCKED-$$" || { echo "  FAIL could not type the locked note"; exit 1; }
 type_into 2 "$LTAG" || { echo "  FAIL could not type its tag"; exit 1; }
 tap_text 'Lock with a password' 5 || { echo "  FAIL no lock switch"; exit 1; }
-sleep 2
-secret 3 && secret 4 || { echo "  FAIL no password fields"; exit 1; }
+sleep 3
+# the fields the switch adds are above the keyboard, whose top is the 2nd number
+kb=$("$ADB" shell dumpsys window 2>/dev/null | tr -d '\r' |
+     sed -n 's/.*InsetsSource .*type=ime frame=\[[0-9]*,\([0-9]*\)\].* visible=true.*/\1/p' | head -1)
+if [ -z "$kb" ]; then echo "  note: no on-screen keyboard here, nothing covers the password fields"
+else
+    set -- $(password_bounds 2)
+    [ $# = 4 ] && [ $(($4 - $2)) -gt 80 ] && [ "$4" -le "$kb" ] && ui_dump | grep -qF 'Forget this password' \
+        && ok "locked: the switch brings both password fields above the keyboard" \
+        || bad "locked: the keyboard (from $kb) hides a password field (${*:-not on screen})"
+fi
+secret 1 && secret 2 || { echo "  FAIL no password fields"; exit 1; }
 tap_text 'content-desc="Save"' 5 || { echo "  FAIL no Save for the locked note"; exit 1; }
 sleep 6
 old=$(store | grep "$LTAG" || true)

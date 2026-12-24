@@ -5262,6 +5262,9 @@ class _AddSheetState extends State<AddSheet> {
   final _ppCtrl = TextEditingController();
   final _pp2Ctrl = TextEditingController();
   final _keysFocus = FocusNode();
+  final _ppFocus = FocusNode();
+  final _pp2Focus = FocusNode();
+  final _fieldsKey = GlobalKey(); // the same fields when the layout changes
   bool _encrypt = false; // off by default
   bool _saving = false;  // true from the tap until the sheet closes or the error shows
   bool _ppShow = false;  // the sealing passphrase revealed, both fields at once
@@ -5311,6 +5314,8 @@ class _AddSheetState extends State<AddSheet> {
     _ppCtrl.dispose();
     _pp2Ctrl.dispose();
     _keysFocus.dispose();
+    _ppFocus.dispose();
+    _pp2Focus.dispose();
     _drafts.remove(_unsaved);
     if (_encrypt) _setPrivate(false);
     super.dispose();
@@ -5416,24 +5421,34 @@ class _AddSheetState extends State<AddSheet> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Lock with a password'),
           value: _encrypt,
-          // Off takes the stale state with it: a mismatch error that no
-          // longer applies, and a revealed password that would come back
-          // revealed.
-          onChanged: (b) => setState(() {
-            if (b != _encrypt) _setPrivate(b);
-            _encrypt = b;
-            if (!b) {
-              _error = null;
-              _ppShow = false;
-            }
-          }),
+          // On moves to the password, as the web pages do: the fields it adds
+          // are under the keyboard until something scrolls to them. Off takes
+          // the stale state with it: a mismatch error that no longer applies,
+          // and a revealed password that would come back revealed.
+          onChanged: (b) {
+            setState(() {
+              if (b != _encrypt) _setPrivate(b);
+              _encrypt = b;
+              if (!b) {
+                _error = null;
+                _ppShow = false;
+              }
+            });
+            if (b) _ppFocus.requestFocus();
+          },
         ),
         if (_encrypt) ...[
           // one state for both: either eye reveals both
           _PasswordField(_ppCtrl, 'Password',
+              focus: _ppFocus,
+              next: _pp2Focus,
+              // the repeat field and the warning come into view with it (10
+              // lines of 13: Android scales a large number less)
+              below: MediaQuery.textScalerOf(context).scale(13) * 10,
               shown: _ppShow, what: 'passwords', onEye: _eye),
           const SizedBox(height: 8),
           _PasswordField(_pp2Ctrl, 'Repeat password',
+              focus: _pp2Focus,
               shown: _ppShow, what: 'passwords', onEye: _eye),
           Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 4),
@@ -5487,9 +5502,14 @@ class _AddSheetState extends State<AddSheet> {
         // left a 10 px slit for the fields), the whole form scrolls, Save last.
         // 240 leaves the fields about 100 px, one note field, before the
         // split is given up: a landscape phone with the keyboard folded away
-        // kept Save below the fold at 280.
-        final pinned = box.maxHeight >= 240;
-        final fields = _fields(context);
+        // kept Save below the fold at 280. The password fields need the room.
+        final pinned = box.maxHeight >= (_encrypt ? 300 : 240);
+        final fields = Column(
+          key: _fieldsKey,
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: _fields(context),
+        );
         if (!pinned) {
           return SingleChildScrollView(
             child: Column(
@@ -5498,7 +5518,7 @@ class _AddSheetState extends State<AddSheet> {
               children: [
                 title,
                 const SizedBox(height: 14),
-                ...fields,
+                fields,
                 if (error != null) error,
                 const SizedBox(height: 16),
                 save,
@@ -5514,13 +5534,7 @@ class _AddSheetState extends State<AddSheet> {
             title,
             const SizedBox(height: 14),
             Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: fields,
-                ),
-              ),
+              child: SingleChildScrollView(child: fields),
             ),
             if (error != null) error,
             const SizedBox(height: 16),
@@ -5756,20 +5770,25 @@ class _PasswordField extends StatelessWidget {
   final bool shown, autofocus;
   final VoidCallback onEye;
   final FocusNode? focus;
+  final FocusNode? next; // the field the keyboard's Next goes to, past the eye
   final String? error;
   final ValueChanged<String>? onSubmitted;
+  final double below; // how much under it a scroll to the field shows too
   const _PasswordField(this.ctrl, this.label,
       {required this.shown,
       required this.onEye,
       this.what = 'password',
       this.autofocus = false,
       this.focus,
+      this.next,
       this.error,
+      this.below = 20,
       this.onSubmitted});
 
   @override
   Widget build(BuildContext context) => TextField(
         controller: ctrl,
+        scrollPadding: EdgeInsets.fromLTRB(20, 20, 20, below),
         focusNode: focus,
         autofocus: autofocus,
         obscureText: !shown,
@@ -5778,7 +5797,8 @@ class _PasswordField extends StatelessWidget {
         enableIMEPersonalizedLearning: false,
         smartDashesType: SmartDashesType.disabled,
         smartQuotesType: SmartQuotesType.disabled,
-        onSubmitted: onSubmitted,
+        textInputAction: next == null ? null : TextInputAction.next,
+        onSubmitted: next == null ? onSubmitted : (_) => next!.requestFocus(),
         decoration: InputDecoration(
           labelText: label,
           errorText: error,
