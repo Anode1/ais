@@ -36,8 +36,24 @@ okeq() {
 }
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/ais_sync.XXXXXX") || exit 2
-host_pid=
-cleanup() { [ -n "$host_pid" ] && kill "$host_pid" 2>/dev/null; rm -rf "$W"; }
+# The host's pid goes through a file: host_token() runs inside $(...), a subshell,
+# and a variable it set would be gone.
+stop_host() {
+    if [ -s "$W/host.pid" ]; then
+        kill "$(cat "$W/host.pid")" 2>/dev/null
+        : > "$W/host.pid"
+    fi
+}
+# The host merges after the join has its answer, and then exits: wait for that, bounded.
+host_done() {
+    [ -s "$W/host.pid" ] || return 0
+    i=0
+    while [ $i -lt 100 ] && kill -0 "$(cat "$W/host.pid")" 2>/dev/null; do
+        i=$((i + 1)); sleep 0.1
+    done
+    stop_host
+}
+cleanup() { stop_host; rm -rf "$W"; }
 trap cleanup EXIT INT TERM
 
 PORT=${AIS_SYNC_PORT:-8791}
@@ -52,6 +68,7 @@ host_token() {
     : > "$W/host.log"
     "$AIS" -f "$2" --sync --serve "$1" >"$W/host.log" 2>&1 &
     host_pid=$!
+    echo "$host_pid" > "$W/host.pid"
     i=0
     while [ $i -lt 40 ]; do
         tok=$(grep -oE 'token [0-9a-f]{32}' "$W/host.log" 2>/dev/null | awk '{print $2}')
@@ -93,7 +110,7 @@ if [ -n "$TOK" ]; then
     out=$("$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOK" 2>&1)
     ok  "token: a typo does not end the session; the same token still joins" "converged" "$out"
     ok  "join: the round reports convergence"        "converged"   "$out"
-    wait "$host_pid" 2>/dev/null; host_pid=
+    host_done
 
     # BOTH directions in one round is the contract, not just the pull.
     ok  "converge: b received a's record"            "http://from-a" "$("$AIS" -f "$W/b" atag 2>/dev/null)"
@@ -104,7 +121,7 @@ if [ -n "$TOK" ]; then
     TOK2=$(host_token "$PORT" "$W/a")
     if [ -n "$TOK2" ]; then
         "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOK2" >/dev/null 2>&1
-        wait "$host_pid" 2>/dev/null; host_pid=
+        host_done
         after=$("$AIS" -f "$W/b" --dump 2>/dev/null | grep -c .)
         okeq "idempotent: a second round adds nothing" "$before" "$after"
     else
@@ -128,7 +145,7 @@ if [ -n "$sid" ]; then
     TOK3=$(host_token "$PORT" "$W/a")
     if [ -n "$TOK3" ]; then
         "$AIS" -f "$W/b" --sync "http://127.0.0.1:$PORT" --token "$TOK3" >/dev/null 2>&1
-        wait "$host_pid" 2>/dev/null; host_pid=
+        host_done
         got=$("$AIS" -f "$W/a" btag 2>/dev/null)
         ok  "set: the peer received the edited value"   "from-b-edited" "$got"
         no  "set: and dropped the old one"               "|http://from-b$" "$got"
