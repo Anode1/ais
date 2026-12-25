@@ -131,6 +131,6 @@ Rogers (2003), *Diffusion of Innovations* · Schmidhuber (2010), *IEEE TAMD* 2(3
 113(2) · Wolfram (2002), *A New Kind of Science* · Wolpert (1996), *Neural Computation* 8(7) · Gavrilov
 (self): *Intelligence Is the Discovery of Compressors*; *Emergence Does Not Care About Substrate*;
 *Machines Can Generalize. Humans Still Innovate.*; atree (Zenodo concept DOI 10.5281/zenodo.20587715, latest version); *Context
-Renormalization* (stable PDF: github.com/Anode1/context-renormalization/releases/download/v1.0/context_renormalization.pdf;
+Renormalization* (github.com/Anode1/articles/tree/main/context_renormalization;
 with the open call to the model vendors, a Substack follow-up); *AIS: Associative Indexing Service*
 (github.com/Anode1/ais).
