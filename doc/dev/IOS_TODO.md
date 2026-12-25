@@ -31,7 +31,7 @@ Steps 2 and 3 need the account holder's own sign-in (IOS_RELEASE.md step 1).
       2026-10-02.
 - [x] Apple Distribution certificate issued 2026-10-08, valid to 2027-10-08;
       `distribution.p12` made with `-legacy`, password beside it in
-      `~/ais-signing/ios/p12_password.txt`.
+      `~/ais/PRIVATE/ais-signing/ios/p12_password.txt`.
 
 ## 3. App ID and profile
 
@@ -84,13 +84,13 @@ Steps 2 and 3 need the account holder's own sign-in (IOS_RELEASE.md step 1).
       been removed.
 - [x] App Store Connect API access granted and team key `ais ci` (App
       Manager) made 2026-10-08. The Key ID, Issuer ID and `.p8` are in
-      `~/ais-signing/ios/` (off git) and in the repository secrets.
+      `~/ais/PRIVATE/ais-signing/ios/` (off git) and in the repository secrets.
 
 ## 5. Export compliance
 
 - [x] Notification emailed to `crypt@bis.doc.gov` and `enc@nsa.gov` on
       2026-10-08 (EAR 740.13(e), public source); text in
-      `~/ais-signing/ios/bis-notification.txt`, sent copy in Vas's mailbox.
+      `~/ais/PRIVATE/ais-signing/ios/bis-notification.txt`, sent copy in Vas's mailbox.
 - [x] Questionnaire answered on build 526 (2026-10-08): standard algorithms
       in addition to Apple's; not distributed in France (that needs an ANSSI
       declaration first). Apple records that as exempt, so
@@ -102,7 +102,7 @@ Steps 2 and 3 need the account holder's own sign-in (IOS_RELEASE.md step 1).
 ## 6. Signed build from CI
 
 - [x] The six repo secrets set 2026-10-08 by
-      `~/ais-signing/ios/set-secrets.sh` (`gh secret set`, needs the real
+      `~/ais/PRIVATE/ais-signing/ios/set-secrets.sh` (`gh secret set`, needs the real
       Issuer ID as its argument).
 - [x] `app/flutter/ios/ExportOptions.plist` committed (2026-09-01); real
       Team ID in since 2026-10-08.
@@ -204,7 +204,7 @@ A sync between the iPhone (0.3.34) and an Android phone (0.3.29) succeeded on
 - [x] Recorded 2026-10-14 on Marina's iPhone: launch, save a recipe under
       tags, search by one tag and by two, Host a sync with the Android,
       open a record's Details. Trimmed before the lock screen and sped up
-      1.5x (1:40): `~/temp/ais-review-recording-1.5x.mp4`, off git.
+      1.5x (1:40); the file was not kept.
 - [x] Reply sent 2026-10-14 with the notes text and the video.
 - [x] The same text and video under App Review Information > Notes;
       resubmitted 2026-10-14, Waiting for Review.

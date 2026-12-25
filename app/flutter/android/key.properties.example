@@ -3,9 +3,9 @@
 # the real key.properties or the keystore (.jks).
 #
 # Create the keystore once:
-#   keytool -genkey -v -keystore ~/ais-release.jks -keyalg RSA -keysize 2048 \
+#   keytool -genkey -v -keystore ~/ais/PRIVATE/ais-signing/android/ais-release.jks -keyalg RSA -keysize 2048 \
 #           -validity 10000 -alias ais
-storeFile=/home/you/ais-release.jks
+storeFile=/home/you/ais/PRIVATE/ais-signing/android/ais-release.jks
 storePassword=CHANGE_ME
 keyAlias=ais
 keyPassword=CHANGE_ME

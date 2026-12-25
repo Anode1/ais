@@ -15,7 +15,7 @@ installs, but it is **not upgradeable**: a fresh CI runner mints a new debug key
 every run, so Android refuses to install one such release over another. A real
 download needs your own key, and the same key forever.
 
-    keytool -genkey -v -keystore ~/ais-release.jks -keyalg RSA -keysize 2048 \
+    keytool -genkey -v -keystore ~/ais/PRIVATE/ais-signing/android/ais-release.jks -keyalg RSA -keysize 2048 \
             -validity 10000 -alias ais
 
 Lose it and the app can never be updated again. Back it up off the machine, and
@@ -27,7 +27,7 @@ For CI, four secrets under Settings -> Secrets and variables -> Actions, which
 the `android` job turns back into `key.properties` at build time:
 
 - `ANDROID_KEYSTORE_BASE64`, the keystore encoded with `base64 -w0
-  ~/ais-release.jks` (macOS: `base64 -i`). Setting this one is what flips the job
+  ~/ais/PRIVATE/ais-signing/android/ais-release.jks` (macOS: `base64 -i`). Setting this one is what flips the job
   from debug to release signing.
 - `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS` (e.g. `ais`), `ANDROID_KEY_PASSWORD`.
 
