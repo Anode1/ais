@@ -69,13 +69,13 @@ fix of v0.3.44 (a keystroke reads one shard: 3.3 ms for a one-letter prefix at
 | --- | --- | --- | --- |
 | save a new value | 3.0 ms | 22.6 ms | store size, about 2.3 ms per MB |
 | open the Tags view | 13.6 ms | 111 ms | tag count, one file per tag |
-| Recent, 20 rows | 0.9 ms | 1.1 ms | nothing |
+| Recent, 20 rows, in a project too | 3.7 ms | 30 ms | record count, about 0.3 ms per thousand (2026-12-25; 0.9 ms at both sizes while the order was by id) |
 | recall a tag of 7654 records | | 116 ms | result count |
 | `--import` of 110k `KEY -v VALUE` lines | | 17 min | records squared |
 
 An old phone pays roughly ten times these; that factor is unmeasured.
 
-Three items, in order:
+Five items, in order:
 
 1. **Save without the store scan.** `ais_put_at_k` enforces "a value names one
    record" with `store_find_value`, a parse of every store line. At a million
@@ -100,6 +100,22 @@ Three items, in order:
 
 3. **Spool the `KEY -v VALUE` import** as the `A|` path does, unless item 1
    makes the lookup cheap enough to leave it per line.
+
+4. **Recent without the store pass.** A page of Recent reads the whole store to
+   order it by save time (LAYOUT.md): 321 ms at a million records, where the
+   walk down the ids took 0.1 ms. A `when` file, one fixed-width slot per id
+   like `off`, holding the first line's time and the newest time of any live
+   record at or below that id, lets a page read slots from the top id down and
+   stop once nothing below can be newer than its oldest row. Appended at save
+   beside `off`, blanked at delete, rebuilt by compaction with a running
+   maximum; a wrong size or a malformed slot sends the page to the store pass.
+   A standalone prototype of 2026-12-25, kept outside this repository, picked
+   100 rows of a million in 0.009 ms with the ids in time order, 0.88 ms under
+   50,000 late arrivals and 20 ms with no early stop.
+
+5. **A store scan without `ftell`.** `store_each_record_off` asks the position
+   of every line, 107 of the 321 ms of a Recent page at a million records
+   (profiled 2026-12-25). Counting the bytes read removes it.
 
 Why now: Marina's iPhone 11 stalled for seconds at a few thousand tags, a size
 no test had run; the fixture under `tests/` is a few dozen records. A generated

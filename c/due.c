@@ -139,10 +139,8 @@ static int due_key_dead(const ais *a, const char *key)
     return dead;
 }
 
-/* ais_get hands each surviving id; the row for it is the newest live timeline
- * row below id + 1, which is the id itself. ais_timeline does not return the
- * callback's code, so it is kept here and handed back to ais_get, which stops
- * on it. */
+/* ais_get hands each surviving id; ais_row gives its row. The callback's code
+ * is kept here and handed back to ais_get, which stops on it. */
 struct due_rows { ais *a; ais_tl_cb cb; void *ctx; int rc; };
 
 static int due_emit(long id, const char *ts, const char *keys, const char *value,
@@ -156,7 +154,7 @@ static int due_emit(long id, const char *ts, const char *keys, const char *value
 static int due_row(long id, void *vp)
 {
     struct due_rows *r = vp;
-    if (ais_timeline(r->a, id + 1, 1, "", "", due_emit, r) < 0)
+    if (ais_row(r->a, id, due_emit, r) < 0)
         return -1;
     return r->rc;
 }

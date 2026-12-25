@@ -534,7 +534,7 @@ static void test_timeline_long_value(void)
     t.id = id; t.len = 0; t.rows = 0;
     CHECK(ais_timeline(&a, 0, 5, "", "", tl_len_cb, &t) == 0, "tlbig: the timeline runs");
     CHECK(t.rows == 2, "tlbig: both records are on it");
-    CHECK(t.len == 3000, "tlbig: the seek path returns the whole value");
+    CHECK(t.len == 3000, "tlbig: the row carries the whole value");
 
     /* An attach rewrites the store lines in place, which is what drops "off". */
     CHECK(ais_update(&a, 2, "extra") == 0, "tlbig: --update attaches a key");
@@ -2514,7 +2514,7 @@ static void test_timestamp(void)
     scratch_rm(dir);
 }
 
-/* ---- timeline: dateless rows first, then newest; a hand legacy line ----- */
+/* ---- timeline: newest save time first, a dateless hand legacy line last ---- */
 static void test_timeline(void)
 {
     const char *dir = "/tmp/ais_ut_tl";
@@ -2546,23 +2546,298 @@ static void test_timeline(void)
     v.n = 0;
     ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
     CHECK(v.n == 5, "timeline: every live record appears");
-    CHECK(v.n == 5 && v.r[0].id == 5 && v.r[4].id == 1,
-          "timeline: newest id first (5..1)");
-    CHECK(v.n >= 1 && v.r[0].ts[0] == '\0',
+    CHECK(v.n == 5 && v.r[0].id == 4 && v.r[3].id == 1 && v.r[4].id == 5,
+          "timeline: newest first, the undated one last (4..1,5)");
+    CHECK(v.n == 5 && v.r[4].ts[0] == '\0',
           "timeline: the undated record survived (empty ts)");
     CHECK(v.n >= 2 && strchr(v.r[1].ts, 'T') != NULL,
           "timeline: dated rows carry a timestamp");
 
-    /* keyset paging: page size 2, cursor = the last id of the previous page */
+    /* paging: page size 2, cursor = the last id of the previous page */
     v.n = 0; ais_timeline(&a, 0, 2, "", "", collect_tl, &v);
-    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 4, "timeline: page 1 = {5,4}");
-    v.n = 0; ais_timeline(&a, 4, 2, "", "", collect_tl, &v);
-    CHECK(v.n == 2 && v.r[0].id == 3 && v.r[1].id == 2, "timeline: page 2 (before 4) = {3,2}");
-    v.n = 0; ais_timeline(&a, 2, 2, "", "", collect_tl, &v);
-    CHECK(v.n == 1 && v.r[0].id == 1, "timeline: page 3 (before 2) = {1}");
+    CHECK(v.n == 2 && v.r[0].id == 4 && v.r[1].id == 3, "timeline: page 1 = {4,3}");
+    v.n = 0; ais_timeline(&a, 3, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 2 && v.r[1].id == 1, "timeline: page 2 (before 3) = {2,1}");
     v.n = 0; ais_timeline(&a, 1, 2, "", "", collect_tl, &v);
-    CHECK(v.n == 0, "timeline: page 4 (before 1) = {} (no more)");
+    CHECK(v.n == 1 && v.r[0].id == 5, "timeline: page 3 (before 1) = {5}");
+    v.n = 0; ais_timeline(&a, 5, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 0, "timeline: page 4 (before 5) = {} (no more)");
 
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* ---- timeline after a sync: records another device saved earlier arrive under
+ * higher ids, and the page is still by save time, across pages, past a deleted
+ * cursor, with one row for a record of two values. */
+static void test_timeline_by_time(void)
+{
+    const char *dir = "/tmp/ais_ut_tltime";
+    ais a;
+    struct tlvec v;
+    char path[AIS_PATH_MAX];
+    FILE *fp;
+
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_close(&a);
+    snprintf(path, sizeof(path), "%s/store", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        fprintf(fp, "1|2026-12-01T10:00:00Z|a|old one\n");
+        fprintf(fp, "2|2026-12-24T05:00:00Z|b|saved here last night\n");
+        fprintf(fp, "3|2026-12-24T06:00:00Z|b|saved here later\n");
+        fprintf(fp, "4|2026-10-27T10:00:00Z|c|arrived by sync, two months old\n");
+        fprintf(fp, "5|2026-12-20T10:00:00Z|c|arrived by sync, four days old\n");
+        fprintf(fp, "2|2026-12-25T09:00:00Z|b|a second value, added today\n");
+        fclose(fp);
+    }
+    snprintf(path, sizeof(path), "%s/next_id", dir); remove(path);
+    snprintf(path, sizeof(path), "%s/off",     dir); remove(path);
+    snprintf(path, sizeof(path), "%s/multi",   dir); remove(path);
+    ais_open(&a, dir);
+    ais_compact(&a);
+
+    v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 5 && v.r[0].id == 3 && v.r[1].id == 2 && v.r[2].id == 5 &&
+          v.r[3].id == 1 && v.r[4].id == 4,
+          "timeline: by save time, whatever the ids {3,2,5,1,4}");
+    CHECK(v.n == 5 && strcmp(v.r[1].value, "saved here last night") == 0,
+          "timeline: a record of two values is one row, at its first line's time");
+
+    v.n = 0; ais_timeline(&a, 0, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 3 && v.r[1].id == 2, "timeline: by time, page 1 = {3,2}");
+    v.n = 0; ais_timeline(&a, 2, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 1, "timeline: by time, page 2 (before 2) = {5,1}");
+    v.n = 0; ais_timeline(&a, 1, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 1 && v.r[0].id == 4, "timeline: by time, page 3 (before 1) = {4}");
+
+    v.n = 0; ais_timeline_key(&a, "c", 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 4, "tl-key: by save time {5,4}");
+
+    v.n = 0;
+    CHECK(ais_row(&a, 5, collect_tl, &v) == 1 && v.n == 1 && v.r[0].id == 5 &&
+          strcmp(v.r[0].keys, "c") == 0, "row: the one record asked for");
+    v.n = 0;
+    CHECK(ais_row(&a, 9, collect_tl, &v) == 0 && v.n == 0, "row: an id the store lacks is no row");
+
+    /* the cursor's record deleted between two pages: the next page still follows it */
+    ais_del(&a, 2);
+    v.n = 0;
+    CHECK(ais_row(&a, 2, collect_tl, &v) == 0 && v.n == 0, "row: a deleted record is no row");
+    v.n = 0; ais_timeline(&a, 2, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 1,
+          "timeline: a deleted cursor still marks the place {5,1}");
+    v.n = 0;
+    CHECK(ais_timeline(&a, 99, 2, "", "", collect_tl, &v) == 0 && v.n == 0,
+          "timeline: a cursor the store lacks gets an empty page");
+
+    /* without off the same pages come back */
+    snprintf(path, sizeof(path), "%s/off", dir); remove(path);
+    v.n = 0; ais_timeline(&a, 5, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 1 && v.r[1].id == 4, "timeline: by time without off {1,4}");
+
+    /* "multi" gone too: record 2's further line, the newest stamp in the store and
+     * deleted with it, and record 1's, added now, are still no rows of their own */
+    ais_add(&a, 1, "a later value of the old one");
+    snprintf(path, sizeof(path), "%s/multi", dir); remove(path);
+    v.n = 0; ais_timeline(&a, 0, 1, "", "", collect_tl, &v);
+    CHECK(v.n == 1 && v.r[0].id == 3, "timeline: without multi a further line is no row {3}");
+    v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 4 && v.r[0].id == 3 && v.r[1].id == 5 && v.r[2].id == 1 && v.r[3].id == 4 &&
+          strcmp(v.r[2].value, "old one") == 0,
+          "timeline: without multi, one row a record, at its first line {3,5,1,4}");
+
+    /* the row of one record: its first value, a detached key hidden, without off */
+    v.n = 0;
+    CHECK(ais_row(&a, 1, collect_tl, &v) == 1 && v.n == 1 && strcmp(v.r[0].value, "old one") == 0,
+          "row: a record of two values gives its first, without off");
+    ais_update(&a, 5, "extra");
+    ais_update(&a, 5, "-c");
+    v.n = 0;
+    CHECK(ais_row(&a, 5, collect_tl, &v) == 1 && v.n == 1 && strcmp(v.r[0].keys, "extra") == 0,
+          "row: a detached key is hidden");
+
+    /* compaction drops deleted record 2's line: a cursor on it has no place left */
+    ais_compact(&a);
+    v.n = 0;
+    CHECK(ais_timeline(&a, 2, 2, "", "", collect_tl, &v) == 0 && v.n == 0,
+          "timeline: a cursor deleted and compacted away gets an empty page");
+
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* ---- timeline: records of one second go by id, dateless ones come last, by id
+ * too, and the pages walk through both. */
+static void test_timeline_ties(void)
+{
+    const char *dir = "/tmp/ais_ut_tlties";
+    ais a;
+    struct tlvec v;
+    char path[AIS_PATH_MAX];
+    FILE *fp;
+
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_close(&a);
+    snprintf(path, sizeof(path), "%s/store", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        fprintf(fp, "1|k|no date, the first\n");
+        fprintf(fp, "2|2026-12-24T05:00:00Z|k|one second\n");
+        fprintf(fp, "3|2026-12-24T05:00:00Z|k|the same second\n");
+        fprintf(fp, "4|k|no date, the second\n");
+        fprintf(fp, "5|2026-12-24T05:00:00Z|k|and again\n");
+        fclose(fp);
+    }
+    snprintf(path, sizeof(path), "%s/next_id", dir); remove(path);
+    snprintf(path, sizeof(path), "%s/off",     dir); remove(path);
+    ais_open(&a, dir);
+    ais_compact(&a);
+
+    v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 5 && v.r[0].id == 5 && v.r[1].id == 3 && v.r[2].id == 2 &&
+          v.r[3].id == 4 && v.r[4].id == 1,
+          "timeline: one second by id, then the dateless by id {5,3,2,4,1}");
+    v.n = 0; ais_timeline(&a, 0, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 3, "timeline: ties, page 1 = {5,3}");
+    v.n = 0; ais_timeline(&a, 3, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 2 && v.r[1].id == 4, "timeline: ties, page 2 (before 3) = {2,4}");
+    v.n = 0; ais_timeline(&a, 4, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 1 && v.r[0].id == 1, "timeline: ties, page 3 (before 4) = {1}");
+    v.n = 0; ais_timeline_key(&a, "k", 3, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 2 && v.r[1].id == 4, "tl-key: ties, page 2 (before 3) = {2,4}");
+
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* ---- timeline against accelerators that lie: an "off" slot naming a record's
+ * further line, with and without "multi", and a tomb that cannot be read. */
+static void test_timeline_bad_accelerators(void)
+{
+    const char *dir = "/tmp/ais_ut_tlbad";
+    static const char *const lines[] = {
+        "1|2026-01-01T00:00:00Z|work|one\n",
+        "2|2026-02-02T00:00:00Z|work|two\n",
+        "3|2026-03-03T00:00:00Z|work|three\n",
+        "4|2026-04-04T00:00:00Z|work|four\n",
+        "5|2026-05-05T00:00:00Z|work|five\n",
+        "2|2026-04-20T00:00:00Z|work|two-b\n",
+    };
+    ais a;
+    struct tlvec v;
+    char path[AIS_PATH_MAX];
+    FILE *fp;
+    long at[6], pos = 0, live = -1, cur;
+    int i, round, walked[8], n;
+
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_close(&a);
+    snprintf(path, sizeof(path), "%s/store", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        for (i = 0; i < 6; i++) {
+            at[i] = pos;
+            pos += (long)strlen(lines[i]);
+            fputs(lines[i], fp);
+        }
+        fclose(fp);
+    }
+    snprintf(path, sizeof(path), "%s/next_id", dir); remove(path);
+    snprintf(path, sizeof(path), "%s/off",     dir); remove(path);
+    ais_open(&a, dir);
+    ais_compact(&a);
+
+    /* slot 2 names record 2's further line, later than records 3 and 4 */
+    snprintf(path, sizeof(path), "%s/off", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        for (i = 0; i < 5; i++)
+            off_write(fp, at[i == 1 ? 5 : i]);
+        fclose(fp);
+    }
+    for (round = 0; round < 2; round++) {
+        if (round == 1) {                    /* and "multi" does not name it either */
+            snprintf(path, sizeof(path), "%s/multi", dir);
+            remove(path);
+        }
+        v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
+        CHECK(v.n == 5 && v.r[0].id == 5 && v.r[1].id == 4 && v.r[2].id == 3 &&
+              v.r[3].id == 2 && v.r[4].id == 1 && strcmp(v.r[3].value, "two") == 0,
+              round ? "timeline: a lying slot, no multi: one row a record {5,4,3,2,1}"
+                    : "timeline: a lying slot: one row a record {5,4,3,2,1}");
+        for (n = 0, cur = 0; n < 8; n++) {   /* pages of one */
+            v.n = 0; ais_timeline(&a, cur, 1, "", "", collect_tl, &v);
+            if (v.n != 1)
+                break;
+            walked[n] = (int)(cur = v.r[0].id);
+        }
+        CHECK(n == 5 && walked[0] == 5 && walked[1] == 4 && walked[2] == 3 &&
+              walked[3] == 2 && walked[4] == 1,
+              round ? "timeline: a lying slot, no multi: the walk ends {5,4,3,2,1}"
+                    : "timeline: a lying slot: the walk ends {5,4,3,2,1}");
+    }
+
+    /* a tomb that cannot be read is an error, never "nothing is deleted" */
+    ais_del(&a, 4);
+    snprintf(path, sizeof(path), "%s/tomb", dir);
+    if (chmod(path, 0) == 0 && (fp = fopen(path, "r")) == NULL) {   /* root reads it anyway */
+        v.n = 0;
+        CHECK(ais_timeline(&a, 0, 0, "", "", collect_tl, &v) == -1,
+              "timeline: an unreadable tomb is an error");
+        CHECK(ais_count_live(&a, &live) == -1, "count: an unreadable tomb is an error");
+    } else if (fp != NULL) {
+        fclose(fp);
+    }
+    chmod(path, 0600);
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* ---- timeline and the live count past TOMB_IDS_MAX deletions: the set is the
+ * size of the tomb, so the page and the count stay exact. */
+static void test_timeline_many_deleted(void)
+{
+    const char *dir = "/tmp/ais_ut_tldead";
+    ais a;
+    struct tlvec v;
+    char path[AIS_PATH_MAX];
+    FILE *fp;
+    long live = -1;
+    int i;
+
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_close(&a);
+    snprintf(path, sizeof(path), "%s/store", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        for (i = 1; i <= 5003; i++)
+            fprintf(fp, "%d|2026-12-%02dT05:00:00Z|k|value %d\n", i, 1 + i % 28, i);
+        fclose(fp);
+    }
+    snprintf(path, sizeof(path), "%s/next_id", dir); remove(path);
+    snprintf(path, sizeof(path), "%s/off",     dir); remove(path);
+    ais_open(&a, dir);
+    ais_compact(&a);
+    ais_close(&a);
+    snprintf(path, sizeof(path), "%s/tomb", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        for (i = 5000; i >= 1; i--)          /* all but 5001..5003, in no id order */
+            fprintf(fp, "%d\n", i);
+        fclose(fp);
+    }
+    ais_open(&a, dir);
+    v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 3 && v.r[0].id == 5003 && v.r[1].id == 5002 && v.r[2].id == 5001,
+          "timeline: 5000 deleted, the three live ones are the page");
+    v.n = 0; ais_timeline_key(&a, "k", 5002, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 1 && v.r[0].id == 5001, "tl-key: 5000 deleted, the page after 5002 = {5001}");
+    CHECK(ais_count_live(&a, &live) == 0 && live == 3, "count: 5000 deleted, 3 live");
     ais_close(&a);
     scratch_rm(dir);
 }
@@ -2674,7 +2949,6 @@ static void test_due_key_check(void)
     CHECK(due_key_check(NULL) == -1,            "due shape: NULL");
 }
 
-/* ---- timeline under one key: the page comes from the posting list -------- */
 /* A reminder is a key "due:DATE"; ais_due emits the live records under every
  * elapsed one, once each, id ascending, judged against a given day. */
 static void test_due(void)
@@ -2948,25 +3222,25 @@ static void test_timeline_key(void)
     ais_compact(&a);                          /* postings, off, next_id -> 7 */
 
     v.n = 0; ais_timeline_key(&a, "trip", 0, 0, "", "", collect_tl, &v);
-    CHECK(v.n == 4 && v.r[0].id == 6 && v.r[1].id == 5 && v.r[2].id == 3 && v.r[3].id == 1,
-          "tl-key: only the key's records, newest first {6,5,3,1}");
-    CHECK(v.n == 4 && strcmp(v.r[2].value, "three") == 0 && strcmp(v.r[2].keys, "trip") == 0,
+    CHECK(v.n == 4 && v.r[0].id == 3 && v.r[1].id == 1 && v.r[2].id == 5 && v.r[3].id == 6,
+          "tl-key: only the key's records, newest save time first {3,1,5,6}");
+    CHECK(v.n == 4 && strcmp(v.r[0].value, "three") == 0 && strcmp(v.r[0].keys, "trip") == 0,
           "tl-key: a row carries its ts, keys and value");
     v.n = 0; ais_timeline_key(&a, "TRIP", 0, 0, "", "", collect_tl, &v);
     CHECK(v.n == 4, "tl-key: the key is encoded as recall encodes it");
     v.n = 0; ais_timeline_key(&a, "nosuch", 0, 0, "", "", collect_tl, &v);
-    CHECK(v.n == 0, "tl-key: a key with no posting emits nothing");
+    CHECK(v.n == 0, "tl-key: a key no record holds emits nothing");
     CHECK(ais_timeline_key(&a, "", 0, 0, "", "", collect_tl, &v) == -1, "tl-key: an empty key is an error");
 
-    /* keyset paging: page size 2, cursor = the last id shown */
+    /* paging: page size 2, cursor = the last id shown */
     v.n = 0; ais_timeline_key(&a, "trip", 0, 2, "", "", collect_tl, &v);
-    CHECK(v.n == 2 && v.r[0].id == 6 && v.r[1].id == 5, "tl-key: page 1 = {6,5}");
-    v.n = 0; ais_timeline_key(&a, "trip", 5, 2, "", "", collect_tl, &v);
-    CHECK(v.n == 2 && v.r[0].id == 3 && v.r[1].id == 1, "tl-key: page 2 (before 5) = {3,1}");
+    CHECK(v.n == 2 && v.r[0].id == 3 && v.r[1].id == 1, "tl-key: page 1 = {3,1}");
     v.n = 0; ais_timeline_key(&a, "trip", 1, 2, "", "", collect_tl, &v);
-    CHECK(v.n == 0, "tl-key: page 3 (before 1) = {} (no more)");
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 6, "tl-key: page 2 (before 1) = {5,6}");
+    v.n = 0; ais_timeline_key(&a, "trip", 6, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 0, "tl-key: page 3 (before 6) = {} (no more)");
 
-    /* a date range drops rows after they are picked: the page refills from older ids */
+    /* a date range leaves a full page of the rows inside it */
     v.n = 0; ais_timeline_key(&a, "trip", 0, 2, "2024-01-01", "2024-12-31", collect_tl, &v);
     CHECK(v.n == 2 && v.r[0].id == 3 && v.r[1].id == 1,
           "tl-key: range 2024 + count=2 skips the dateless and the 2020 rows -> {3,1}");
@@ -2976,22 +3250,22 @@ static void test_timeline_key(void)
     /* a deleted record leaves the page at once, before any compaction */
     ais_del(&a, 3);
     v.n = 0; ais_timeline_key(&a, "trip", 0, 0, "", "", collect_tl, &v);
-    CHECK(v.n == 3 && v.r[0].id == 6 && v.r[1].id == 5 && v.r[2].id == 1,
-          "tl-key: a deleted record is gone {6,5,1}");
+    CHECK(v.n == 3 && v.r[0].id == 1 && v.r[1].id == 5 && v.r[2].id == 6,
+          "tl-key: a deleted record is gone {1,5,6}");
 
     /* a detached key leaves the page at once */
     ais_update(&a, 1, "-trip");
     v.n = 0; ais_timeline_key(&a, "trip", 0, 0, "", "", collect_tl, &v);
-    CHECK(v.n == 2 && v.r[0].id == 6 && v.r[1].id == 5, "tl-key: a detached key is gone {6,5}");
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 6, "tl-key: a detached key is gone {5,6}");
 
-    /* without a usable off (the scan path) the same page comes back */
+    /* without a usable off the same page comes back */
     snprintf(path, sizeof(path), "%s/off", dir); remove(path);
     v.n = 0; ais_timeline_key(&a, "trip", 0, 0, "", "", collect_tl, &v);
-    CHECK(v.n == 2 && v.r[0].id == 6 && v.r[1].id == 5 && strcmp(v.r[1].value, "five") == 0,
-          "tl-key: the scan path (no off) serves the same page");
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 6 && strcmp(v.r[0].value, "five") == 0,
+          "tl-key: without off the same page comes back");
     ais_close(&a);
 
-    /* a record added by another writer after open is on the page (next_id re-read) */
+    /* a record added by another writer after open is on the page */
     ais_open(&a, dir);
     {
         ais b;
@@ -3007,7 +3281,7 @@ static void test_timeline_key(void)
     scratch_rm(dir);
 }
 
-/* ---- timeline date range: from/to bounds over the keyset page ------------ */
+/* ---- timeline date range: from/to bounds over the page -------------------- */
 static void test_timeline_dates(void)
 {
     const char *dir = "/tmp/ais_ut_tldate";
@@ -10626,6 +10900,10 @@ int main(void)
     test_mixed_formats();
     printf("timeline:\n");
     test_timeline();
+    test_timeline_by_time();
+    test_timeline_ties();
+    test_timeline_many_deleted();
+    test_timeline_bad_accelerators();
     test_timeline_after_healed_tail();
     test_timeline_stale_off_slot();
     test_timeline_dates();

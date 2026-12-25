@@ -46,10 +46,10 @@ other than the corpus, (7) and (8) are not:
   1. *FFI return strings and the handle* (`embed.c`): a variable-length result handed across the seam
      to a GUI or binding, owned by the caller and released with `ais_embed_free`. Bounded by one
      result, not the store.
-  2. *Bounded aggregate collectors* (`ais.c`: `ais_keys`, `ais_tags_page`, `tl_scan`,
-     `ais_timeline_key`): `ais_keys` takes one fixed block of 65536 names of `AIS_KEY_MAX` (512 B),
-     32 MiB; `ais_tags_page` a set sized by key cardinality; the two timeline scans a fixed top-N
-     count. Never sized by record count, and freed before return.
+  2. *Bounded aggregate collectors* (`ais.c`: `ais_keys`, `ais_tags_page`, `tl_page`):
+     `ais_keys` takes one fixed block of 65536 names of `AIS_KEY_MAX` (512 B), 32 MiB;
+     `ais_tags_page` a set sized by key cardinality; the timeline page a fixed top-N count, 40 B
+     a row. Never sized by record count, and freed before return.
   3. *Crypto buffers* (`secret.c`, `crypto/ais_crypto.c`): an AEAD document is authenticated as a
      whole, so the blob and its plaintext are held once, bounded by the document, wiped and freed on
      every path. The Argon2 work area is the KDF's memory cost, capped at 256 MiB.
@@ -71,6 +71,11 @@ other than the corpus, (7) and (8) are not:
      the log (ROADMAP, Known gaps 4).
   8. *Export blob list* (`feed.c`, `blobrefs`): one `AIS_PATH_MAX` name per document a live record
      references, gathered once per export. Grows with the data, as (7).
+     The sets a pass over the store asks about every line (`compact.c`: `tomb_ids_load`,
+     `ktomb_set_open`; `store.c`: `multi_ids_load`; taken by the timeline page, the first by
+     `ais_count_live` too) grow with the data as well: 8 B a deletion kept, 16 B a detach kept,
+     4.5 B a byte of `multi` (26 B a record of several values, measured). A fixed cap made a page past it cost its lines times the
+     file, 154 s at 100,000 records and 65,537 deletions. Freed before return.
   9. *Import name map* (`doc.c`, `ais_blobmap_add`): one from/to name pair per document arriving in one
      bundle. Bounded by the bundle.
   10. *Whole-document read* (`doc.c`, `ais_doc_read`): one blob for the FFI and the web GUI. Bounded by

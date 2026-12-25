@@ -58,8 +58,7 @@ left can name another record (`12` of `123`). So:
   empty one too, and one that lacks the last id of a store ending in a further
   value. An id lost whole from its end behind a later save is not noticed: that
   record shows its first value only until the next compaction.
-- A slot of `off` that is zero sends the reader to `store`. `--timeline` then reads
-  the rest of its page with one scan.
+- A slot of `off` that is zero sends the reader to `store`.
 - `mts` and `sts` are read slot by slot: a slot cut short or malformed reads as
   never edited.
 
@@ -101,9 +100,9 @@ posting lists of 128 tags at most: past that `ais_search` fails.
 
 The records keep the keys they were saved under, so taking a tag out brings back every
 earlier answer, and an older release, which leaves the file alone, answers for the
-exact tag. The joining is at reading: `ais_search` and `ais_timeline_key` open the
-posting list of each tag of the group and take a record under any of them as under
-the key (`merge_run`'s terms). An index without the file pays one failed `fopen` per
+exact tag. The joining is at reading: `ais_search` opens the posting list of each tag of
+the group and takes a record under any of them as under the key (`merge_run`'s
+terms); `ais_timeline_key` takes a store line whose keys field holds any of them. An index without the file pays one failed `fopen` per
 key. `ais_get` stays exact, and everything that acts on a tag asks it: `--untag`,
 `--del-under` and the shredding before it, `--just`, the due rows. A tag's count is
 its own. `ais_rename_key` gives the new name the old one's place in its group; a tag
@@ -177,8 +176,8 @@ timestamp reads as "never edited".
 
 Restamping on *every* edit instead of keeping a sidecar would be five lines, and
 fails for the same reason the export does: it feeds the key-attach comparison. It
-would not have disturbed "Recent", which pages by id (`ais_timeline` walks ids
-downward), only the displayed date.
+would also lift every edited record to the top of "Recent", which is ordered by
+this time.
 
 One-second timestamps mean an edit and a delete inside the same second still
 resolve to the delete, since ties are sticky. That is the clock's limit.
@@ -257,12 +256,30 @@ nothing deleted pays nothing. Pruning at delete time instead would turn an O(1)
 append into a walk of every key the record carries, on the phone's hot path.
 
 **A long-lived process must re-read `next_id`.** It is cached at open, and
-`ais_timeline` took its ceiling from it, so a server or a phone app that stayed up
-never showed anything another writer added, including records arriving by sync.
-`get`/`tags` read the postings each call and did see them, so only "Recent" lied.
-The refresh has to happen BEFORE `off_consistent()`, which compares the `off` file
-against `next_id` too: a stale counter also mis-declares the accelerator
-inconsistent and diverts to the scan path.
+`off_consistent()` compares the `off` file against it: in a server or a phone app
+that stayed up, a stale counter mis-declares the accelerator inconsistent once
+another writer adds a record, a sync included, and the reads that seek by it
+(`ais_record`, `ais_row`, the timeline's cursor row) then cost a scan each.
+The timeline re-reads it first. It once took its ceiling from the cached value
+and showed none of those records, while `get`/`tags` read the postings each call
+and did.
+
+**"Recent" is ordered by save time, in a pass over the store.** A sync files
+another device's records under the next free ids whatever their age, and a walk
+down the ids showed 98 records from October to December above the ones saved
+the night before. A page keeps the COUNT newest rows below the cursor in a heap
+of (ts, id, offset), then reads those lines back; two records of one second go
+by id, a dateless one is the oldest. The cursor is the id of the last row shown
+and stands for that row's (ts, id), read from its store line, which a deleted
+record keeps until compaction; after compaction the page is empty. The page
+under one tag is the same pass with the keys field as the filter. A record of
+several values is one row, its first readable line: the pass holds the ids of
+`multi` and marks each as met; a further line `multi` does not name starts the
+pass over with that set read from the store. The pass asks about every line and
+every row about each of its keys, so the deleted ids, the ids of `multi` and
+the place of each id's lines in `ktomb` are read once and held, each block the
+size of its file (STYLE.md, the heap list). The cost is the record count
+(ROADMAP.md, "Scale"), plus for each row the `ktomb` lines of its own id.
 
 **Format versions.** v1 was `id|keys|value` (no `ts`); v2 added a local `ts`;
 v3 makes `ts` UTC with a trailing `Z`; v4 makes `mts`, `sts` and `katt` real
@@ -275,7 +292,7 @@ it treats field 2 as `ts` only if it looks like a date (a full `YYYY-MM-DD`,
 optionally `...Thh:mm[:ss]`, optionally `Z`); anything else (including a *year
 used as a key* like `2026`) stays the keys field. So a missing, empty, or
 malformed date never loses a record: the line reads as a dateless v1 record
-(id, keys, value intact) and the timeline lists it FIRST. Timestamps are NOT
+(id, keys, value intact) and the timeline lists it LAST, as the oldest. Timestamps are NOT
 identity: `dump` emits `KEY... -v VALUE` and carries neither the id nor the ts,
 because `import` reassigns both. The date is read only for the
 timeline/tags views: the recall path never parses it beyond the field-split.

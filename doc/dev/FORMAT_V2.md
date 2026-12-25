@@ -78,8 +78,8 @@ existence proof.
 They must remain internal. Postings *are* ascending id files and the read
 path is a numeric k-way merge over them. `off`, `mts` and `sts` seek by
 `(id-1)*width`; `multi`, `tomb` and `ktomb` are lists keyed by id. `next_id` must stay monotonic
-and must never regress past a retained tombstone. Recency order is id-descending
-because `ts` is non-unique, second-resolution, and absent on legacy lines.
+and must never regress past a retained tombstone. Recency order is by `ts`, then
+by id: `ts` has one-second resolution and a legacy line has none.
 
 They can leave the command line. Every consumer has a value-addressed
 replacement, and two of the four are already redundant with `put`:
@@ -154,7 +154,7 @@ Making them value-addressed anyway would cost three things and buy nothing:
 
 - `/api/get` and the FFI emit one line **per link**, so the id is the only
   grouping key; removing it forces one row per record with a link count
-- paging is a keyset cursor on `after=`/`before=` id, and a value has no order,
+- paging is a cursor on `after=`/`before=` id, and a value has no order,
   so it would need a server-issued opaque token, which, if it wraps the id, has
   base64'd the problem rather than solved it
 - `show_value` rewrites a document's stored `blobs/....txt` into

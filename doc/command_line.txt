@@ -72,7 +72,7 @@ COMMANDS (--word; operands are bare args, values via -v; an ID is the number
                                  blob names use local)
   ais --due                      the reminders: records filed under a key due:2028,
                                  due:2028-11 or due:2028-11-02 whose day has come,
-                                 oldest saved first, each a --timeline row with the
+                                 in id order, each a --timeline row with the
                                  record id in front (ID, when, keys, value, tab-separated);
                                  a recall or --timeline at a terminal says 'N due'
                                  first. Done is removing the key:

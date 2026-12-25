@@ -299,7 +299,7 @@ ok    "tags PREFIX: case-insensitive"      "2  shared" "$("$AIS" -f "$TT" --tags
 ok    "tags PREFIX: one letter spans shards"     "beta"      "$("$AIS" -f "$TT" --tags b)"
 okempty "tags PREFIX: no key starts so -> empty"   "$("$AIS" -f "$TT" --tags zz)"
 tl=$("$AIS" -f "$TT" --timeline)
-ok    "timeline: dateless record shown first"   "(undated)" "$(printf '%s\n' "$tl" | head -1)"
+ok    "timeline: dateless record shown last"    "(undated)" "$(printf '%s\n' "$tl" | tail -1)"
 ok    "timeline: hand-pasted record survived"   "pasted with no date" "$tl"
 okeq  "timeline: all four records listed"        "4" "$(printf '%s\n' "$tl" | grep -c .)"
 rm -rf "$TT"
@@ -993,8 +993,7 @@ ok      "phantom: it returns when a live record uses it" "parents" "$("$AIS" -f 
 ok      "phantom: and counts 1, not 3"               "1  parents" "$("$AIS" -f "$PT" --tags)"
 rm -rf "$PT"
 
-# 17o. A long-running process must see records written by another process: the id
-#      counter is cached at open and the timeline's ceiling comes from it.
+# 17o. A long-running process must list records another process wrote.
 TLF=$(mktemp -d "${TMPDIR:-/tmp}/ais_tlfresh.XXXXXX") || exit 2
 "$AIS" -f "$TLF" -v "https://seed.example" seed >/dev/null
 tlport=$(( 19700 + ($$ % 200) ))

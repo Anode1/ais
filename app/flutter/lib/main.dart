@@ -499,7 +499,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   bool _dueAll = false;
   static const int _dueShow = 5;
   List<TagRow> _tags = const [];
-  int _tlBefore = 0; // keyset cursor: last id of the loaded timeline page
+  int _tlBefore = 0; // cursor: the id of the last row of the loaded timeline page
   bool _tlMore = false; // last page was full, so more may exist
   String _tlFrom = ''; // timeline date range, "YYYY-MM-DD" ('' = open)
   String _tlTo = '';
@@ -2997,6 +2997,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     final messenger = ScaffoldMessenger.of(context);
     final engine = AisIndex.engineVersion() ?? 'unknown';
     final fmt = _indexFormatVersion();
+    final items = _ais?.countLive() ?? -1;   // how many items the library holds
     final line = 'AIS $appVersionLabel · engine: $engine'
         '${fmt == null ? '' : ' · index format: v$fmt'}';
     showAboutDialog(
@@ -3018,6 +3019,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         ]),
         const SizedBox(height: 8),
         SelectableText(_dir.isEmpty ? 'Library: (default)' : 'Library: $_dir'),
+        if (items >= 0) Text('${nItems(items)} in this library'),
         const SizedBox(height: 8),
         const Text('Free software: GPL 2 or later, or MIT.'),
         Wrap(children: [
@@ -4692,7 +4694,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       n.metrics.axis == Axis.vertical &&
       n.metrics.pixels >= n.metrics.maxScrollExtent - 600;
 
-  // Page on with the keyset cursor: the next page older than the last id we hold.
+  // Page on with the cursor: the rows that come after the last one we hold.
   void _loadMoreTimeline() {
     if (_ais == null) return;
     final page = _ais!.timeline(
@@ -4748,7 +4750,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     );
   }
 
-  // Timeline: newest id first, grouped by day.
+  // Timeline: newest save time first, grouped by day.
   Widget _timelineBody(ColorScheme cs) {
     // Opening or open-failed must not read as an empty timeline.
     final gate = _engineGate(cs);

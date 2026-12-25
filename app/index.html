@@ -54,6 +54,7 @@
       <button id="cleanbtn" role="menuitem">Free up space</button>
       <button id="syncbtn" role="menuitem">Sync &amp; backup</button>
       <button id="storebtn" role="menuitem">Switch library</button>
+      <span id="cnt" class="cap" hidden></span>
       <span id="ver" class="cap" hidden></span>
     </div>
   </div>
@@ -306,7 +307,7 @@ var $ = function (i) { return document.getElementById(i); };
 // so a response landing once the user has moved on repaints the old view's rows
 // over the new one. Loaders capture gen before their fetch and drop a stale result.
 var view = 'recall', gen = 0;
-var tlBefore = 0, tlDay = null, tlN = 0, tlPage = 100;  // timeline keyset paging
+var tlBefore = 0, tlDay = null, tlN = 0, tlPage = 100;  // timeline paging
 var dateOpen = false, MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function anyTag() { return $('anyk').getAttribute('aria-pressed') == 'true'; }
 // The project: one tag the page keeps active. Recent lists only its items, a
@@ -1049,7 +1050,7 @@ function dueLater(id, dk, btn) {
     dueRefresh();
   };
 }
-// keyset paging: fetch `count` records older than the last id shown (tlBefore);
+// paging: fetch the `count` records that come after the last row shown (tlBefore, its id);
 // 'more' appends a page, otherwise reload from the newest.
 async function loadTimeline(more) {
   if (!more) { if (!edLeave()) return; opLock(); }
@@ -1250,7 +1251,7 @@ async function grpWalk(tag, fn) {
       + (before > 0 ? '&before=' + before : ''));
     if (!L.length) return;
     var last = +L[L.length - 1].slice(0, L[L.length - 1].indexOf('|'));
-    if (before && !(last < before)) return;
+    if (last === before) return;
     before = last;
     for (var i = 0; i < L.length; i++) {
       var a = L[i].indexOf('|'), b = L[i].indexOf('|', a + 1), c = L[i].indexOf('|', b + 1);
@@ -1722,7 +1723,16 @@ $('anyk').onclick = function () {
   this.setAttribute('aria-pressed', anyTag() ? 'false' : 'true');
   if ($('q').value.trim()) recall();
 };
-$('menubtn').onclick = function () { popToggle(this, $('menu')); };
+// above the version line, how many items the library holds, read when the menu opens
+function cntLoad() {
+  fetch('/api/stats').then(function (r) { return r.text(); }).then(function (t) {
+    var m = /^records: (\d+)$/m.exec(t);
+    if (!m) return;
+    $('cnt').textContent = nItems(+m[1]) + ' in this library';
+    $('cnt').hidden = false;
+  }).catch(noop);
+}
+$('menubtn').onclick = function () { popToggle(this, $('menu')); cntLoad(); };
 $('menu').onclick = function () { closePops(); };
 document.addEventListener('click', function (e) {
   [].forEach.call(document.querySelectorAll('.pop'), function (p) {

@@ -55,7 +55,7 @@ If the user removes the project's tag from all items, deletes them from the Tags
 
 # Recent inside a project
 
-Recent needs a save time per item and recall hits carry none, so the timeline gained a tag filter: `ais_timeline_key` in the engine (the page's ids come from the tag's posting list, one seek per row), `/api/timeline?key=` and `ais_embed_timeline_key` at the seams.
+Recent needs a save time per item and recall hits carry none, so the timeline gained a tag filter: `ais_timeline_key` in the engine (the page is the timeline's pass over the store, kept to the lines that hold the tag), `/api/timeline?key=` and `ais_embed_timeline_key` at the seams.
 
 # Flutter
 

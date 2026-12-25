@@ -1,8 +1,9 @@
 /* ais.h -- AIS public API: a plain-text associative index.
  *
  * An INDEX is a directory (see doc/dev/LAYOUT.md). Open it, then put/get/del/etc.
- * Calls use fixed-size buffers; memory never scales with the data. Four listing
- * calls (ais_keys, ais_tags_page, the two timeline scans) take one bounded heap block.
+ * Calls use fixed-size buffers. The listing calls (ais_keys, ais_tags_page, the
+ * timeline page, ais_count_live) take heap blocks; those of the last two grow
+ * with the deletions, detaches and multi-value records kept (STYLE.md).
  * get() streams matching ids through a callback.
  */
 #ifndef AIS_H
@@ -387,29 +388,33 @@ typedef int (*ais_tl_cb)(long id, const char *ts, const char *keys,
                          const char *value, void *ctx);
 
 /* One timeline page holds at most AIS_TL_MAX rows (a larger COUNT is cut to
- * it; it bounds the heap of the no-"off" fallback) and AIS_TL_DEFAULT when
- * COUNT <= 0. */
+ * it; it bounds the page's heap) and AIS_TL_DEFAULT when COUNT <= 0. */
 #define AIS_TL_DEFAULT   500
 #define AIS_TL_MAX     10000
 
-/* Emit one timeline page: the COUNT live records with id < BEFORE_ID (BEFORE_ID
- * <= 0 = from the newest; COUNT <= 0 = a default), newest id first, one row per
- * record, restricted to those whose save date is within [FROM,TO]. FROM and TO
- * are "YYYY-MM-DD" (inclusive by day); either "" / NULL is open-ended, and a
- * dateless record drops out of any bounded range. Keyset pagination: "load more"
- * passes the last id shown as the next BEFORE_ID (FROM/TO held constant), so a page
- * is read by seeking, not by scanning the whole store. Order is id-descending
- * (~ reverse-chronological). Returns 0, or -1 on error. */
+/* Emit one timeline page: COUNT live records, newest save time first (two saved
+ * in one second: the higher id first; a record with no time is the oldest), one
+ * row per record, restricted to those whose save date is within [FROM,TO]. FROM
+ * and TO are "YYYY-MM-DD" (inclusive by day); either "" / NULL is open-ended,
+ * and a dateless record drops out of any bounded range. BEFORE_ID <= 0 starts
+ * from the newest (COUNT <= 0 = a default). "Load more" passes the id of the
+ * last row shown as the next BEFORE_ID (FROM/TO held constant) and gets the rows
+ * that come after that one, also when that record has been deleted since; once
+ * a compaction has dropped its line the page is empty. A page reads the whole
+ * store (LAYOUT.md, "Recent"). Returns 0, or -1 on error. */
 int ais_timeline(ais *a, long before_id, int count,
                  const char *from, const char *to, ais_tl_cb cb, void *ctx);
 
 /* ais_timeline restricted to the records filed under KEY (one key, encoded as
- * recall encodes it): the COUNT live ones with id < BEFORE_ID, newest first,
- * within [FROM,TO], paged the same way. The page's ids come from KEY's posting
- * list, so a store of any size costs the posting plus one seek per row; a key
- * with no posting emits nothing. Returns 0, or -1 on error or an empty KEY. */
+ * recall encodes it) or under a synonym of it, in the same order and paged the
+ * same way. A record is under KEY when its keys field holds it and no detach
+ * masks it. Returns 0, or -1 on error or an empty KEY. */
 int ais_timeline_key(ais *a, const char *key, long before_id, int count,
                      const char *from, const char *to, ais_tl_cb cb, void *ctx);
+
+/* The timeline row of the one live record ID: 1 when CB was called, 0 when ID
+ * is deleted or absent, -1 on error. */
+int ais_row(ais *a, long id, ais_tl_cb cb, void *ctx);
 
 /* A reminder is a key: "due:" followed by a date in the store's own ISO shape cut
  * to what is known, due:2028, due:2028-11 or due:2028-11-02. The key is ELAPSED
@@ -418,7 +423,7 @@ int ais_timeline_key(ais *a, const char *key, long before_id, int count,
  * is a plain key and never elapses. TODAY is "YYYY-MM-DD", the local calendar
  * day (a reminder is a day where the user is, not the UTC the store stamps), or
  * NULL for today. Emits every live record filed under an elapsed key, once each,
- * id ascending (oldest saved first), as timeline rows; the keys field carries
+ * id ascending, as timeline rows; the keys field carries
  * the due key, so a caller can show it and detach it (ais_update "-due:...").
  * Reads only the "du" shard, so an index with no due key costs one readdir.
  * Bounded: at most AIS_KEYS_MAX elapsed keys with a live record are merged at

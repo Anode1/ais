@@ -410,8 +410,8 @@ void main() {
       expect(find.byIcon(Icons.check), findsOneWidget);
     });
 
-    // About names the app and, with no library loaded, an unknown engine and
-    // the default library.
+    // About names the app and, with no library loaded, an unknown engine, the
+    // default library and no item count.
     testWidgets('About with no engine', (tester) async {
       await pumpPage(tester);
       await tester.tap(find.byTooltip('Settings'));
@@ -422,6 +422,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.textContaining('engine: unknown'), findsOneWidget);
       expect(find.text('Library: (default)'), findsOneWidget);
+      expect(find.textContaining('in this library'), findsNothing);
       expect(find.text('Free software: GPL 2 or later, or MIT.'), findsOneWidget);
       expect(find.text('Source code'), findsOneWidget);
     });

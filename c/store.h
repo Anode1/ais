@@ -164,13 +164,27 @@ int  store_value_at(const ais *a, long id, long offset, ais_val_cb cb, void *ctx
 int  store_value_seq(ais *a, long id, ais_val_cb cb, void *ctx);
 
 /* Parse the WHOLE record (id|ts|keys|value) at byte OFFSET and forward it to CB,
- * but only if that line's id equals ID. For paging by id (timeline) without a
- * scan. 1 served, 0 mismatch/stale, -1 error. */
+ * but only if that line's id equals ID: one row read without a scan (the
+ * timeline's rows, ais_row). 1 served, 0 mismatch/stale, -1 error. */
 int  store_record_at(const ais *a, long id, long offset, store_rec_cb cb, void *ctx);
 
 /* The "multi" set: ids carrying more than one value line (ais_add). */
 int  multi_append(const ais *a, long id);
 int  multi_contains(const ais *a, long id);   /* 1 yes, 0 no, -1 error */
+
+/* Two longs, for qsort and bsearch over a block of ids. */
+int  store_id_cmp(const void *pa, const void *pb);
+
+/* The ids of "multi" in memory, sorted, each once, with a mark a pass sets on
+ * the ones it has met. One block sized by the file, 4.5 B for each of its
+ * bytes, which the caller frees through ID; N is 0, and ID may be NULL, when
+ * "multi" is absent or damaged, or there is no memory. */
+struct multi_ids { int n; long *id; unsigned char *seen; };
+void multi_ids_load(const ais *a, struct multi_ids *m);
+/* The same set read from the store, for a pass that met a further line "multi"
+ * does not name: every id with a line at or below the highest id before it, as
+ * multi_heal finds them. Replaces M's block. Two passes. 0, or -1. */
+int  multi_ids_derive(const ais *a, struct multi_ids *m);
 
 /* Rebuild "multi" from the store, at open, if it is damaged (multi_contains then
  * says yes for every id: a scan per record, and a sync asks for each), empty, or

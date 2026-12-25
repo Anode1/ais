@@ -352,7 +352,7 @@ class AisEngine {
     }
   }
 
-  /// A timeline page: the [count] records with id < [before], newest id first.
+  /// A timeline page: [count] records, newest save time first, after the row [before].
   /// before <= 0 starts from the newest; pass the last row's id to page on. A
   /// page shorter than [count] means there are no more. [from]/[to] are
   /// "YYYY-MM-DD" bounds (inclusive; '' = open); a bounded range drops dateless

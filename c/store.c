@@ -966,8 +966,8 @@ int store_value_seq(ais *a, long id, ais_val_cb cb, void *ctx)
 }
 
 /* Like store_value_at, but parses the WHOLE record (id|ts|keys|value) at OFFSET
- * and forwards it to a store_rec_cb, so a caller paging by id (the timeline) can
- * read one record without scanning. 1 served, 0 stale/mismatch, -1 error. */
+ * and forwards it to a store_rec_cb, so the timeline reads each row of its page
+ * without another scan. 1 served, 0 stale/mismatch, -1 error. */
 int store_record_at(const ais *a, long id, long offset, store_rec_cb cb, void *ctx)
 {
     char path[AIS_PATH_MAX];
@@ -1043,6 +1043,99 @@ int multi_contains(const ais *a, long id)
     }
     fclose(fp);
     return found || zeros;                   /* zeros: at the file's end */
+}
+
+int store_id_cmp(const void *pa, const void *pb)
+{
+    long a = *(const long *)pa, b = *(const long *)pb;
+    return (a < b) ? -1 : (a > b);
+}
+
+void multi_ids_load(const ais *a, struct multi_ids *m)
+{
+    char path[AIS_PATH_MAX], line[64];
+    struct stat st;
+    FILE *fp;
+    int zeros = 0, i, n = 0, cap;
+
+    m->n = 0; m->id = NULL; m->seen = NULL;
+    if (store_path(a, "multi", path, sizeof(path)) != 0 || (fp = fopen(path, "r")) == NULL)
+        return;
+    /* a line is a digit and a newline at the least */
+    if (fstat(fileno(fp), &st) != 0 || st.st_size / 2 >= INT_MAX / 16) {
+        fclose(fp);
+        return;
+    }
+    cap = (int)(st.st_size / 2) + 1;
+    m->id = malloc((size_t)cap * (sizeof(long) + 1));
+    if (m->id == NULL) {
+        fclose(fp);
+        return;
+    }
+    m->seen = (unsigned char *)(m->id + cap);
+    while (store_gets(line, sizeof(line), fp, &zeros) != NULL) {
+        if (zeros || strchr(line, '\n') == NULL || n == cap) {
+            zeros = 1;
+            break;
+        }
+        m->id[n++] = atol(line);
+    }
+    fclose(fp);
+    if (zeros)
+        return;                              /* damaged: n stays 0 */
+    qsort(m->id, (size_t)n, sizeof(long), store_id_cmp);
+    for (i = 0; i < n; i++) {                /* each id once */
+        if (m->n == 0 || m->id[m->n - 1] != m->id[i])
+            m->id[m->n++] = m->id[i];
+    }
+    memset(m->seen, 0, (size_t)m->n);
+}
+
+struct derive { long max, n, cap; long *id; };
+
+static int derive_line(long id, const char *ts, const char *keys, const char *value, void *vp)
+{
+    struct derive *d = vp;
+
+    (void)ts; (void)keys; (void)value;
+    if (id > d->max) {
+        d->max = id;
+    } else {
+        if (d->n < d->cap)
+            d->id[d->n] = id;
+        d->n++;
+    }
+    return 0;
+}
+
+int multi_ids_derive(const ais *a, struct multi_ids *m)
+{
+    struct derive d = { 0, 0, 0, NULL };
+    long i, n;
+
+    free(m->id);
+    m->n = 0; m->id = NULL; m->seen = NULL;
+    if (store_each_record(a, derive_line, &d) < 0)
+        return -1;
+    if (d.n == 0)
+        return 0;
+    if (d.n >= INT_MAX / 16 || (d.id = malloc((size_t)d.n * (sizeof(long) + 1))) == NULL)
+        return -1;
+    d.cap = d.n; d.n = 0; d.max = 0;
+    if (store_each_record(a, derive_line, &d) < 0) {
+        free(d.id);
+        return -1;
+    }
+    n = (d.n < d.cap) ? d.n : d.cap;         /* a writer may have added lines since */
+    qsort(d.id, (size_t)n, sizeof(long), store_id_cmp);
+    m->id = d.id;
+    m->seen = (unsigned char *)(d.id + d.cap);
+    for (i = 0; i < n; i++) {
+        if (m->n == 0 || m->id[m->n - 1] != m->id[i])
+            m->id[m->n++] = m->id[i];
+    }
+    memset(m->seen, 0, (size_t)m->n);
+    return 0;
 }
 
 struct heal { FILE *out; long max; };

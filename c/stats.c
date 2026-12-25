@@ -1,8 +1,8 @@
 /* stats.c -- index statistics. See stats.h.
  *
- * Streaming throughout: store and tomb are read line by line into one fixed
- * buffer, the idx/ tree is walked with opendir/readdir. Peak footprint is the
- * struct/buffer sizes, never the data (STYLE.md: bounded memory). */
+ * Streaming: the store is read line by line into one fixed buffer, the idx/
+ * tree is walked with opendir/readdir. The one block is the deleted ids of
+ * ais_count_live, the size of the tomb (STYLE.md, the heap list). */
 #define _DEFAULT_SOURCE      /* dirent */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
@@ -12,7 +12,7 @@
 #include <dirent.h>
 
 #include "common.h"
-#include "compact.h"   /* tomb_contains: the tomb is not id-ordered */
+#include "compact.h"   /* tomb_ids: the tomb is not id-ordered */
 #include "stats.h"
 #include "store.h"     /* store_gets, store_side_gets */
 
@@ -72,13 +72,16 @@ static int stats_count_ids(const ais *a, const char *name, long *out)
  * id-ordered (ids are monotonic and it is append-only), but the TOMB IS NOT --
  * it is in delete order. A streaming merge over both would miscount as soon as a
  * higher id is deleted before a lower one (delete 3 then 1: the head advances
- * past 1 and never comes back), so the tomb is asked per id. Memory stays O(1);
- * the tomb is small and tomb_contains early-exits on a hit. Returns 0, or -1. */
+ * past 1 and never comes back), so each id is looked up in the tomb's ids, read
+ * once into one block the size of the tomb: a file scan per id cost records times
+ * deletions, 6.6 s at 55,000 and 4,000. Returns 0, or -1. */
 int ais_count_live(const ais *a, long *out)
 {
     char spath[AIS_PATH_MAX];
     char line[AIS_LINE_MAX];
     FILE *sf = NULL;
+    struct tomb_ids tombbuf = { NULL, 0, 0, 0 };
+    const struct tomb_ids *tomb;
     long count = 0, maxseen = 0;
     int sn, rc = 0;
 
@@ -90,10 +93,10 @@ int ais_count_live(const ais *a, long *out)
     sf = fopen(spath, "r");
     if (sf == NULL)
         return (errno == ENOENT) ? 0 : -1;   /* no store -> 0 live records */
+    tomb = tomb_ids_load(a, &tombbuf);
 
     while (store_gets(line, sizeof(line), sf, NULL) != NULL) {
         long id = stats_line_id(line);
-        int  t;
         /* Count an id the FIRST time it appears, by taking only ids ABOVE the
          * highest counted so far. Comparing with the PREVIOUS line's id is not
          * enough: --add appends a continuation line carrying an OLD id at the END
@@ -106,12 +109,15 @@ int ais_count_live(const ais *a, long *out)
             continue;   /* blank, or another link line of an id already counted */
         maxseen = id;
 
-        t = tomb_contains(a, id);
-        if (t < 0) { rc = -1; break; }
-        if (t == 1)
-            continue;   /* tombstoned: not live */
+        if (tomb != NULL) {
+            int dead = tomb->over ? tomb_contains(a, id) : tomb_ids_in(tomb, id);
+            if (dead < 0) { rc = -1; break; }
+            if (dead == 1)
+                continue;   /* tombstoned: not live */
+        }
         count++;
     }
+    free(tombbuf.id);
     if (ferror(sf))
         rc = -1;
 

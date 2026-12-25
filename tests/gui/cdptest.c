@@ -255,6 +255,9 @@ int main(int argc, char **argv) {
     ok("the menu ends with the version line a bug report needs", cdp_wait_bool(c,
         "(function(){var v=document.getElementById('ver');"
         "return !v.hidden&&/^engine: \\S+ · format: v\\d+$/.test(v.textContent)})()", 3000) == 0);
+    ok("above it, how many items the library holds", cdp_wait_bool(c,
+        "(function(){var n=document.getElementById('cnt');"
+        "return !n.hidden&&/^(1 item|\\d+ items) in this library$/.test(n.textContent)})()", 3000) == 0);
     ok("its button is a 48px target", cdp_wait_bool(c,
         "document.getElementById('menubtn').getBoundingClientRect().height>=48", 3000) == 0);
     cdp_eval_bool(c, "(function(){document.getElementById('storebtn').click();return true})()", &(int){0});

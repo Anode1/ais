@@ -241,10 +241,10 @@ long  ais_embed_next_id(void *handle);
 int   ais_embed_sync_folder(void *handle, const char *folder);
 int   ais_embed_sync_folder_force(void *handle, const char *folder, int force);
 
-/* One timeline page as "id|ts|keys|value\n" lines: the COUNT records with id <
- * BEFORE_ID (BEFORE_ID <= 0 = from newest; COUNT <= 0 = default), newest first,
+/* One timeline page as "id|ts|keys|value\n" lines (ais_timeline): COUNT records,
+ * newest save time first (BEFORE_ID <= 0 = from newest; COUNT <= 0 = default),
  * whose save date is within [FROM,TO] ("YYYY-MM-DD", inclusive; "" / NULL = open
- * end). Keyset paging -- "load more" passes the last id of the previous page as
+ * end). "Load more" passes the id of the last row of the previous page as
  * BEFORE_ID (FROM/TO held). Free with ais_embed_free(); NULL only on bad args. */
 char *ais_embed_timeline(void *handle, long before_id, int count,
                          const char *from, const char *to);

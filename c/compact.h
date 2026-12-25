@@ -20,6 +20,22 @@ int tomb_append(const ais *a, long id, const char *ts, const char *hash);
 int tomb_contains(const ais *a, long id);
 int tomb_active(const ais *a);    /* 1 if anything is deleted, 0 if not, -1 */
 
+/* The tomb's ids, read ONCE and searched in memory, for a pass that asks about
+ * many ids: tomb_contains() reopens and rescans the tomb file for each, which
+ * made a pass cost its ids times the tomb. ID is the caller's, CAP longs
+ * (TOMB_IDS_MAX fit the stack), or NULL: the load then takes one block the size
+ * of the tomb, 8 B a line, and the caller frees ID. A tomb past CAP, or no
+ * memory, sets OVER, and the caller asks the file per id. */
+#define TOMB_IDS_MAX 4096
+struct tomb_ids { long *id; int cap, n, over; };
+
+/* Fill T from the tomb. Returns T when any record is deleted, NULL when none
+ * is (no block is taken). An unreadable tomb sets OVER. */
+const struct tomb_ids *tomb_ids_load(const ais *a, struct tomb_ids *t);
+int tomb_ids_in(const struct tomb_ids *t, long id);                  /* held in T: 1 / 0 */
+/* Is ID deleted? tomb_ids_in, and with OVER set tomb_contains() == 1. */
+int tomb_ids_has(const ais *a, const struct tomb_ids *t, long id);
+
 /* When each record was last edited HERE, one fixed-width slot per id in "mts".
  * LOCAL ONLY: the exported timestamp also decides key-attach conflicts, so
  * raising it would resurrect tags other devices removed. Merging compares
@@ -81,6 +97,15 @@ int ktomb_rehash(const ais *a, long id, const char *hash); /* the record's hash 
  * entry). For the merge export of key-detaches. 0, the stop code, or -1. */
 typedef int (*ktomb_cb)(long id, const char *ts, const char *hash, const char *key, void *ctx);
 int ktomb_each(const ais *a, ktomb_cb cb, void *ctx);
+
+/* ktomb for a pass that asks about many records: where each id's lines are, 16 B
+ * a line in one block, and the file left open, so a question reads the lines of
+ * that id alone where ktomb_contains() rescans the file. Without memory OVER is
+ * set and ktomb_set_has is ktomb_contains. */
+struct ktomb_set { FILE *fp; long *pair; int n, over; };
+int  ktomb_set_open(const ais *a, struct ktomb_set *k);   /* 1, 0 when ktomb is empty, -1 */
+int  ktomb_set_has(const ais *a, struct ktomb_set *k, long id, const char *key);   /* as ktomb_contains */
+void ktomb_set_close(struct ktomb_set *k);
 
 /* Key-level ATTACH times (INDEX/katt): "record ID gained KEY at TS", ktomb's
  * mirror image, same "id|ts|hash|key" lines and the same accessors. The A| line

@@ -111,7 +111,7 @@ void usage_long(FILE *out)
 "                                 blob names use local)\n"
 "  ais --due                      the reminders: records filed under a key due:2028,\n"
 "                                 due:2028-11 or due:2028-11-02 whose day has come,\n"
-"                                 oldest saved first, each a --timeline row with the\n"
+"                                 in id order, each a --timeline row with the\n"
 "                                 record id in front (ID, when, keys, value, tab-separated);\n"
 "                                 a recall or --timeline at a terminal says 'N due'\n"
 "                                 first. Done is removing the key:\n"

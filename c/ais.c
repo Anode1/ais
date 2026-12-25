@@ -97,8 +97,6 @@ AIS_NOINLINE static int resurrect_keys(ais *a, long id, const char *want);
 static int  keys_contains(const char *keys, const char *tok);
 static int  att_apply(ais *a, long id, const char *hash, const char *key, const char *ts);
 static int  store_restamp(ais *a, long id, const char *ts);
-struct tomb_ids;
-static const struct tomb_ids *tomb_ids_load(const ais *a, struct tomb_ids *t);
 static long tag_count_file(const ais *a, const char *path, const struct tomb_ids *t);
 
 /* Does an attach of TOK win against a prior detach? 1 = attach, 0 = leave the
@@ -2220,51 +2218,6 @@ static int key_name_cmp(const void *pa, const void *pb)
     return strcmp((const char *)pa, (const char *)pb);
 }
 
-/* The tomb's ids, read ONCE per tag scan and searched in memory: the per-posting
- * tomb_contains() reopened and rescanned the tomb file for every id of every key,
- * which on a phone was the cost of the tag cloud. Fixed size, on the stack: a tomb
- * past the cap sets OVER and the scan falls back to the per-id file check. */
-#define TOMB_IDS_MAX 4096
-struct tomb_ids { long id[TOMB_IDS_MAX]; int n; int over; };
-
-static int tomb_ids_cb(long id, const char *ts, const char *hash, void *ctx)
-{
-    struct tomb_ids *t = ctx;
-    (void)ts; (void)hash;
-    if (t->n >= TOMB_IDS_MAX) { t->over = 1; return -2; }
-    t->id[t->n++] = id;
-    return 0;
-}
-
-static int long_cmp(const void *pa, const void *pb)
-{
-    long a = *(const long *)pa, b = *(const long *)pb;
-    return (a < b) ? -1 : (a > b);
-}
-
-static int tomb_ids_has(const ais *a, const struct tomb_ids *t, long id)
-{
-    if (t->over)
-        return tomb_contains(a, id) == 1;
-    return bsearch(&id, t->id, (size_t)t->n, sizeof(long), long_cmp) != NULL;
-}
-
-/* Fill T from the tomb. Returns T when any record is deleted (count live ids
- * only), NULL when none is (a plain line count is right). An unreadable tomb
- * goes to the per-id file check, which then fails too and counts every id
- * live, as it always did. */
-static const struct tomb_ids *tomb_ids_load(const ais *a, struct tomb_ids *t)
-{
-    int dead = tomb_active(a);
-    if (dead == 0)
-        return NULL;
-    t->n = 0; t->over = 0;
-    if (dead < 0 || tomb_each(a, tomb_ids_cb, t) == -1)
-        t->over = 1;
-    qsort(t->id, (size_t)t->n, sizeof(long), long_cmp);
-    return t;
-}
-
 int ais_keys(ais *a, ais_key_cb cb, void *ctx)
 {
     char idxdir[AIS_PATH_MAX];
@@ -2272,7 +2225,8 @@ int ais_keys(ais *a, ais_key_cb cb, void *ctx)
     DIR *idx = NULL;
     struct dirent *pe;
     int i, rc = 0;
-    struct tomb_ids tombbuf;
+    long tombmem[TOMB_IDS_MAX];
+    struct tomb_ids tombbuf = { tombmem, TOMB_IDS_MAX, 0, 0 };
     const struct tomb_ids *tomb;
 
     b.names = NULL;
@@ -2351,7 +2305,7 @@ cleanup:
  * OUTSZ), and minus a second spelling of one: a release up to 0.3.48 kept both.
  * Tokens are space-separated, order preserved; truncates to fit (display use).
  * Returns 0/-1. */
-static int keys_visible(ais *a, long id, const char *keys, int filter,
+static int keys_visible(ais *a, struct ktomb_set *kt, long id, const char *keys, int filter,
                         char *out, size_t outsz)
 {
     char buf[AIS_LINE_MAX];
@@ -2362,7 +2316,8 @@ static int keys_visible(ais *a, long id, const char *keys, int filter,
     out[0] = '\0';
     for (tok = strtok_r(buf, " \t", &save); tok != NULL;
          tok = strtok_r(NULL, " \t", &save)) {
-        int t = filter ? ktomb_contains(a, id, tok) : 0;
+        int t = !filter ? 0 : (kt != NULL) ? ktomb_set_has(a, kt, id, tok)
+                                           : ktomb_contains(a, id, tok);
         if (t < 0)
             return -1;
         if (t == 1)
@@ -2397,7 +2352,7 @@ static int dump_line(long id, const char *ts, const char *keys,
     if (t != 0)
         return 0;
     if (D->filter || key_beyond_ascii(keys)) {
-        if (keys_visible(D->a, id, keys, D->filter, vis, sizeof(vis)) != 0)
+        if (keys_visible(D->a, NULL, id, keys, D->filter, vis, sizeof(vis)) != 0)
             return -1;
         k = vis;
     }
@@ -2417,23 +2372,18 @@ void ais_dump(ais *a, FILE *out)
     store_each_record(a, dump_line, &D);
 }
 
-/* --- timeline: keyset (cursor) pagination, newest id first -----------------
- * With the "off" id->offset index each record is SEEKed by id and only the page
- * asked for is read, never the whole store. One row per record (its first/canonical
- * line). When "off" is absent or stale (a legacy index before --compact) it falls
- * back to a bounded scan -- correct, not scalable. */
+/* --- timeline: one page, newest save time first ----------------------------
+ * A pass over the store keeps the COUNT newest rows below the cursor, then
+ * reads them back by offset (LAYOUT.md, "Recent"). */
 /* AIS_TL_DEFAULT and AIS_TL_MAX are in ais.h: the CLI names the cap. */
 
-/* Forward a record to the caller's cb -- hiding ktomb-detached keys, and only if
- * its date falls in the [from,to] range. Counts the rows actually emitted, so
- * the seek loop pages by in-range records, not by ids scanned. */
+/* Forward a record to the caller's cb, hiding ktomb-detached keys. */
 struct tl_emit {
-    ais_tl_cb   cb;
-    void       *ctx;
-    ais        *a;
-    int         filter;
-    const char *from, *to;   /* "YYYY-MM-DD" bounds; "" / NULL = open-ended */
-    int         emitted;
+    ais_tl_cb         cb;
+    void             *ctx;
+    ais              *a;
+    int               filter;
+    struct ktomb_set *kt;      /* a page's rows ask it; NULL: the file */
 };
 
 /* Is TS's date (its first 10 chars) within [FROM,TO]? An empty bound is open; a
@@ -2464,318 +2414,359 @@ static int tl_emit_one(long id, const char *ts, const char *keys,
     char vis[AIS_LINE_MAX];
     const char *k = keys;
 
-    if (!tl_in_range(ts, e->from, e->to))
-        return 0;                            /* out of range: skip, do not count */
     if (e->filter || key_beyond_ascii(keys)) {
-        if (keys_visible(e->a, id, keys, e->filter, vis, sizeof(vis)) != 0)
+        if (keys_visible(e->a, e->kt, id, keys, e->filter, vis, sizeof(vis)) != 0)
             return -1;
         k = vis;
     }
-    e->emitted++;
     return e->cb(id, ts, k, value, e->ctx);
 }
 
-/* One id's line by scan, for when its "off" slot is stale: every other seek
- * user (ais_record, seek_record, del_stamp) already falls back this way, and
- * the timeline silently dropping a record recall still finds is the one
- * failure a memory product cannot afford. */
-struct tl_seek {
-    struct tl_emit *e;
-    long id;
+/* Record ID's first line through CB: by its "off" slot, and by a scan when the
+ * slot is absent or stale, as ais_record falls back: recall finds such a
+ * record, so the timeline must too. 1 served, 0 when the store has no such line, -1 on error. */
+struct tl_first {
+    long          id;
+    store_rec_cb  cb;
+    void         *ctx;
+    int           rc;
 };
 
-static int tl_seek_one(long id, const char *ts, const char *keys,
+static int tl_first_cb(long id, const char *ts, const char *keys,
                        const char *value, void *vp)
 {
-    struct tl_seek *s = vp;
+    struct tl_first *f = vp;
 
-    if (id != s->id)
+    if (id != f->id)
         return 0;
-    if (tl_emit_one(id, ts, keys, value, s->e) < 0)
-        return -1;
+    f->rc = f->cb(id, ts, keys, value, f->ctx);
     return 1;                                /* first line wins, like ais_record */
 }
 
-/* --- fallback (no usable "off"): one bounded scan keeping the COUNT highest
- * live ids below BOUND, one row per id, emitted id-descending. ---------------
- *
- * The scan keeps each row's ID AND OFFSET, never its text, and reads the line
- * back through store_record_at when it is time to emit it. Holding the value
- * instead meant holding it TRUNCATED: a 2048-byte snippet per row, so a 3000-byte
- * value came back cut and unmarked from --timeline (and from the MCP timeline
- * tool) while recall, find and --dump returned all of it. Any key attach or
- * detach drops the "off" accelerator and sends the read down this path, so it
- * was a normal thing to hit and `--compact` appeared to "fix" the data. Two longs
- * a row also bound the page at 160 KB instead of 26 MB. */
+static int tl_first(ais *a, long id, long off, store_rec_cb cb, void *ctx)
+{
+    struct tl_first f;
+    int r;
+
+    if (off >= 0) {
+        r = store_record_at(a, id, off, cb, ctx);
+        if (r != 0)
+            return r;
+    }
+    f.id = id; f.cb = cb; f.ctx = ctx; f.rc = 0;
+    r = store_each_record(a, tl_first_cb, &f);
+    if (r < 0 || f.rc < 0)
+        return -1;
+    return r;
+}
+
+/* Record ID's "off" slot for tl_first, -1 for the scan: without a usable "off",
+ * and for a record of several values, whose first line a slot may miss, as
+ * ais_record scans for one. */
+static long tl_slot(const ais *a, int useoff, long id)
+{
+    long off;
+
+    if (!useoff || multi_contains(a, id) != 0 || off_get(a, id, &off) != 1)
+        return -1;
+    return off;
+}
+
+int ais_row(ais *a, long id, ais_tl_cb cb, void *ctx)
+{
+    struct tl_emit e;
+    int t = tomb_contains(a, id);
+
+    if (t != 0)
+        return (t < 0) ? -1 : 0;             /* deleted */
+    e.cb = cb; e.ctx = ctx; e.a = a; e.kt = NULL;
+    e.filter = (ktomb_active(a) == 1);
+    if (store_load_next_id(a) != 0)          /* off_consistent reads it */
+        return -1;
+    return tl_first(a, id, tl_slot(a, off_consistent(a) == 1, id), tl_emit_one, &e);
+}
+
+/* One kept row: where its line starts and what orders it, never its text. The
+ * line is read back through store_record_at when it is time to emit it, so a
+ * long value comes whole and a page of AIS_TL_MAX rows holds 400 KB. */
 struct tl_entry {
     long id;
-    long off;                 /* where the line starts, for store_record_at */
+    long off;
+    char ts[AIS_TS_MAX];
 };
+
+/* The order of two rows: by save time, then by id. A row with no time is the
+ * oldest. Negative, zero or positive as the first is older, the same or newer. */
+static int tl_cmp(const char *ts1, long id1, const char *ts2, long id2)
+{
+    int c = strcmp(ts1, ts2);
+
+    if (c != 0)
+        return c;
+    return (id1 < id2) ? -1 : (id1 > id2);
+}
+
+static void tl_ts_copy(char *out, const char *ts)
+{
+    size_t i;
+
+    for (i = 0; i + 1 < AIS_TS_MAX && ts[i] != '\0'; i++)
+        out[i] = ts[i];
+    out[i] = '\0';
+}
 
 struct tl_scan_ctx {
-    ais             *a;
-    long             bound;   /* keep only ids strictly below this              */
-    struct tl_entry *top;     /* the COUNT highest qualifying ids (unsorted)    */
-    int              cap, n;
-    const char      *from, *to;   /* date range, "" = open                      */
+    ais                   *a;
+    struct multi_ids       multi;  /* a record of several values is ONE row, its
+                                    * first READABLE line: a first line a damaged
+                                    * store lost leaves the row to the next one   */
+    int                    useoff; /* "off" is consistent                         */
+    const struct tomb_ids *tomb;   /* NULL: nothing is deleted                    */
+    struct ktomb_set      *kt;     /* NULL: no key is detached                    */
+    const syn_group       *g;      /* rows under one of these tags; NULL: every row */
+    int                    cur;    /* keep only rows older than (cts, cid)        */
+    char                   cts[AIS_TS_MAX];
+    long                   cid;
+    long                   curoff; /* the "off" slot CTS was read at; -1: by scan */
+    int                    derived;/* MULTI was read from the store               */
+    long                   maxid;  /* the highest id the scan has passed          */
+    struct tl_entry       *top;    /* the COUNT newest so far, a heap, oldest at 0 */
+    int                    cap, n;
+    const char            *from, *to;   /* date range, "" = open                  */
 };
 
-static int tl_scan_collect(long id, long off, const char *ts, const char *keys,
-                           const char *value, void *vp)
+/* Is this line filed under a tag of the group? The keys field is authoritative
+ * (LAYOUT.md), and a detached key stays in it until compaction, under ktomb.
+ * 1 yes, 0 no, -1 on error. */
+static int tl_under(const struct tl_scan_ctx *s, long id, const char *keys)
 {
-    struct tl_scan_ctx *s = vp;
-    int i, slot, t;
+    const char *p = keys;
 
-    (void)keys; (void)value;             /* re-read at emit time, never held */
-    if (id >= s->bound)
-        return 0;
-    if (!tl_in_range(ts, s->from, s->to))
-        return 0;                 /* out of the date range */
-    t = tomb_contains(s->a, id);
-    if (t < 0)
-        return -1;
-    if (t == 1)
-        return 0;                 /* deleted */
-    for (i = 0; i < s->n; i++)
-        if (s->top[i].id == id)
-            return 0;             /* one row per id (keep the first line seen) */
+    while (*p != '\0') {
+        char tok[AIS_KEY_MAX], enc[AIS_KEY_MAX];
+        size_t n = 0;
 
-    if (s->n < s->cap) {
-        slot = s->n++;
-    } else {                      /* full: replace the smallest id, if we beat it */
-        slot = 0;
-        for (i = 1; i < s->n; i++)
-            if (s->top[i].id < s->top[slot].id)
-                slot = i;
-        if (id <= s->top[slot].id)
-            return 0;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        for (; *p != '\0' && *p != ' ' && *p != '\t'; p++)
+            if (n + 1 < sizeof tok)
+                tok[n++] = *p;
+        tok[n] = '\0';
+        if (n == 0 || key_encode(tok, enc, sizeof enc) != 0 || !syn_has(s->g, enc))
+            continue;
+        if (s->kt != NULL) {
+            int t = ktomb_set_has(s->a, s->kt, id, tok);
+            if (t < 0)
+                return -1;
+            if (t == 1)
+                continue;                    /* detached */
+        }
+        return 1;
     }
-    s->top[slot].id = id;
-    s->top[slot].off = off;
     return 0;
 }
 
-static int tl_id_desc(const void *pa, const void *pb)
+static void tl_sift_down(struct tl_entry *h, int n, int i)
 {
-    const struct tl_entry *a = pa, *b = pb;
-    return (a->id < b->id) ? 1 : (a->id > b->id) ? -1 : 0;
+    for (;;) {
+        int l = 2 * i + 1, r = l + 1, m = i;
+        struct tl_entry t;
+
+        if (l < n && tl_cmp(h[l].ts, h[l].id, h[m].ts, h[m].id) < 0)
+            m = l;
+        if (r < n && tl_cmp(h[r].ts, h[r].id, h[m].ts, h[m].id) < 0)
+            m = r;
+        if (m == i)
+            return;
+        t = h[i]; h[i] = h[m]; h[m] = t;
+        i = m;
+    }
 }
 
-static int tl_scan(ais *a, long before_id, int count, struct tl_emit *e)
+static int tl_collect(long id, long off, const char *ts, const char *keys,
+                      const char *value, void *vp)
 {
-    struct tl_scan_ctx s;
-    int i, rc = 0;
+    struct tl_scan_ctx *s = vp;
+    struct tl_entry x;
+    int i;
 
-    s.a = a;
-    s.bound = (before_id > 0) ? before_id : a->next_id;   /* next_id > every id */
-    s.cap = count;
-    s.n = 0;
-    s.from = e->from;
-    s.to = e->to;
-    s.top = malloc((size_t)count * sizeof(s.top[0]));
-    if (s.top == NULL)
-        return -1;
-    if (store_each_record_off(a, tl_scan_collect, &s) < 0) {
-        free(s.top);
-        return -1;
-    }
-    qsort(s.top, (size_t)s.n, sizeof(s.top[0]), tl_id_desc);
-    for (i = 0; i < s.n; i++) {
-        int served = store_record_at(a, s.top[i].id, s.top[i].off, tl_emit_one, e);
-        if (served < 0) { rc = -1; break; }
-        if (served == 0) {               /* the store moved under us: scan for it */
-            struct tl_seek k;
-            k.e = e;
-            k.id = s.top[i].id;
-            if (store_each_record(a, tl_seek_one, &k) < -1) { rc = -1; break; }
+    const long *hit;
+
+    (void)value;                             /* re-read at emit time, never held */
+    if (s->cur && id == s->cid && s->curoff >= 0) {
+        /* the cursor's first line: a slot that named another line of it gave
+         * the wrong time, and the walk would circle. Take this one, start over. */
+        if (off != s->curoff) {
+            tl_ts_copy(s->cts, ts);
+            s->curoff = -1;
+            return 1;
         }
-        if (e->emitted >= count)
-            break;
+        s->curoff = -1;
     }
+    hit = (s->multi.n == 0) ? NULL
+        : bsearch(&id, s->multi.id, (size_t)s->multi.n, sizeof(long), store_id_cmp);
+    if (hit != NULL) {
+        if (s->multi.seen[hit - s->multi.id])
+            return 0;                        /* a further line of a row met already */
+        s->multi.seen[hit - s->multi.id] = 1;
+    } else if (id <= s->maxid) {
+        /* First lines come in ascending id order (multi_heal rests on it too), so
+         * this is a further line "multi" does not name, or a store out of that
+         * order: the pass starts over with the set read from the store. After
+         * that it is a line a writer added since, a further one. */
+        return s->derived ? 0 : 2;
+    }
+    if (id > s->maxid)
+        s->maxid = id;
+    if (!tl_in_range(ts, s->from, s->to))
+        return 0;
+    x.id = id;
+    x.off = off;
+    tl_ts_copy(x.ts, ts);
+    if (s->cur && tl_cmp(x.ts, id, s->cts, s->cid) >= 0)
+        return 0;                            /* on an earlier page */
+    if (s->n == s->cap && tl_cmp(x.ts, id, s->top[0].ts, s->top[0].id) <= 0)
+        return 0;                            /* older than the whole page */
+    if (s->tomb != NULL) {
+        int dead = s->tomb->over ? tomb_contains(s->a, id) : tomb_ids_in(s->tomb, id);
+        if (dead != 0)
+            return (dead < 0) ? -1 : 0;      /* deleted */
+    }
+    if (s->g != NULL) {
+        int u = tl_under(s, id, keys);
+        if (u <= 0)
+            return u;
+    }
+    if (s->n < s->cap) {                     /* add at the end, sift up */
+        for (i = s->n++; i > 0; i = (i - 1) / 2) {
+            struct tl_entry *up = &s->top[(i - 1) / 2];
+            if (tl_cmp(up->ts, up->id, x.ts, x.id) <= 0)
+                break;
+            s->top[i] = *up;
+        }
+        s->top[i] = x;
+    } else {                                 /* replace the oldest kept */
+        s->top[0] = x;
+        tl_sift_down(s->top, s->n, 0);
+    }
+    return 0;
+}
+
+static int tl_newest_first(const void *pa, const void *pb)
+{
+    const struct tl_entry *a = pa, *b = pb;
+    return tl_cmp(b->ts, b->id, a->ts, a->id);
+}
+
+/* The cursor's save time: the row BEFORE_ID names was the last of the page
+ * before, and a deleted record keeps its line until compaction. */
+static int tl_cursor_cb(long id, const char *ts, const char *keys,
+                        const char *value, void *vp)
+{
+    struct tl_scan_ctx *s = vp;
+
+    (void)keys; (void)value;
+    s->cur = 1;
+    s->cid = id;
+    tl_ts_copy(s->cts, ts);
+    return 0;
+}
+
+static int tl_page(ais *a, const syn_group *g, long before_id, int count,
+                   const char *from, const char *to, ais_tl_cb cb, void *ctx)
+{
+    struct tl_emit e;
+    struct tl_scan_ctx s;
+    struct tomb_ids tomb = { NULL, 0, 0, 0 };
+    struct ktomb_set kt;
+    int i, rc;
+
+    if (count <= 0)
+        count = AIS_TL_DEFAULT;
+    if (count > AIS_TL_MAX)
+        count = AIS_TL_MAX;
+    e.cb = cb; e.ctx = ctx; e.a = a;
+
+    /* Re-read the counter before off_consistent() compares "off" against it
+     * (LAYOUT.md, "A long-lived process must re-read next_id"). */
+    if (store_load_next_id(a) != 0)
+        return -1;
+
+    s.a = a; s.g = g;
+    s.from = from; s.to = to;
+    s.cur = 0; s.curoff = -1; s.derived = 0; s.maxid = 0; s.cap = count; s.n = 0;
+    s.useoff = (off_consistent(a) == 1);
+    if (before_id > 0) {
+        s.curoff = tl_slot(a, s.useoff, before_id);
+        rc = (s.curoff >= 0) ? store_record_at(a, before_id, s.curoff, tl_cursor_cb, &s) : 0;
+        if (rc == 0) {                       /* no slot, or a stale one: by scan */
+            s.curoff = -1;
+            rc = tl_first(a, before_id, -1, tl_cursor_cb, &s);
+        }
+        if (rc <= 0)
+            return rc;                       /* no such row: nothing comes after it */
+    }
+
+    /* The pass asks about every line and every row about each of its keys, so
+     * the deleted ids, the ids of "multi" and the place of each id's lines in
+     * ktomb are read once and held. */
+    rc = ktomb_set_open(a, &kt);
+    if (rc < 0)
+        return -1;
+    e.kt = (rc == 1) ? &kt : NULL;
+    e.filter = (e.kt != NULL);
+    s.kt = (g != NULL) ? e.kt : NULL;
+    s.tomb = tomb_ids_load(a, &tomb);
+    multi_ids_load(a, &s.multi);
+    s.top = malloc((size_t)count * sizeof(s.top[0]));
+    rc = (s.top == NULL) ? -1 : 0;
+    while (rc == 0) {
+        int r = store_each_record_off(a, tl_collect, &s);
+        if (r < 0)
+            rc = -1;
+        if (r != 1 && r != 2)
+            break;
+        /* 1: the cursor's time was corrected. 2: a further line "multi" does
+         * not name. Either way the pass starts over, once for each. */
+        if (r == 2) {
+            s.derived = 1;
+            if (multi_ids_derive(a, &s.multi) != 0)
+                rc = -1;
+        } else if (s.multi.n > 0) {
+            memset(s.multi.seen, 0, (size_t)s.multi.n);
+        }
+        s.n = 0; s.maxid = 0;
+    }
+    free(s.multi.id);
+    free(tomb.id);
+    if (rc == 0) {
+        qsort(s.top, (size_t)s.n, sizeof(s.top[0]), tl_newest_first);
+        for (i = 0; i < s.n; i++)
+            if (tl_first(a, s.top[i].id, s.top[i].off, tl_emit_one, &e) < 0) {
+                rc = -1;
+                break;
+            }
+    }
+    if (e.kt != NULL)
+        ktomb_set_close(&kt);
     free(s.top);
-    return (rc < 0) ? -1 : 0;
+    return rc;
 }
 
 int ais_timeline(ais *a, long before_id, int count,
                  const char *from, const char *to, ais_tl_cb cb, void *ctx)
 {
-    struct tl_emit e;
-    long id, maxid;
-
-    if (count <= 0)
-        count = AIS_TL_DEFAULT;
-    if (count > AIS_TL_MAX)
-        count = AIS_TL_MAX;
-    e.cb = cb; e.ctx = ctx; e.a = a;
-    e.filter = (ktomb_active(a) == 1);
-    e.from = from; e.to = to; e.emitted = 0;
-
-    /* Re-read the counter from disk BEFORE anything reads it. It is cached at
-     * open, so in a process that stays up -- the web server, the phone app -- every
-     * record another writer adds sits above the frozen ceiling, invisible.
-     * off_consistent() compares the off file against next_id too, so a stale counter
-     * also mis-declares the accelerator inconsistent and sends this down the scan
-     * path: the refresh has to come first. */
-    if (store_load_next_id(a) != 0)
-        return -1;
-
-    if (off_consistent(a) != 1)               /* no usable index: bounded scan */
-        return tl_scan(a, before_id, count, &e);
-
-    /* seek path: walk ids downward, reading only the page -- older records are
-     * never touched. Counting is by in-range rows (tl_emit_one increments
-     * e.emitted only for records the range admits). */
-    maxid = a->next_id - 1;
-    id = (before_id > 0 && before_id - 1 < maxid) ? before_id - 1 : maxid;
-    for (; id >= 1 && e.emitted < count; id--) {
-        long offset;
-        int served;
-        int t = tomb_contains(a, id);
-        if (t < 0)
-            return -1;
-        if (t == 1)
-            continue;                          /* deleted */
-        if (off_get(a, id, &offset) != 1)      /* a gap, or a slot lost: never drop */
-            return tl_scan(a, id + 1, count, &e);
-        served = store_record_at(a, id, offset, tl_emit_one, &e);
-        if (served < 0)
-            return -1;
-        if (served == 0) {                     /* stale slot: scan, never drop */
-            struct tl_seek s;
-            s.e = &e;
-            s.id = id;
-            if (store_each_record(a, tl_seek_one, &s) < -1)
-                return -1;
-        }
-    }
-    return 0;
-}
-
-/* --- timeline under one key: the page's ids come from the posting list ------ */
-
-/* One scan filling the OFF of every picked id, for a store whose "off" is not
- * usable: the first line seen for an id wins, as everywhere else. */
-struct tlk_off {
-    struct tl_entry *top;
-    int              n;
-};
-
-static int tlk_off_collect(long id, long off, const char *ts, const char *keys,
-                           const char *value, void *vp)
-{
-    struct tlk_off *o = vp;
-    int i;
-
-    (void)ts; (void)keys; (void)value;
-    for (i = 0; i < o->n; i++)
-        if (o->top[i].id == id) {
-            if (o->top[i].off < 0)
-                o->top[i].off = off;
-            break;
-        }
-    return 0;
+    return tl_page(a, NULL, before_id, count, from, to, cb, ctx);
 }
 
 int ais_timeline_key(ais *a, const char *key, long before_id, int count,
                      const char *from, const char *to, ais_tl_cb cb, void *ctx)
 {
-    struct tl_emit e;
-    struct tl_entry *top;
     syn_group g;
-    long bound;
-    int useoff, m, rc = 0;
 
     if (key == NULL || key[0] == '\0' || syn_of(a, key, &g) != 0)
         return -1;
-    if (count <= 0)
-        count = AIS_TL_DEFAULT;
-    if (count > AIS_TL_MAX)
-        count = AIS_TL_MAX;
-    e.cb = cb; e.ctx = ctx; e.a = a;
-    e.filter = (ktomb_active(a) == 1);
-    e.from = from; e.to = to; e.emitted = 0;
-    if (store_load_next_id(a) != 0)           /* see ais_timeline */
-        return -1;
-    useoff = (off_consistent(a) == 1);
-    bound = (before_id > 0) ? before_id : a->next_id;
-    top = malloc((size_t)count * sizeof(top[0]));
-    if (top == NULL)
-        return -1;
-
-    /* One pass per page: the COUNT highest live ids below BOUND, kept as tl_scan
-     * keeps them (a hand-edited posting need not be ascending), then their rows
-     * newest first. A date range drops rows only once they are read, so a short
-     * page takes another pass below the smallest id picked; the loop ends when
-     * the page is full or the postings had fewer ids than asked. A detached key
-     * leaves the posting at once (ais_post_keys), so no ktomb check is needed. */
-    while (e.emitted < count) {
-        post_stream s;
-        int n = 0, i;
-
-        for (m = 0; m < g.n && rc == 0; m++) {   /* the tag, then its synonyms */
-            if (post_open(a, syn_key(&g, m), &s) != 0) { rc = -1; break; }
-            for (; s.alive; post_next(&s)) {
-                long id = s.head;
-                int slot, t;
-                if (id <= 0 || id >= bound)
-                    continue;
-                for (i = 0; i < n; i++)
-                    if (top[i].id == id)
-                        break;
-                if (i < n)
-                    continue;                        /* repeated, or under a synonym too */
-                if (n < count) {
-                    slot = n;
-                } else {
-                    slot = 0;
-                    for (i = 1; i < n; i++)
-                        if (top[i].id < top[slot].id)
-                            slot = i;
-                    if (id <= top[slot].id)
-                        continue;
-                }
-                t = tomb_contains(a, id);
-                if (t < 0) { rc = -1; break; }
-                if (t == 1)
-                    continue;                        /* deleted */
-                top[slot].id = id;
-                top[slot].off = -1;
-                if (slot == n)
-                    n++;
-            }
-            post_close(&s);
-        }
-        if (rc < 0 || n == 0)
-            break;
-        qsort(top, (size_t)n, sizeof(top[0]), tl_id_desc);
-        bound = top[n - 1].id;
-        if (useoff) {
-            for (i = 0; i < n; i++)
-                if (off_get(a, top[i].id, &top[i].off) != 1)
-                    top[i].off = -1;
-        } else {
-            struct tlk_off o;
-            o.top = top; o.n = n;
-            if (store_each_record_off(a, tlk_off_collect, &o) < 0) { rc = -1; break; }
-        }
-        for (i = 0; i < n && e.emitted < count; i++) {
-            int served = 0;
-            if (top[i].off >= 0) {
-                served = store_record_at(a, top[i].id, top[i].off, tl_emit_one, &e);
-                if (served < 0) { rc = -1; break; }
-            }
-            if (served == 0) {                   /* stale slot: scan, never drop */
-                struct tl_seek k;
-                k.e = &e;
-                k.id = top[i].id;
-                if (store_each_record(a, tl_seek_one, &k) < -1) { rc = -1; break; }
-            }
-        }
-        if (rc < 0 || n < count)
-            break;
-    }
-    free(top);
-    return rc;
+    return tl_page(a, &g, before_id, count, from, to, cb, ctx);
 }
 
 /* --- tags: every distinct key with its posting count, busiest first --------- */
@@ -2849,7 +2840,8 @@ int ais_tags_page(ais *a, long after_count, const char *after_key, int count,
     char idxdir[AIS_PATH_MAX];
     struct tag_entry *tags = NULL;
     int ntags = 0, cap = AIS_KEYS_LIST_MAX, i, rc = 0, emitted = 0;
-    struct tomb_ids tombbuf;
+    long tombmem[TOMB_IDS_MAX];
+    struct tomb_ids tombbuf = { tombmem, TOMB_IDS_MAX, 0, 0 };
     const struct tomb_ids *tomb;
     DIR *idx;
     struct dirent *pe;
@@ -3044,7 +3036,8 @@ int ais_tags_prefix(ais *a, const char *prefix, int count, ais_tag_cb cb, void *
     char pre[AIS_PREFIX_MAX];
     char idxdir[AIS_PATH_MAX], pdir[AIS_PATH_MAX];
     struct tag_entry top[AIS_TAGS_PREFIX_MAX];
-    struct tomb_ids tombbuf;
+    long tombmem[TOMB_IDS_MAX];
+    struct tomb_ids tombbuf = { tombmem, TOMB_IDS_MAX, 0, 0 };
     const struct tomb_ids *tomb;
     size_t plen;
     int n = 0, i, rc = 0;

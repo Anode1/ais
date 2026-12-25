@@ -43,10 +43,23 @@ static void *work(void *unused)
         g_rc = (ais_embed_sync_folder_force(h, g_folder, 0) < -1) ? 4 : 0;
     } else if (strcmp(g_mode, "due") == 0) {
         /* the app's Recent on open: the due rows, ais_get over the elapsed keys
-         * and one timeline seek per row, on top of the readdir. */
+         * and one ais_row seek per row, on top of the readdir. */
         char *r = ais_embed_due(h, "2030-01-01");
         g_rc = (r == NULL || r[0] == '\0') ? 7 : 0;
         ais_embed_free(r);
+    } else if (strcmp(g_mode, "recent") == 0) {
+        /* the app's Recent, whole and inside a project, then "load more": the
+         * pass over the store, a second scan from inside it for a further value
+         * "multi" does not name, then each row read back with its detached key
+         * hidden. */
+        char *r = ais_embed_timeline(h, 0, 10, "", "");
+        char *t = ais_embed_timeline_key(h, "alpha", 0, 10, "", "");
+        char *m = ais_embed_timeline(h, 3, 10, "", "");
+        g_rc = (r == NULL || strncmp(r, "3|", 2) != 0 || t == NULL || strncmp(t, "3|", 2) != 0 ||
+                m == NULL || strncmp(m, "1|", 2) != 0) ? 15 : 0;
+        ais_embed_free(r);
+        ais_embed_free(t);
+        ais_embed_free(m);
     } else if (strcmp(g_mode, "tags") == 0) {
         /* the app's tag completions, one per keystroke: a shard readdir, a
          * posting count per candidate, the tomb set and the top-N on the stack. */

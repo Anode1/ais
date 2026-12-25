@@ -229,7 +229,7 @@ static const char PAGE[] =
 "<svg viewBox='0 0 24 24' width=24 height=24 aria-hidden=true><path d='M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'/></svg></button>"
 "<div id=menu class=pop role=menu hidden><button id=cleanbtn role=menuitem>Free up space</button>"
 "<button id=syncbtn role=menuitem>Sync &amp; backup</button><button id=storebtn role=menuitem>Switch library</button>"
-"<span id=ver class=cap hidden></span></div></div>"
+"<span id=cnt class=cap hidden></span><span id=ver class=cap hidden></span></div></div>"
 "<div class=searchrow><span id=pchip class=pchip hidden>" "<svg viewBox='0 0 24 24' width=16 height=16 aria-hidden=true><path d='M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z'/></svg>"
 "<button id=pname class=pname aria-haspopup=menu aria-expanded=false></button><button id=pleave class=px aria-label='Leave project'>&#x2715;</button></span>"
 "<input id=q type=search placeholder='type tags to filter' autocomplete=off autocapitalize=off autofocus>"
@@ -380,7 +380,7 @@ static const char PAGE[] =
 "normkeys(s).split(' ').forEach(function(k){if(!k)return;if(re.test(k)){if(i<0)i=o.length;return}o.push(k)});"
 "o.splice(i<0?o.length:i,0,'due:'+day);return o.join(' ')}"
 "function ulen(s){return new TextEncoder().encode(s).length}"   /* UTF-8 bytes: the engine's unit */
-"var tlBefore=0,tlDay=null,tlN=0,tlPage=100;"   /* timeline keyset paging state */
+"var tlBefore=0,tlDay=null,tlN=0,tlPage=100;"   /* timeline paging state */
 "var rcAfter=0,rcN=0,rcMore=false,rcQ='',rcOr='';"   /* recall keyset paging */
 "var tgAll=[],tgN=0,tgMore=false;"           /* the tag cloud, paged here */
 "var dateOpen=false,MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];"
@@ -560,7 +560,7 @@ static const char PAGE[] =
 "function awayBadge(){var s=document.createElement('span');s.textContent=' \\u2601';"
 "s.title='Not on this device: open it on the desktop, or mount that disk.';"
 "s.style.color='var(--muted)';s.style.marginLeft='.3rem';return s}"
-/* Recall is keyset-paged like the timeline: `more` appends the next page (id >
+/* Recall is keyset-paged: `more` appends the next page (id >
  * rcAfter) instead of reloading. Recall emits ascending, so rcAfter tracks the
  * largest id shown. */
 "async function recall(more){if(!more){if(!edLeave())return;opLock()}"
@@ -728,8 +728,8 @@ static const char PAGE[] =
 "try{var r=await fetch('/api/update?id='+id+'&keys='+encodeURIComponent(ks.join(' ')),{method:'POST'});if(!r.ok){alert((await r.text()).trim());return}}"
 "catch(e){alert('Couldn\\'t reach AIS. Check it is still running, then try again.');return}"
 "dueGroupRows(id).forEach(function(r){r.style.display='none'});dueTrim();dueDrop(id,dk,'due:'+d);if(syncFolderSaved())syncFolderRun(true);dueRefresh()}}"
-/* keyset paging: each call fetches `count` records older than the last id shown
- * (tlBefore); 'more' appends, otherwise it reloads from the newest. */
+/* paging: each call fetches the `count` records that come after the last row
+ * shown (tlBefore, its id); 'more' appends, otherwise it reloads from the newest. */
 "async function loadTimeline(more){if(!more){if(!edLeave())return;opLock()}var o=$('out');var g=viewGen;"
 "var f=$('tlfrom')?$('tlfrom').value:'',tt=$('tlto')?$('tlto').value:'';"
 "if(!more){tlBefore=0;tlDay=null;tlN=0;o.className='';o.innerHTML=''}"
@@ -850,7 +850,7 @@ static const char PAGE[] =
 "async function grpWalk(tag,fn){var before=0;"
 "for(;;){var L=await grpLines('/api/timeline?key='+encodeURIComponent(tag)+'&count='+gdPage+(before>0?'&before='+before:''));"
 "if(!L.length)return;"
-"var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(before&&!(last<before))return;before=last;"
+"var last=+L[L.length-1].slice(0,L[L.length-1].indexOf('|'));if(last===before)return;before=last;"
 "for(var i=0;i<L.length;i++){var a=L[i].indexOf('|'),b=L[i].indexOf('|',a+1),c=L[i].indexOf('|',b+1);"
 "if(fn(L[i].slice(0,a),L[i].slice(b+1,c)))return}}}"
 /* The ids come from /api/get without meta=1, which reads no tags at all.
@@ -1082,7 +1082,10 @@ static const char PAGE[] =
 "$('tlclear').onclick=function(){if(!edLeave())return;$('tlfrom').value='';$('tlto').value='';rgWas=['',''];dateOpen=false;$('tlrange').hidden=true;dateChip();loadTimeline()};"
 "$('datebtn').onclick=function(){dateOpen=!dateOpen;$('tlrange').hidden=!dateOpen;dateChip()};"
 "$('anyk').onclick=function(){if(!edLeave())return;this.setAttribute('aria-pressed',anyTag()?'false':'true');if($('q').value.trim())recall()};"
-"$('menubtn').onclick=function(){popToggle(this,$('menu'))};"
+/* above the version line, how many items the library holds, read when the menu opens */
+"function cntLoad(){fetch('/api/stats').then(function(r){return r.text()}).then(function(t){var m=/^records: (\\d+)$/m.exec(t);if(!m)return;"
+"$('cnt').textContent=nItems(+m[1])+' in this library';$('cnt').hidden=false}).catch(noop)}"
+"$('menubtn').onclick=function(){popToggle(this,$('menu'));cntLoad()};"
 "$('menu').onclick=function(){closePops()};"
 "document.addEventListener('click',function(e){[].forEach.call(document.querySelectorAll('.pop'),function(p){if(!p.hidden&&!p.parentNode.contains(e.target))p.hidden=true})});"
 "$('addbtn').onclick=openSheet;$('cancel').onclick=closeSheet;$('save').onclick=save;"
@@ -1927,7 +1930,7 @@ static int find_key_cb(long id, void *vp)
     return k->have ? 0 : 1;             /* nothing left to match: stop the merge */
 }
 
-/* ---- timeline: "id|ts|keys|value", newest id first ----------------------- */
+/* ---- timeline: "id|ts|keys|value", newest save time first ---------------- */
 static int tl_sink(long id, const char *ts, const char *keys,
                    const char *value, void *vp)
 {
@@ -2971,7 +2974,7 @@ static void handle_req(ais *a, int fd, char *buf)
         if (tlkey[0])                         /* ?key=: the page under one tag (the project) */
             ais_timeline_key(a, tlkey, before, count, tlfrom, tlto, tl_sink, &s);
         else
-            ais_timeline(a, before, count, tlfrom, tlto, tl_sink, &s);  /* keyset page + date range */
+            ais_timeline(a, before, count, tlfrom, tlto, tl_sink, &s);  /* one page + date range */
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/due") == 0) {
         /* The reminders: every record under an elapsed due: key, the timeline's
          * row shape, id ascending. The server's local day decides. */

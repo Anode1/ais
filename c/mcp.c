@@ -912,8 +912,8 @@ static void tool_due(ais *a, const jdoc *d, int args, const struct req *q)
     text_close(0);
 }
 
-/* The keys a record carries after the save, so the reply can name them: the
- * newest timeline row below ID + 1 is ID itself. */
+/* The keys a record carries after the save, so the reply can name them
+ * (ais_row). */
 struct keysink { long id; char *buf; size_t sz; int got; };
 
 static int on_keys(long id, const char *ts, const char *keys, const char *value, void *vp)
@@ -1053,7 +1053,7 @@ static AIS_NOINLINE void tool_save(ais *a, const jdoc *d, int args, const struct
         ais_record(a, id, on_blob, &bs);   /* multi-line: the engine wrote a document */
     ks.id = id; ks.buf = all; ks.sz = sizeof all; ks.got = 0;
     if (existing)
-        ais_timeline(a, id + 1, 1, NULL, NULL, on_keys, &ks);   /* the keys it holds now */
+        ais_row(a, id, on_keys, &ks);   /* the keys it holds now */
 
     /* Name the keys back. The user said "file it under work ssh", the model may
      * have heard "work", and this line is the only place that difference shows

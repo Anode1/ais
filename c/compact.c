@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE      /* mkdir, lstat, strtok_r, dirent */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +107,54 @@ int tomb_each(const ais *a, tomb_cb cb, void *ctx)
     }
     fclose(fp);
     return rc;
+}
+
+static int tomb_ids_cb(long id, const char *ts, const char *hash, void *ctx)
+{
+    struct tomb_ids *t = ctx;
+
+    (void)ts; (void)hash;
+    if (t->n >= t->cap) { t->over = 1; return -2; }
+    t->id[t->n++] = id;
+    return 0;
+}
+
+static int tomb_count_cb(long id, const char *ts, const char *hash, void *ctx)
+{
+    (void)id; (void)ts; (void)hash;
+    ++*(long *)ctx;
+    return 0;
+}
+
+const struct tomb_ids *tomb_ids_load(const ais *a, struct tomb_ids *t)
+{
+    int dead = tomb_active(a);
+
+    if (dead == 0)
+        return NULL;
+    t->n = 0; t->over = 0;
+    if (t->id == NULL) {                     /* a block the size of the tomb */
+        long lines = 0;
+        t->cap = 0;
+        if (dead > 0 && tomb_each(a, tomb_count_cb, &lines) == 0 && lines > 0 &&
+            lines <= INT_MAX && (t->id = malloc((size_t)lines * sizeof(long))) != NULL)
+            t->cap = (int)lines;
+    }
+    if (dead < 0 || t->cap <= 0 || tomb_each(a, tomb_ids_cb, t) == -1)
+        t->over = 1;
+    if (t->n > 0)
+        qsort(t->id, (size_t)t->n, sizeof(long), store_id_cmp);
+    return t;
+}
+
+int tomb_ids_in(const struct tomb_ids *t, long id)
+{
+    return bsearch(&id, t->id, (size_t)t->n, sizeof(long), store_id_cmp) != NULL;
+}
+
+int tomb_ids_has(const ais *a, const struct tomb_ids *t, long id)
+{
+    return t->over ? tomb_contains(a, id) == 1 : tomb_ids_in(t, id);
 }
 
 /* Copy id's delete-ts into TS (the LAST matching entry = latest append; "" for a
@@ -435,6 +484,94 @@ static int kfile_contains(const ais *a, const char *file, long id, const char *k
     }
     fclose(fp);
     return found;
+}
+
+static int pair_cmp(const void *pa, const void *pb)
+{
+    const long *a = pa, *b = pb;
+
+    if (a[0] != b[0])
+        return (a[0] < b[0]) ? -1 : 1;
+    return (a[1] < b[1]) ? -1 : (a[1] > b[1]);
+}
+
+int ktomb_set_open(const ais *a, struct ktomb_set *k)
+{
+    char path[AIS_PATH_MAX], line[AIS_LINE_MAX];
+    long lines = 0;
+
+    k->fp = NULL; k->pair = NULL; k->n = 0; k->over = 0;
+    if (compact_path(a, "ktomb", path, sizeof(path)) != 0)
+        return -1;
+    k->fp = fopen(path, "r");
+    if (k->fp == NULL)
+        return (errno == ENOENT) ? 0 : -1;
+    while (store_side_gets(line, sizeof(line), k->fp) != NULL)
+        lines++;
+    if (lines == 0) {
+        ktomb_set_close(k);
+        return 0;
+    }
+    if (lines <= INT_MAX / 2)
+        k->pair = malloc((size_t)lines * 2 * sizeof(long));
+    if (k->pair == NULL) {
+        k->over = 1;
+        return 1;
+    }
+    rewind(k->fp);
+    for (;;) {
+        const char *ts, *h, *key = NULL;
+        long at = ftell(k->fp), id;
+
+        if (store_side_gets(line, sizeof(line), k->fp) == NULL)
+            break;
+        id = kfile_parse(line, &ts, &h, &key);
+        if (id < 0 || key == NULL || k->n >= lines)
+            continue;
+        k->pair[2 * k->n] = id;
+        k->pair[2 * k->n + 1] = at;
+        k->n++;
+    }
+    qsort(k->pair, (size_t)k->n, 2 * sizeof(long), pair_cmp);
+    return 1;
+}
+
+int ktomb_set_has(const ais *a, struct ktomb_set *k, long id, const char *key)
+{
+    char line[AIS_LINE_MAX], enc[AIS_KEY_MAX];
+    int lo = 0, hi = k->n;
+
+    if (k->over)
+        return ktomb_contains(a, id, key);
+    while (lo < hi) {                        /* the first line of ID */
+        int mid = lo + (hi - lo) / 2;
+        if (k->pair[2 * mid] < id)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo == k->n || k->pair[2 * lo] != id)
+        return 0;
+    if (key_encode(key, enc, sizeof enc) != 0)
+        return -1;
+    for (; lo < k->n && k->pair[2 * lo] == id; lo++) {
+        const char *ts, *h, *f = NULL;
+
+        if (fseek(k->fp, k->pair[2 * lo + 1], SEEK_SET) != 0 ||
+            store_side_gets(line, sizeof(line), k->fp) == NULL)
+            return -1;
+        if (kfile_parse(line, &ts, &h, &f) == id && f != NULL && kfile_is(f, strlen(f), enc))
+            return 1;
+    }
+    return 0;
+}
+
+void ktomb_set_close(struct ktomb_set *k)
+{
+    if (k->fp != NULL)
+        fclose(k->fp);
+    free(k->pair);
+    k->fp = NULL; k->pair = NULL; k->n = 0;
 }
 
 /* Like kfile_contains, but also copies the ts of (ID,KEY) into TS (the latest;
@@ -831,6 +968,7 @@ int katt_set(const ais *a, long id, const char *ts, const char *hash, const char
      * kfile_replace. */
     return kfile_replace(a, "katt", id, ts, hash, key);
 }
+
 int katt_add(const ais *a, long id, const char *ts, const char *hash, const char *key)
 { return kfile_append(a, "katt", id, ts, hash, key, 0); }
 int katt_lookup(const ais *a, long id, const char *key, char *ts, size_t tsz)
