@@ -8,6 +8,16 @@ Before tagging, run `scripts/release-notes.sh vX.Y.Z`: it prepends the commit
 subjects since the previous tag, then edit them down to what a user needs to
 know. The old entries below the two newest are the raw subjects.
 
+## v0.3.50 (2026-12-25)
+
+- Recent is in the order the items were saved, newest first, also inside a project. After a sync it had shown the other device's older items above your newest ones. An item with no date comes last.
+- Recent and the item count stay fast on a library with many deleted items: a tag's Recent at 100,000 items and 70,000 deletions took 140 s and takes half a second.
+- The menu of the web page and the PWA, and About in the app, say how many items the library holds.
+- CLI: `ais --timeline` lists by save time; `ais --stats` no longer slows with the deletions kept.
+- An import keeps each item's own date, so imported bookmarks and notes sit in Recent at those dates.
+- API: `/api/timeline?before=ID` takes the id of the last row shown, as the pages send it; an id that is no row gives an empty page.
+- A page of Recent reads the whole library to order it: 4 ms at 10,000 items and 30 ms at 110,000 on a laptop, where it took 1 ms.
+
 ## v0.3.49 (2026-12-24)
 
 - Synonyms: say once that `pass` and `password` mean the same, and a search for either finds the items of both. In the menu of a tag and of a search for one tag, in the app, the web page and the PWA; CLI: `ais --synonym pass password`. Each item keeps its own tags. A full sync carries synonyms to devices on this version.

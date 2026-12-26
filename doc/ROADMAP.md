@@ -199,7 +199,7 @@ there. An intent filter for `.aisb` (VIEW and SEND) that routes to the same
 merge, behind the confirmation the `ais://sync` link already shows, removes
 that step.
 
-## Known gaps, as of v0.3.49
+## Known gaps, as of v0.3.50
 
 Four things are open: the release chores that remain, what is barely verified, a
 test that cannot see, and defects left on purpose with the reason for each.

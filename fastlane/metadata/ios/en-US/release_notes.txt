@@ -1,6 +1,3 @@
-- Synonyms: say once that "pass" and "password" mean the same, and a search for either finds the items of both. Look in the tag's menu.
-- Edit a note where you read it, a locked one too. A locked note locks again when you leave it.
-- Unlock can show the password you type.
-- Adding a locked note scrolls the password fields above the keyboard.
-- A tag in capitals is the same tag in every alphabet: CAFÉ and café.
-- A tag with an accent, such as hôtel, is filed and found.
+- Recent is in the order the items were saved, newest first. After a sync it had shown the other device's older items above your newest ones.
+- Recent opens quickly on a library with many deleted items.
+- About says how many items the library holds.
