@@ -6,11 +6,13 @@ the responsible choice." This is the rebuttal.
 ## Speed is not the argument, either way
 
 The two core operations (a full store scan, a posting-list intersection) were
-written in five languages on identical warm 1M-record data. C, Rust, Ada, and
-warm Java all land in the same class; Python is C-fast only when the hot loop is
-a builtin, and about 50x slower when it is not. So no language here is
+written in five languages on identical warm 1M-record data. C, Rust and Ada land
+in the same class; warm Java matches them on the intersection and is 2.1x slower
+than C on the scan; Python is C-fast only when the hot loop is a builtin, and
+about 50x slower on the intersection when it is not. So no language here is
 meaningfully faster than C for this work: speed is a reason neither to switch nor
-to stay. Full table and reproduction: `../../tests/perf/LANG_COMPARISON.md`.
+to stay. Full table and reproduction:
+[LANG_COMPARISON.md](../../tests/perf/LANG_COMPARISON.md).
 
 ## What a rewrite would actually buy
 
