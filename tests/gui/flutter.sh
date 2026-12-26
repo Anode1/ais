@@ -23,6 +23,9 @@ if [ -d test ] && command -v flutter >/dev/null 2>&1; then
         echo "       (run: flutter pub get, review the diff, commit it)"
         exit 1
     fi
+    # flutter.yml runs the same, and an info fails it.
+    out=$(flutter analyze lib 2>&1) || { echo "$out" | tail -5; echo "  FAIL flutter analyze lib"; exit 1; }
+    echo "  ok   flutter analyze lib"
     if flutter test >/dev/null 2>&1; then echo "  ok   flutter test"
     else echo "  FAIL flutter test"; exit 1; fi
     # The one test that needs the engine, run alone: with the library in reach the

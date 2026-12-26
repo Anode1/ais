@@ -1463,6 +1463,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         await _tagSyncPane(''); // empty: the project is not offered to someone else
         break;
       case 'get':
+        if (!mounted) return;
         await showDialog<void>(
             context: context, builder: (_) => const GetAisDialog());
         break;
