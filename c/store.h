@@ -35,9 +35,12 @@ void store_close(ais *a);
 int  store_wlock(ais *a);
 void store_wunlock(ais *a);
 
-/* (Re)load A->next_id from disk (recovering it if the cache is absent or
- * unusable). Writers call this under the lock so two processes never assign the
- * same id. Returns 0/-1. */
+/* The next id as the disk has it (recovered if the cache is absent or unusable),
+ * -1 on error. For reads: A is left alone, since a writer may be using it. */
+long store_peek_next_id(const ais *a);
+
+/* (Re)load A->next_id from disk. Only a writer calls this, under the lock, so two
+ * processes never assign the same id. Returns 0/-1. */
 int  store_load_next_id(ais *a);
 
 /* Persist A->next_id to INDEX/next_id. Returns 0 on success, -1 on error. */
@@ -58,6 +61,11 @@ int store_looks_like_ts(const char *p);
 
 /* One second after TS ("YYYY-MM-DDThh:mm:ssZ"), same form. 0, or -1 on a bad TS. */
 int store_ts_next_second(const char *ts, char *out, size_t outsz);
+
+/* Can this record be one store line, and its value one line of the merge stream?
+ * 1, or 0 for content no retry stores (SAY: with the reason on stderr).
+ * store_append refuses the same. */
+int store_line_fits(long id, const char *ts, const char *keys, const char *value, int say);
 
 /* Append one record line "id|ts|keys|value\n" to INDEX/store (a "" ts falls
  * back to the legacy "id|keys|value" form). A non-NULL START receives the byte
@@ -137,9 +145,10 @@ void off_write(FILE *fp, long offset);
 /* Append one "off" entry to INDEX/off (offset < 0 => sentinel). 0 or -1. */
 int  off_append(const ais *a, long offset);
 
-/* Is INDEX/off exactly (next_id-1) entries long, i.e. safe to append to? A
- * fresh index (no records) is consistent; a pre-"off" index is not. 1/0. */
-int  off_consistent(const ais *a);
+/* Is INDEX/off exactly NEXT_ID-1 entries long, i.e. safe to append to? A fresh
+ * index (no records) is consistent; a pre-"off" index is not. A writer passes
+ * A->next_id, a read what store_peek_next_id answered. 1/0. */
+int  off_consistent(const ais *a, long next_id);
 /* An in-place rewrite changed one line's length by DELTA bytes at FROM: move
  * every offset past it. Sentinels stay. 0, or -1 (the caller then drops "off"). */
 int  off_shift(const ais *a, long from, long delta);

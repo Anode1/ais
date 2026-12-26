@@ -235,8 +235,29 @@ class AisIndex {
   }
 }
 
+/// Run [run] on a background isolate with a handle opened there on [dir] and
+/// closed after. The engine's write lock keeps two handles apart, and does not
+/// keep apart two isolates on one (embed.h, "ONE HANDLE PER THREAD").
+Future<T> _offThread<T>(
+    String dir, T Function(DynamicLibrary lib, Pointer<Void> h) run) {
+  return Isolate.run(() {
+    final lib = _load();
+    final d = dir.toNativeUtf8();
+    final h = lib.lookupFunction<_OpenC, _OpenD>('ais_embed_open')(d);
+    calloc.free(d);
+    if (h == nullptr) throw Exception('AIS: cannot open index at $dir');
+    try {
+      return run(lib, h);
+    } finally {
+      lib.lookupFunction<_CloseC, _CloseD>('ais_embed_close')(h);
+    }
+  });
+}
+
 /// A handle to one on-disk index. Open once, recall/store many times, close.
+/// For the isolate that opened it: the *Async calls each open their own.
 class AisEngine {
+  final String _dir;
   final DynamicLibrary _lib = _load();
   late final Pointer<Void> _h;
   late final _OpenD _open = _lib.lookupFunction<_OpenC, _OpenD>('ais_embed_open');
@@ -292,11 +313,11 @@ class AisEngine {
       _lib.lookupFunction<_NextIdC, _NextIdD>('ais_embed_next_id');
   late final _CompactD _compact = _lib.lookupFunction<_CompactC, _CompactD>('ais_embed_compact');
 
-  AisEngine(String indexDir) {
-    final dir = indexDir.toNativeUtf8();
+  AisEngine(this._dir) {
+    final dir = _dir.toNativeUtf8();
     _h = _open(dir);
     calloc.free(dir);
-    if (_h == nullptr) throw Exception('AIS: cannot open index at $indexDir');
+    if (_h == nullptr) throw Exception('AIS: cannot open index at $_dir');
   }
 
   /// Recall the records filed under [keys]. orMode false = AND, true = OR.
@@ -507,7 +528,7 @@ class AisEngine {
       return _storeEnc(_h, k, v, p);
     } finally {
       if (k != nullptr) calloc.free(k);
-      if (v != nullptr) calloc.free(v);
+      if (v != nullptr) _wipeFree(v);
       if (p != nullptr) _wipeFree(p);
     }
   }
@@ -545,12 +566,9 @@ class AisEngine {
     }
   }
 
-  /// [storeEncrypted] off the UI isolate: the Argon2 KDF is ~1s. The engine handle
-  /// is shared across isolates (same process), so it is passed by address.
+  /// [storeEncrypted] off the UI isolate: the Argon2 KDF is ~1s.
   Future<int> storeEncryptedAsync(String keys, String value, String passphrase) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn =
           lib.lookupFunction<_StoreEncC, _StoreEncD>('ais_embed_store_encrypted');
       Pointer<Utf8> k = nullptr, v = nullptr, p = nullptr;
@@ -558,7 +576,7 @@ class AisEngine {
         k = keys.toNativeUtf8();
         v = value.toNativeUtf8();
         p = passphrase.toNativeUtf8();
-        return fn(Pointer<Void>.fromAddress(addr), k, v, p);
+        return fn(h, k, v, p);
       } finally {
         if (k != nullptr) calloc.free(k);
         if (v != nullptr) _wipeFree(v);
@@ -594,16 +612,14 @@ class AisEngine {
   /// 1 = HALF done (bidir only: we merged theirs, they did not get ours),
   /// -1 = bad URL/args, -2 = could not connect / wrong token / timeout.
   Future<int> pullAsync(String url, String token, {bool bidir = false}) {
-    final addr = _h.address;
     final name = bidir ? 'ais_embed_sync_pull' : 'ais_embed_pull';
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_PullC, _PullD>(name);
       Pointer<Utf8> u = nullptr, t = nullptr;
       try {
         u = url.toNativeUtf8();
         t = token.toNativeUtf8();
-        return fn(Pointer<Void>.fromAddress(addr), u, t);
+        return fn(h, u, t);
       } finally {
         if (u != nullptr) calloc.free(u);
         if (t != nullptr) calloc.free(t);
@@ -620,15 +636,13 @@ class AisEngine {
   /// peer completed (timeout / wrong token / error), -3 = the port is already
   /// in use.
   Future<int> serveAsync(int port, String token, {bool bidir = false}) {
-    final addr = _h.address;
     final name = bidir ? 'ais_embed_sync_serve' : 'ais_embed_serve';
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_ServeC, _ServeD>(name);
       Pointer<Utf8> t = nullptr;
       try {
         t = token.toNativeUtf8();
-        return fn(Pointer<Void>.fromAddress(addr), port, t);
+        return fn(h, port, t);
       } finally {
         if (t != nullptr) calloc.free(t);
       }
@@ -640,15 +654,13 @@ class AisEngine {
   /// bytes, a blank, comma or '|', a leading '-', a due: tag): the engine's
   /// rule, ais_scope_key_ok. Off the UI isolate: it walks the whole store.
   Future<(int, int)?> tagCountAsync(String tag) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_TagCountC, _TagCountD>('ais_embed_tag_count');
       final freeFn = lib.lookupFunction<_FreeC, _FreeD>('ais_embed_free');
       Pointer<Utf8> t = nullptr, r = nullptr;
       try {
         t = tag.toNativeUtf8();
-        r = fn(Pointer<Void>.fromAddress(addr), t);
+        r = fn(h, t);
         return parseTagCount(r == nullptr ? null : engineText(r));
       } finally {
         if (t != nullptr) calloc.free(t);
@@ -664,15 +676,12 @@ class AisEngine {
   /// tagged the records already here that gained the tag or came back.
   Future<TagSyncResult> syncTagAsync(String tag, String token,
       {String? url, int port = 0}) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final freeFn = lib.lookupFunction<_FreeC, _FreeD>('ais_embed_free');
       Pointer<Utf8> t = nullptr, g = nullptr, u = nullptr, r = nullptr;
       try {
         t = token.toNativeUtf8();
         g = tag.toNativeUtf8();
-        final h = Pointer<Void>.fromAddress(addr);
         if (url == null) {
           r = lib.lookupFunction<_ServeTagC, _ServeTagD>('ais_embed_sync_serve_tag')(
               h, port, t, g);
@@ -737,14 +746,12 @@ class AisEngine {
   /// still counts) with the batch's marker key, or -1 (unreadable, or no temp
   /// file), -2 no url column, -4 UTF-16 text, -5 a zip, with an empty marker.
   Future<(int, String)> importLinksAsync(String path) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_LinksC, _LinksD>('ais_embed_import_links');
       final p = path.toNativeUtf8();
       final m = calloc<Uint8>(32);
       try {
-        final rc = fn(Pointer<Void>.fromAddress(addr), p, m.cast<Utf8>(), 32);
+        final rc = fn(h, p, m.cast<Utf8>(), 32);
         return (rc, rc >= 0 ? engineText(m.cast<Utf8>()) : '');
       } finally {
         calloc.free(p);
@@ -768,13 +775,11 @@ class AisEngine {
   /// [untag] off the UI isolate: the engine's cost is quadratic in the records
   /// under the tag, about 2 s for 5,000 on a desktop.
   Future<int> untagAsync(String tag) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_UntagC, _UntagD>('ais_embed_untag');
       final t = tag.toNativeUtf8();
       try {
-        return fn(Pointer<Void>.fromAddress(addr), t);
+        return fn(h, t);
       } finally {
         calloc.free(t);
       }
@@ -820,13 +825,11 @@ class AisEngine {
 
   /// [renameTag] off the UI isolate: the same cost as [untagAsync].
   Future<int> renameTagAsync(String tag, String to) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_RenameC, _RenameD>('ais_embed_rename_tag');
       final t = tag.toNativeUtf8(), n = to.toNativeUtf8();
       try {
-        return fn(Pointer<Void>.fromAddress(addr), t, n);
+        return fn(h, t, n);
       } finally {
         calloc.free(t);
         calloc.free(n);
@@ -847,13 +850,10 @@ class AisEngine {
       String scope = '',
       int named = 0,
       Synonyms syn = const {}}) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final page = lib.lookupFunction<_RecallPageC, _RecallPageD>('ais_embed_recall_page');
       final tl = lib.lookupFunction<_TimelineKeyC, _TimelineKeyD>('ais_embed_timeline_key');
       final freeFn = lib.lookupFunction<_FreeC, _FreeD>('ais_embed_free');
-      final h = Pointer<Void>.fromAddress(addr);
       const step = 500;
       final found = <int>[];
       final k = keys.toNativeUtf8();
@@ -909,13 +909,11 @@ class AisEngine {
 
   /// Delete each record in [ids], off the UI isolate. Returns how many went.
   Future<int> delIdsAsync(List<int> ids) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_DelC, _DelD>('ais_embed_del');
       var n = 0;
       for (final id in ids) {
-        if (fn(Pointer<Void>.fromAddress(addr), id) == 0) n++;
+        if (fn(h, id) == 0) n++;
       }
       return n;
     });
@@ -925,13 +923,11 @@ class AisEngine {
   /// undo of an import, whose ids are one contiguous run. Returns how many
   /// were deleted.
   Future<int> delRangeAsync(int from, int to) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final lib = _load();
+    return _offThread(_dir, (lib, h) {
       final fn = lib.lookupFunction<_DelC, _DelD>('ais_embed_del');
       var n = 0;
       for (var id = from; id < to; id++) {
-        if (fn(Pointer<Void>.fromAddress(addr), id) == 0) n++;
+        if (fn(h, id) == 0) n++;
       }
       return n;
     });
@@ -1042,9 +1038,8 @@ class AisEngine {
   /// derives the key twice (~1s each); the caller holds other writes back.
   Future<(int, String?)> setValueLockedAsync(
       int id, String oldValue, String text, String passphrase) {
-    final addr = _h.address;
-    return Isolate.run(() {
-      final fn = _load().lookupFunction<_SetValLockedC, _SetValLockedD>(
+    return _offThread(_dir, (lib, h) {
+      final fn = lib.lookupFunction<_SetValLockedC, _SetValLockedD>(
           'ais_embed_set_value_locked');
       const outSz = 8192; // AIS_SECRET_INLINE_BUF
       Pointer<Utf8> o = nullptr, n = nullptr, p = nullptr;
@@ -1053,7 +1048,7 @@ class AisEngine {
         o = oldValue.toNativeUtf8();
         n = text.toNativeUtf8();
         p = passphrase.toNativeUtf8();
-        final rc = fn(Pointer<Void>.fromAddress(addr), id, o, n, p, out, outSz);
+        final rc = fn(h, id, o, n, p, out, outSz);
         return (rc, rc == 0 ? engineText(out) : null);
       } finally {
         if (o != nullptr) calloc.free(o);

@@ -267,15 +267,16 @@ static const char *feed_remap_value(const ais_blobmap *map, const char *v,
     return (to != NULL) ? to : v;
 }
 
-void feed_import_from(ais *a, FILE *in)
+long feed_import_from(ais *a, FILE *in)
 {
     /* The map is per-STREAM, so this path owns one too: a document arriving on
      * stdin whose name is taken here lands under another name, and its record has
      * to be told, exactly as it is on the sync path. Passing NULL was how
      * `ais --import` left the arriving record pointing at the local body. */
     ais_blobmap map = { NULL, NULL, 0, 0 };
-    feed_import_from_map(a, in, &map);
+    long lost = feed_import_from_map(a, in, &map);
     ais_blobmap_free(&map);
+    return lost;
 }
 
 /* A run of A| lines is SPOOLED and its values resolved in one store pass, where a
@@ -337,11 +338,25 @@ static int abatch_verify(const ais *a, long id, const char *value)
     return V.same;
 }
 
+/* What a put answered: 1 when the record is here (-4 too, stored but not filed),
+ * else 0. LOST counts one that a failed write kept out; one refused for its form
+ * is not counted, or a line no retry can store would fail every later sync. */
+static int put_done(const ais *a, long rc, const char *ts, const char *keys,
+                    const char *val, long *lost)
+{
+    if (rc == -4)
+        fprintf(stderr, "import: stored but not filed under its keys "
+                        "(run ais --compact): %s\n", val);
+    else if (rc < 0 && store_line_fits(a->next_id, ts, keys, val, 0))
+        (*lost)++;
+    return rc >= 0 || rc == -4;
+}
+
 /* Resolve and apply the spooled run. BUF is a line-sized scratch the caller is not
  * using at this moment (the importer's remap buffer), so this frame adds no
  * AIS_LINE_MAX buffer of its own to the FFI stack budget (tests/stack). Returns
- * the number of records put; LOST counts spooled lines that could not be read
- * back, which the caller reports. Rewinds the spool for the next run. */
+ * the number of records put; LOST counts lines that could not be read back or
+ * written, which the caller reports. Rewinds the spool for the next run. */
 static long abatch_flush(ais *a, FILE *spool, struct abatch *b, int n,
                          char *buf, size_t bufsz, long *lost)
 {
@@ -365,7 +380,7 @@ static long abatch_flush(ais *a, FILE *spool, struct abatch *b, int n,
     if (store_load_next_id(a) != 0) { store_wunlock(a); *lost += n; fseek(spool, 0, SEEK_SET); return 0; }
     if (S.left > 0)
         store_each_record(a, abatch_seek_cb, &S);
-    canverify = (off_consistent(a) > 0);
+    canverify = (off_consistent(a, a->next_id) > 0);
     for (i = 0; i < n; i++) {
         char *ats = buf, *ts, *k, *v;
         long found = b[i].id;
@@ -383,8 +398,9 @@ static long abatch_flush(ais *a, FILE *spool, struct abatch *b, int n,
         *v++ = '\0';
         if (found > 0 && !(canverify && abatch_verify(a, found, v)))
             found = -1;                    /* a hit the store line does not confirm: scan */
-        if (ais_put_at_k_resolved(a, k, v, ts[0] ? ts : NULL, ats[0] ? ats : NULL, found) >= 0)
-            done++;
+        done += put_done(a, ais_put_at_k_resolved(a, k, v, ts[0] ? ts : NULL,
+                                                  ats[0] ? ats : NULL, found),
+                         ts, k, v, lost);
     }
     store_wunlock(a);
     fseek(spool, 0, SEEK_SET);
@@ -447,8 +463,9 @@ static int shown_has(FILE *f, const char *hash, const char *key)
 /* The body of feed_import_from_map, reporting through N/SKIPPED instead of
  * stderr: the foreign importers (import.c) fold their own skip counts into one
  * report. Returns the records put, or -1 when the input was refused whole (a
- * sync bundle; the reason was printed). */
-static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
+ * sync bundle; the reason was printed). SKIPPED includes the records a failed
+ * write lost, which *LOSTP (may be NULL) gets alone. */
+static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped, long *lostp)
 {
     char line[AIS_LINE_MAX];
     char vbuf[AIS_LINE_MAX];              /* a remapped value, when one is remapped */
@@ -456,7 +473,7 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
     int  npend = 0;
     struct abatch padd[AIS_MERGE_BATCH];  /* A| lines likewise (abatch_flush) */
     int  nadd = 0;
-    long lost = 0;                        /* spooled lines that could not be replayed */
+    long lost = 0;                        /* records a failed read or write kept out */
     FILE *spool = ais_tmpfile();          /* NULL: no batching, a put per line */
     int  hasedits = (edits_active(a) > 0);   /* one stat, not a file open per line */
     struct edits_mem edmem;                  /* the edit log, loaded on first need */
@@ -711,8 +728,9 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
                 }
                 if (v == NULL)
                     lost++;
-                else if (ais_put_at_k(a, k, v, ts[0] ? ts : NULL, ats) >= 0)
-                    n++;
+                else
+                    n += put_done(a, ais_put_at_k(a, k, v, ts[0] ? ts : NULL, ats),
+                                  ts, k, v, &lost);
                 free(keep);
                 cts[0] = '\0';
                 continue;
@@ -861,13 +879,11 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
             }
         }
         {
-            long put = ais_put(a, keys, val);  /* shared with the sync merge: skip, don't abort */
-            if (put == -4) {                   /* stored, but not filed: it is here */
-                fprintf(stderr, "import: stored but not filed under its keys "
-                                "(run ais --compact): %s\n", val);
-            } else if (put < 0) {
+            long before = lost;                /* shared with the sync merge: skip, don't abort */
+            if (!put_done(a, ais_put(a, keys, val), "", keys, val, &lost)) {
                 fprintf(stderr, "import: skipped (put failed): %s\n", val);
-                (*skipped)++;
+                if (lost == before)            /* a lost one joins SKIPPED below */
+                    (*skipped)++;
                 continue;
             }
         }
@@ -886,9 +902,11 @@ static long import_run(ais *a, FILE *in, ais_blobmap *map, long *skipped)
     if (edstate == 1)
         edits_mem_free(&edmem);
     if (lost > 0) {
-        fprintf(stderr, "import: %ld records lost to a failed temp file or allocation\n", lost);
+        fprintf(stderr, "import: %ld record%s could not be stored\n", lost, lost == 1 ? "" : "s");
         *skipped += lost;
     }
+    if (lostp != NULL)
+        *lostp = lost;
     return n;
 }
 
@@ -900,26 +918,27 @@ void feed_import_report(long n, long skipped)
         fprintf(stderr, "imported %ld\n", n);
 }
 
-void feed_import_from_map(ais *a, FILE *in, ais_blobmap *map)
+long feed_import_from_map(ais *a, FILE *in, ais_blobmap *map)
 {
-    long skipped = 0;
-    long n = import_run(a, in, map, &skipped);
+    long skipped = 0, lost = 0;
+    long n = import_run(a, in, map, &skipped, &lost);
 
     if (n < 0)
-        return;                       /* refused whole; the reason was printed */
+        return -1;                    /* refused whole; the reason was printed */
     feed_import_report(n, skipped);
+    return lost;
 }
 
 long feed_import_stream(ais *a, FILE *in, long *skipped)
 {
     ais_blobmap map = { NULL, NULL, 0, 0 };
-    long n = import_run(a, in, &map, skipped);
+    long n = import_run(a, in, &map, skipped, NULL);
 
     ais_blobmap_free(&map);
     return (n < 0) ? 0 : n;
 }
 
-void feed_import(ais *a) { feed_import_from(a, stdin); }
+long feed_import(ais *a) { return feed_import_from(a, stdin); }
 
 /* The merge/export stream: B| bodies, E| edits, A|ts|keys|value (with M| and C|)
  * for every live record, then D|ts|hash for every content-addressed tombstone, K|
@@ -1412,7 +1431,7 @@ int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
     char enc[AIS_KEY_MAX];
     int  hasedits, edstate = 0;           /* the edit log: 0 not loaded, 1 loaded, -1 failed */
     struct edits_mem edmem;
-    long made = 0, gained = 0;
+    long made = 0, gained = 0, lost = 0;
 
     if (a == NULL || in == NULL || !ais_scope_key_ok(key) ||
         key_encode(key, enc, sizeof enc) != 0)
@@ -1472,6 +1491,7 @@ int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
             int r = ais_merge_put_key(a, key, v, ts);
             if (r == 2) made++;
             else if (r == 1) gained++;
+            else if (r < 0) put_done(a, r, ts, key, v, &lost);
         } else {
             ais_merge_addval_key(a, f2, v, ts, key);
         }
@@ -1485,7 +1505,7 @@ int feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
         edits_mem_free(&edmem);
     if (created != NULL) *created = made;
     if (tagged != NULL)  *tagged = gained;
-    return 0;
+    return (lost > 0) ? -1 : 0;
 }
 
 /* CLI --doc: stream stdin (any size, bounded memory) into a blob, then put its

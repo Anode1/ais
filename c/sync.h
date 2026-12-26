@@ -25,7 +25,9 @@ int sync_export_plain(ais *a, uint8_t **out, size_t *out_len);
 
 /* Parse + merge a raw (UNSEALED) bundle DATA[0..len): version gate, blob-import loop,
  * then merge the record text (last-write-wins). DATA is owned by the caller. Returns 0,
- * -1 (bad args / malformed / I/O), or -2 (unrecognized version byte -- a LOUD failure). */
+ * -1 (bad args / malformed / I/O, a record that could not be written included: the rest
+ * is merged, and the same bundle again completes it), or -2 (unrecognized version byte
+ * -- a LOUD failure). */
 int sync_import_plain(ais *a, const uint8_t *data, size_t len);
 
 /* Produce A's merge stream (A|/D| lines) sealed under TOKEN, a high-entropy one-time
@@ -94,8 +96,8 @@ int sync_tag_count(ais *a, const char *tag, long *records, long *locked);
 /* The tag payload unsealed: the version byte, the B| bodies, the record lines
  * (what sync_serve_tag seals). sync_export_plain_tag allocates *OUT (caller
  * frees). sync_import_plain_tag merges one: 0, -1 on a malformed payload or
- * one carrying more than 4096 bodies (refused whole, nothing written), -2 on
- * an unknown version byte. */
+ * one carrying more than 4096 bodies (refused whole, nothing written) and when
+ * a record could not be written, -2 on an unknown version byte. */
 int sync_export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_len, long *records);
 int sync_import_plain_tag(ais *a, const char *tag, const uint8_t *data, size_t len,
                           long *created, long *tagged);

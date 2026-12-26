@@ -2451,11 +2451,10 @@ static void handle_req(ais *a, int fd, char *buf)
     {
         char *he = strstr(buf, "\r\n\r\n");
         char keep = '\0';
-        char *cl;
+        char cl[32];
         if (he != NULL) { keep = *he; *he = '\0'; }
-        cl = strstr(buf, "Content-Length:");
-        if (cl == NULL) cl = strstr(buf, "content-length:");
-        if (cl != NULL) body_len = atol(cl + 15);
+        if (http_header(buf, "Content-Length", cl, sizeof cl))
+            body_len = atol(cl);
 
         /* CSRF guard: a browser tags every request with Sec-Fetch-Site. The GUI's
          * own fetches are "same-origin"; a direct address-bar hit is "none". Any

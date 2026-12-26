@@ -26,6 +26,14 @@ an exclusive flock for the duration of one mutating op.** A long-lived reader
   so two processes never hand out the same one.
   `store_close` does *not* save `next_id` (each write already did, under the
   lock); re-saving a stale in-memory value would clobber a concurrent writer.
+- **Only a writer holding the lock sets the handle's `next_id`.** A read that needs
+  the counter (the timeline and `ais_row`, to size-check `off`) asks
+  `store_peek_next_id`, which leaves the handle alone.
+- **One handle per thread.** A flock belongs to the open file, so two threads on
+  one handle both hold it and the lock separates nothing: 20,000 records imported
+  beside a saving thread got 16,425 ids. A background call opens its own handle on
+  the same directory and closes it (`embed.h`; the app's `_offThread`, the Windows
+  Host thread in `serve.c`).
 
 ## What a lock-free reader can observe
 
@@ -44,5 +52,6 @@ memory reached at once from the CLI, the GUI, and an agent.
 ## Files / API
 
 - `INDEX/lock` is the flock target (an empty file).
-- `store_wlock` / `store_wunlock` / `store_load_next_id` in `store.c`; see
+- `store_wlock` / `store_wunlock` / `store_load_next_id` / `store_peek_next_id` in
+  `store.c`; see
   `LAYOUT.md` for the rest of the on-disk layout.

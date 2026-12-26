@@ -18,15 +18,15 @@
  * - NOTHING HERE BELONGS ON THE UI THREAD. ais_embed_sync_serve blocks for up to
  *   its timeout (300 s) waiting for a peer, and ais_embed_sync_pull blocks for
  *   the transfer. The Flutter app runs them on a background isolate.
- * - ONE CALLER PER HANDLE. The handle is single-writer, so a recall issued while
- *   a sync runs on the same handle is a data race. The Flutter app has no
- *   queue: it holds _syncBusy for every off-isolate call and refuses or drops
- *   a writer that would run beside one.
+ * - ONE HANDLE PER THREAD. The write lock belongs to the open file, so two
+ *   threads on one handle both hold it and their records get the same ids. A
+ *   background call opens its own handle on the same directory and closes it
+ *   when done; the Flutter app does so for each one (_offThread, ais_ffi.dart).
  * - ONE SYNC AT A TIME. A scanned pairing link can arrive while a sync is
  *   already running; the Flutter app keeps a _syncBusy flag and refuses the
  *   second.
- * - ONE LONG-LIVED HANDLE PER INDEX. ais_embed_open takes no lock; each write
- *   takes a blocking exclusive lock on the index for its own duration.
+ * - ais_embed_open takes no lock; each write takes a blocking exclusive lock on
+ *   the index for its own duration, so a write waits for one in another thread.
  * - SIGPIPE from a dropped socket is ignored inside this layer, so a peer
  *   hanging up mid-sync does not terminate the host process. There is no fork()
  *   on this path (that lives only in the CLI and the web host), which is what

@@ -387,10 +387,10 @@ int sync_import_plain(ais *a, const uint8_t *data, size_t len)
 
     mf = strstream_open(rectext, strlen(rectext));
     if (mf == NULL) goto done;
-    feed_import_from_map(a, mf, &map);           /* record stream -> merge, values
+    if (feed_import_from_map(a, mf, &map) == 0)  /* record stream -> merge, values
                                                   * repointed once each */
+        ret = 0;
     fclose(mf);
-    ret = 0;
 
 done:
     ais_blobmap_free(&map);
@@ -505,6 +505,10 @@ static int export_plain_tag(ais *a, const char *tag, uint8_t **out, size_t *out_
  * payload of ten million empty ones took half a gigabyte and hours. */
 #define AIS_TAG_MAX_BODIES 4096
 #define AIS_TAG_MAX_WRONG  16      /* wrong proofs a tag host takes before it stops */
+/* Seconds a connection has to answer the challenge. One that says nothing (a port
+ * scan, a browser's spare connection) holds the host that long, with the device that
+ * has the code waiting behind it for the 10 s the app gives a read. */
+#define AIS_SYNC_HELLO_S 3
 struct tagblob { const char *rel; size_t rellen; const uint8_t *data; size_t size;
                  char *placed; int made; };   /* made: this call created the file */
 struct tagblobs { const char *dir; struct tagblob *b; int n, cap; };
@@ -820,6 +824,7 @@ static int serve_core(ais *a, int port, const char *token, int timeout_s, int bi
         for (;;) {
             struct pollfd pfd;
             int left_ms = -1;                   /* timeout_s <= 0: wait forever */
+            int ready;
 
             if (timeout_s > 0) {
                 double left = difftime(deadline, time(NULL));
@@ -829,10 +834,14 @@ static int serve_core(ais *a, int port, const char *token, int timeout_s, int bi
             pfd.fd = srv; pfd.events = POLLIN; pfd.revents = 0;
             /* Portable accept timeout: SO_RCVTIMEO does NOT bound accept() on
              * BSD/macOS, so wait for an incoming connection with poll() first. */
-            if (poll(&pfd, 1, left_ms) <= 0) { SOCK_CLOSE(srv); return -1; }
-            cli = accept(srv, NULL, NULL);
-            if (cli < 0) { SOCK_CLOSE(srv); return -1; }
-            set_timeout(cli, timeout_s);
+            ready = poll(&pfd, 1, left_ms);
+            cli = (ready > 0) ? accept(srv, NULL, NULL) : -1;
+            if (cli < 0) {
+                if (ready != 0 && SOCK_INTR()) continue;   /* a signal, not the timeout */
+                SOCK_CLOSE(srv);
+                return -1;
+            }
+            set_timeout(cli, AIS_SYNC_HELLO_S);
 
             /* Challenge-response: prove the peer knows the token WITHOUT it crossing the wire.
              * Send a fresh random challenge; the peer must return the keyed proof of
@@ -842,8 +851,10 @@ static int serve_core(ais *a, int port, const char *token, int timeout_s, int bi
                 && read_all(cli, proof_got, sizeof proof_got) == 0) {
                 aisc_subkey((const uint8_t *)token, tlen, "ais-sync-auth-v1",
                             challenge, sizeof challenge, proof_want);
-                if (aisc_verify(proof_got, proof_want))
+                if (aisc_verify(proof_got, proof_want)) {
+                    set_timeout(cli, timeout_s);
                     break;                      /* authenticated: serve this peer */
+                }
                 if (!warned) {                  /* once, however many attempts follow */
                     fprintf(stderr, "sync: a device answered with the wrong token%s; still waiting.\n",
                             tag ? " or tag" : "");
@@ -1694,21 +1705,18 @@ int sync_folder_once_force(ais *a, const char *folder, int force) {
     if (seen > 0 && took == 0)
         rc_import = (newer > 0) ? AIS_FOLDER_PEERNEW : AIS_FOLDER_UNREADABLE;
 
-    /* Export pass: bump our seq, write atomically, persist the advanced seq. */
+    /* Export pass. The advanced seq is saved BEFORE the bundle that carries it:
+     * stopped between the two, the other order leaves a bundle ahead of our own
+     * syncid, which the next pass reads as a clone and changes our identity. */
     s.seq += 1;
+    if (ident_save(a, &s) != 0) return -1;
     if (sync_export_framed(a, s.nonce, s.seq, &bundle, &blen) != 0) return -1;
     rc = atomic_write(folder, own_path, bundle, blen);
     free(bundle);
     if (rc != 0)
         return AIS_FOLDER_NOWRITE;   /* read-only remount, full disk: imports already applied */
-    if (rc_import != 0) {            /* our bundle is out; nothing of theirs came in */
-        ident_save(a, &s);
-        fold_remember(a, canon);
-        return rc_import;
-    }
-    ident_save(a, &s);
     fold_remember(a, canon);
-    return 0;
+    return rc_import;                /* not 0: our bundle is out, nothing of theirs came in */
 }
 
 #else  /* no crypto module: transport unavailable */

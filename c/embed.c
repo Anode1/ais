@@ -389,11 +389,7 @@ long ais_embed_import_links(void *handle, const char *path, char *marker, size_t
 
 long ais_embed_next_id(void *handle)
 {
-    ais *a = handle;
-
-    if (a == NULL || store_load_next_id(a) != 0)
-        return -1;
-    return a->next_id;
+    return (handle == NULL) ? -1 : store_peek_next_id(handle);
 }
 
 int ais_embed_sync_folder(void *handle, const char *folder)

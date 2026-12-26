@@ -23,8 +23,18 @@ if [ -d test ] && command -v flutter >/dev/null 2>&1; then
         echo "       (run: flutter pub get, review the diff, commit it)"
         exit 1
     fi
-    if flutter test >/dev/null 2>&1; then echo "  ok   flutter test"; exit 0; fi
-    echo "  FAIL flutter test"; exit 1
+    if flutter test >/dev/null 2>&1; then echo "  ok   flutter test"
+    else echo "  FAIL flutter test"; exit 1; fi
+    # The one test that needs the engine, run alone: with the library in reach the
+    # widget tests would open a real index.
+    [ "$(uname)" = Linux ] || { echo "  SKIP engine isolates (Linux only)"; exit 0; }
+    c="$app/../../c"
+    make -C "$c" libais.so >/dev/null 2>&1 || { echo "  FAIL libais.so does not build"; exit 1; }
+    if out=$(LD_LIBRARY_PATH="$c" flutter test test/engine_isolate_test.dart 2>&1) &&
+       ! echo "$out" | grep -q 'skipped'; then
+        echo "  ok   engine isolates (libais.so)"; exit 0
+    fi
+    echo "$out" | tail -20; echo "  FAIL engine isolates (libais.so)"; exit 1
 fi
 
 if command -v dart >/dev/null 2>&1; then

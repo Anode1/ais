@@ -17,18 +17,20 @@ void feed_interactive(ais *a, const char *base);
 /* Import "KEY... -v VALUE" lines (the pre-v2 "keys|value" form is read with a
  * warning) and the merge verbs B| E| A| M| C| D| K| T| from stdin (the inverse
  * of dump).
- * Blank lines and lines starting with '#' are skipped; idempotent via ais_put. */
-void feed_import(ais *a);
+ * Blank lines and lines starting with '#' are skipped; idempotent via ais_put.
+ * Returns how many records a failed write kept out (0: all are here; the same
+ * stream again completes it), or -1 for an input refused whole. */
+long feed_import(ais *a);
 
 /* Like feed_import, but read from IN (any FILE* -- a socket stream or an in-memory
  * buffer for the sync transport), not just stdin. */
-void feed_import_from(ais *a, FILE *in);
+long feed_import_from(ais *a, FILE *in);
 
 /* feed_import_from with a blob map: any document body whose name was already
  * taken here by a DIFFERENT body lands under another name, and MAP carries that
  * so the arriving records repoint at the body they were exported with. Pass NULL
  * when there are no blobs in the stream. */
-void feed_import_from_map(ais *a, FILE *in, ais_blobmap *map);
+long feed_import_from_map(ais *a, FILE *in, ais_blobmap *map);
 
 /* feed_import_from reporting through the arguments instead of stderr: returns
  * the records put and adds skips to *SKIPPED. The foreign importers (import.c)
@@ -79,7 +81,8 @@ typedef int (*feed_blob_take)(void *ctx, const char *rel, char *outrel, size_t o
  * A body is taken back when no live record holds its value once its line is
  * merged, so a refused line leaves no file.
  * *CREATED gets the new records and *TAGGED the existing ones that gained KEY or
- * came back; either may be NULL. 0, or -1 on bad arguments. */
+ * came back; either may be NULL. 0, or -1 on bad arguments and when a record
+ * could not be written. */
 int  feed_import_scoped(ais *a, FILE *in, const char *key, feed_blob_take take,
                         void *take_ctx, long *created, long *tagged);
 

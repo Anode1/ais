@@ -890,7 +890,10 @@ int main(int argc, char **argv)
         case CMD_IMPORT:
             if (optind < argc) {                  /* ais --import <url> --token T : pull over LAN */
                 if (sync_pull_url(&a, argv[optind], token_arg, 120, 0) != 0) { ais_close(&a); return 1; }
-            } else feed_import(&a);               /* ais --import : merge stdin */
+            } else if (feed_import(&a) != 0) {    /* ais --import : merge stdin */
+                ais_close(&a);
+                return 1;
+            }
             break;
         case CMD_IMPORTI: feed_import_interactive(&a); break;
         case CMD_IMPORTBM:                    /* a bookmarks HTML, or a links CSV (Pocket...) */

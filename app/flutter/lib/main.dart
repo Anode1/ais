@@ -571,8 +571,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   String _resultScope = '';  // the project the shown results were searched in
   String _querySent = '';    // the keys the engine was asked, project included
   // One sync at a time: a scanned deep link arrives off the platform channel, not
-  // through the barrier dialog, so it could otherwise start a second sync on the
-  // shared engine handle mid-sync (data race). This gates every sync entry point.
+  // through the barrier dialog, so it could otherwise start a second sync
+  // mid-sync. This gates every sync entry point.
   bool _syncBusy = false;
   // Folder auto-sync (a Syncthing / cloud folder). Path remembered per-index in
   // <dir>/syncfolder. A pass runs on open, after a save/delete, and on "Sync now":
@@ -2013,10 +2013,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
             : null));
   }
 
-  // A LAN Host/Join sync runs on a BACKGROUND isolate holding the SAME engine
-  // handle; flock on the shared fd does not exclude it, so a concurrent UI-isolate
-  // write would race the store. Blocks a mutating action while any sync is in
-  // flight (reads stay available) and warns; reads true when blocked.
+  // A LAN Host/Join sync runs on a BACKGROUND isolate, and a write here would wait
+  // for its lock with the screen frozen. Blocks a mutating action while any sync
+  // is in flight (reads take no lock) and warns; reads true when blocked.
   bool _syncBlocks() {
     if (!_syncBusy) return false;
     if (mounted) {
@@ -2027,9 +2026,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   }
 
   // One folder-sync pass (local file I/O; on Android the mirror copy awaits the
-  // platform). Refreshes the view on a merge. Skipped while a LAN sync holds the
-  // handle (avoids the same cross-isolate race). A pass asked for while one is
-  // in flight runs once after it, so the save that asked is not left unpushed.
+  // platform). Refreshes the view on a merge. Skipped while a LAN sync runs, as
+  // any write is (_syncBlocks). A pass asked for while one is in flight runs once
+  // after it, so the save that asked is not left unpushed.
   Future<void> _runFolderSync({bool silent = true}) async {
     if (_ais == null || _syncFolder.isEmpty || _syncBusy) return;
     if (_folderPassBusy) {
@@ -2200,8 +2199,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     if (rc == 0) _setView(_view); // refresh with merged records
   }
 
-  // Links from another app (import.h). Runs on a background isolate with the
-  // shared handle, so other writes are held off meanwhile, as for a sync.
+  // Links from another app (import.h). Runs on a background isolate, so other
+  // writes are held off meanwhile, as for a sync.
   Future<void> _importLinks() async {
     if (_ais == null || _syncBlocks()) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -2319,8 +2318,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
   }
 
   // Run the bidirectional join for an address + token, whether typed into the
-  // Join dialog or parsed from a scanned ais:// link. Blocks the UI while the
-  // sync isolate holds the shared engine handle (a data race otherwise).
+  // Join dialog or parsed from a scanned ais:// link. Writes are blocked while the
+  // sync isolate runs (_syncBlocks).
   Future<void> _runJoin(String url, String token, {bool retryOffered = false}) async {
     if (_ais == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -4026,7 +4025,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     if (hook != null) {
       (rc, stored) = await hook(id, oldValue, newValue, pass);
     } else if (pass != null) {
-      // off-isolate on the shared handle, as a locked save in _addSave
+      // off-isolate, as a locked save in _addSave
       _flushPendingDeletes();
       _syncBusy = true;
       try {
@@ -5111,10 +5110,9 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       return 'Still loading. Try again in a moment.';
     }
     final messenger = ScaffoldMessenger.of(context);
-    // Commit any armed delete BEFORE a background encrypt: a UI-isolate
-    // del() must not run on the shared handle while the off-isolate ais_put
-    // does (a cross-isolate write race). The sheet is modal, so no new delete
-    // can be armed meanwhile.
+    // Commit any armed delete BEFORE a background encrypt, so its del() does not
+    // wait for that write's lock with the screen frozen. The sheet is modal, so
+    // no new delete can be armed meanwhile.
     _flushPendingDeletes();
     // The one save that adds no live record is a merge: same text, same record
     // (value is identity), restamped to today. Count around the save to say so
@@ -5127,8 +5125,8 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
       if (h != null) {
         id = h.store(k, value);
       } else if (encrypt) {
-        // The seal runs off-isolate on the shared handle: hold the sync flag so
-        // a scanned pairing link or a folder pass cannot write beside it.
+        // The seal runs off-isolate: hold the sync flag so a scanned pairing
+        // link or a folder pass does not write beside it.
         _syncBusy = true;
         try {
           id = await _ais!.storeEncryptedAsync(k, value, passphrase);
@@ -5171,10 +5169,7 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
     _qFocus.dispose();
     _debounce?.cancel();
     _speech.cancel(); // stop any active recognizer session
-    // A background LAN sync may still hold this handle by address; close()ing
-    // (freeing) it now would be a use-after-free in that isolate. This is the
-    // top-level page, so a dispose means the app is going away: let the OS reclaim it.
-    if (!_syncBusy) _ais?.close();
+    _ais?.close(); // a sync still running has a handle of its own
     super.dispose();
   }
 }
@@ -6138,10 +6133,9 @@ class GetAisDialog extends StatelessWidget {
       );
 }
 
-// A barrier dialog shown while a sync FFI call blocks: it keeps the UI off the
-// shared engine handle during the sync and closes itself when the future
-// completes (peer done, or timeout). The barrier does not dismiss it; its Hide
-// button does. Used by both receive and send.
+// A barrier dialog shown while a sync FFI call blocks. It closes itself when the
+// future completes (peer done, or timeout). The barrier does not dismiss it; its
+// Hide button does. Used by both receive and send.
 class _SyncWaitDialog extends StatefulWidget {
   final String title;
   final String? qrData;       // ais:// pairing link; shown as a QR on host, null hides it

@@ -307,9 +307,15 @@ reports instead of gating (see the note in `.github/workflows/flutter.yml`), and
 the Android layers carry the real UI coverage. Fixing it would be worth it: the
 desktop harness needs no device and runs in seconds.
 
-### 4. Eight limits are knowingly left
+### 4. Nine limits are knowingly left
 
 Each is understood, loses no data, and is left for a stated reason.
+
+- **A sync that cannot write a record names the wrong cause.** On a full disk the
+  merge fails, as it should, and the messages say "could not be read" (a shared
+  folder), "Couldn't connect" (a join) or "Couldn't read that file" (an import).
+  The same sync again completes it. The fix is a result code of its own, with a
+  sentence in each front end.
 
 - **The web page's count and toast are silent to a screen reader.** `#count`
   and `#toast` in `c/serve.c` are plain spans, so "12 items" and "Deleted" are

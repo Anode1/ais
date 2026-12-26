@@ -178,6 +178,11 @@ IM2=$(mktemp -d "${TMPDIR:-/tmp}/ais_import2.XXXXXX") || exit 2
 "$AIS" -f "$IM" --dump | "$AIS" -f "$IM2" --import 2>/dev/null
 out=$("$AIS" -f "$IM2" a b)
 ok "import: dump|import round-trips"    "second" "$out"
+okeq "import: exit 0 when all is stored" "0" "$("$AIS" -f "$IM" --dump | "$AIS" -f "$IM2" --import 2>/dev/null; echo $?)"
+# next_id as a directory stops every new record, for root too
+rm -f "$IM2/next_id"; mkdir "$IM2/next_id"
+okeq "import: exit 1 when a record could not be stored" "1" \
+     "$(printf 'd -v fourth\n' | "$AIS" -f "$IM2" --import 2>/dev/null; echo $?)"
 rm -rf "$IM" "$IM2"
 
 # 8. doc: a multi-line document becomes a blob file; recall cats its content.

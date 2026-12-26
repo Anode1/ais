@@ -5025,6 +5025,82 @@ static void test_sync_socket(void)
     scratch_rm(db);
 }
 
+/* A signal while the host waits for its peer is not a timeout: the Dart VM's
+ * profiler sends them, and the first ended the session. */
+static void on_tick(int sig) { (void)sig; }
+static void test_sync_host_outlives_a_signal(void)
+{
+    ais B;
+    const char *da = "/tmp/ais_ut_sigA", *db = "/tmp/ais_ut_sigB";
+    const char *tok = "0123456789abcdef0123456789abcdef";
+    int port = 47140, i, rc;
+    pid_t pid;
+
+    scratch_rm(da); scratch_rm(db);
+    { ais A; ais_open(&A, da); ais_put(&A, "venice", "Hotel Danieli"); ais_close(&A); }
+    pid = fork();
+    if (pid == 0) {
+        ais cA;
+        signal(SIGUSR1, on_tick);
+        ais_open(&cA, da);
+        sync_serve(&cA, port, tok, 5, 0);
+        ais_close(&cA);
+        _exit(0);
+    }
+    usleep(300 * 1000);                          /* the host is waiting by now */
+    for (i = 0; i < 3; i++) { kill(pid, SIGUSR1); usleep(20 * 1000); }
+    ais_open(&B, db);
+    rc = sync_pull(&B, "127.0.0.1", port, tok, 5, 0);
+    CHECK(rc == 0 && value_present(&B, "Hotel Danieli") == 1, "sync(signal): the peer is still served");
+    ais_close(&B);
+    waitpid(pid, NULL, 0);
+    scratch_rm(da); scratch_rm(db);
+}
+
+/* A connection that says nothing costs the host AIS_SYNC_HELLO_S, not its session:
+ * the device with the code, waiting behind it, is served. */
+static void test_sync_host_outlives_a_silent_peer(void)
+{
+    ais B;
+    const char *da = "/tmp/ais_ut_mutA", *db = "/tmp/ais_ut_mutB";
+    const char *tok = "0123456789abcdef0123456789abcdef";
+    struct sockaddr_in to;
+    int port = 47139, fd = -1, tries, rc;
+    pid_t pid;
+
+    scratch_rm(da); scratch_rm(db);
+    { ais A; ais_open(&A, da); ais_put(&A, "venice", "Hotel Danieli"); ais_close(&A); }
+    pid = fork();
+    if (pid == 0) {
+        ais cA;
+        ais_open(&cA, da);
+        sync_serve(&cA, port, tok, 8, 0);
+        ais_close(&cA);
+        _exit(0);
+    }
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons((unsigned short)port);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    for (tries = 0; tries < 50; tries++) {       /* the silent peer, first in line */
+        fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (connect(fd, (struct sockaddr *)&to, sizeof to) == 0)
+            break;
+        close(fd);
+        fd = -1;
+        usleep(100 * 1000);
+    }
+    CHECK(fd >= 0, "sync(silent): a peer connects and says nothing");
+    ais_open(&B, db);
+    rc = sync_pull(&B, "127.0.0.1", port, tok, 10, 0);
+    CHECK(rc == 0 && value_present(&B, "Hotel Danieli") == 1,
+          "sync(silent): the peer with the token is served after it");
+    ais_close(&B);
+    if (fd >= 0) close(fd);
+    waitpid(pid, NULL, 0);
+    scratch_rm(da); scratch_rm(db);
+}
+
 /* A join to a host that never answers (off the network, a firewall, the wrong
  * subnet) must give up at its timeout. 192.0.2.1 is TEST-NET-1: never routed on
  * the internet, so the SYN is dropped, or fails at once where there is no route.
@@ -7129,7 +7205,7 @@ static void test_set_reaches_the_peer(void)
     /* 8. off survives an edit: the shifted offsets still find every line */
     CHECK(ais_compact(&A) == 0, "off: compact builds it");
     CHECK(ais_set_value(&A, 5, "http://x/P", "http://x/P-much-longer-than-before") == 0, "off: a longer edit");
-    CHECK(off_get(&A, 5, &off) == 1 && off_consistent(&A) == 1, "off: still there after the edit");
+    CHECK(off_get(&A, 5, &off) == 1 && off_consistent(&A, A.next_id) == 1, "off: still there after the edit");
     CHECK(key_has_id(&A, "fresh", 5) == 0 && value_present(&A, "http://x/P-much-longer-than-before") == 1,
           "off: a keyed read past the edited line is right");
 
@@ -7617,13 +7693,13 @@ static void test_off_survives_compacting_away_the_top_ids(void)
     CHECK(last > 0, "offtop: three records");
     CHECK(ais_del(&a, last) == 0, "offtop: the newest is deleted");
     CHECK(ais_compact(&a) == 0, "offtop: and compacted away");
-    CHECK(off_consistent(&a) == 1,
+    CHECK(off_consistent(&a, a.next_id) == 1,
           "offtop: the offset index is still usable, not disabled for ever");
 
     /* and a later put keeps it in step, rather than writing a slot for the
      * wrong id */
     CHECK(ais_put(&a, "keep", "four") > 0, "offtop: a later put succeeds");
-    CHECK(off_consistent(&a) == 1, "offtop: still consistent after that put");
+    CHECK(off_consistent(&a, a.next_id) == 1, "offtop: still consistent after that put");
     query(&a, AIS_AND, &v, 1, "keep");
     CHECK(v.n == 3, "offtop: and every live record still recalls");
 
@@ -8118,6 +8194,79 @@ static void test_sync_clone_heal(void)
 
     ais_close(&A); ais_close(&B);
     scratch_rm(da); scratch_rm(db); scratch_rm(fld);
+}
+
+/* The advanced seq is on disk before the bundle that carries it goes out: stopped
+ * between the two, the other order left a bundle ahead of syncid, and the next
+ * pass took this device for a clone. A directory in the bundle's place stops the
+ * pass exactly there. */
+static void test_sync_folder_saves_seq_first(void)
+{
+    ais A;
+    const char *da = "/tmp/ais_ut_seq1", *fld = "/tmp/ais_ut_seq1_fld";
+    char path[AIS_PATH_MAX], id[17] = "", id2[17] = "";
+    uint8_t nonce[16];
+    unsigned long long seq = 0;
+    FILE *f;
+
+    scratch_rm(da); scratch_rm(fld);
+    mkdir(fld, 0777);
+    ais_open(&A, da);
+    ais_put(&A, "k", "v");
+    CHECK(sync_folder_once(&A, fld) == 0, "seqfirst: the first pass writes the bundle");
+    sync_device_id(&A, id, sizeof id, nonce);
+    snprintf(path, sizeof path, "%s/%s.aisb", fld, id);
+    CHECK(remove(path) == 0 && mkdir(path, 0777) == 0, "seqfirst: the bundle's place is blocked");
+    CHECK(sync_folder_once(&A, fld) == AIS_FOLDER_NOWRITE, "seqfirst: the second pass stops at the write");
+    snprintf(path, sizeof path, "%s/syncid", da);
+    f = fopen(path, "r");
+    if (f != NULL) { if (fscanf(f, "%*s %*s %llu", &seq) != 1) seq = 0; fclose(f); }
+    CHECK(seq == 2, "seqfirst: with its number already saved");
+    snprintf(path, sizeof path, "%s/%s.aisb", fld, id);
+    rmdir(path);
+    CHECK(sync_folder_once_force(&A, fld, 1) == 0, "seqfirst: the next pass goes through");
+    sync_device_id(&A, id2, sizeof id2, nonce);
+    CHECK(strcmp(id, id2) == 0, "seqfirst: as the same device");
+    ais_close(&A);
+    scratch_rm(da); scratch_rm(fld);
+}
+
+/* A record a failed write kept out fails the import, whole index and one tag, and
+ * the same bundle again completes it. One no retry could store (over the line
+ * limit) does not, or its bundle would fail for ever. next_id as a directory
+ * stops every new record, for root too. */
+static void test_import_reports_lost_records(void)
+{
+    ais B;
+    const char *db = "/tmp/ais_ut_lost";
+    static const char all[] = "\001A|2026-01-01T00:00:00Z|shop|milk\nA|2026-01-01T00:00:01Z|shop|bread\n";
+    static char big[AIS_LINE_MAX + 64];
+    char nid[AIS_PATH_MAX];
+    size_t n;
+    long made = 0;
+
+    scratch_rm(db);
+    ais_open(&B, db);
+    ais_put(&B, "k", "here");
+    snprintf(nid, sizeof nid, "%s/next_id", db);
+    CHECK(remove(nid) == 0 && mkdir(nid, 0777) == 0, "lost: no new record can be written");
+    CHECK(sync_import_plain(&B, (const uint8_t *)all, sizeof all - 1) == -1,
+          "lost: a merge that stored nothing is not a success");
+    CHECK(sync_import_plain_tag(&B, "shop", (const uint8_t *)all, sizeof all - 1, &made, NULL) == -1
+          && made == 0, "lost: nor is one tag's");
+    rmdir(nid);
+    CHECK(sync_import_plain(&B, (const uint8_t *)all, sizeof all - 1) == 0
+          && value_present(&B, "milk") == 1 && value_present(&B, "bread") == 1,
+          "lost: the same bundle again completes it");
+
+    n = (size_t)snprintf(big, sizeof big, "\001A|2026-01-01T00:00:02Z|shop|eggs\nA|2026-01-01T00:00:03Z|shop|");
+    memset(big + n, 'x', AIS_LINE_MAX - AIS_WIRE_FRAME_MAX);   /* the line reads back, the value is refused */
+    n += AIS_LINE_MAX - AIS_WIRE_FRAME_MAX;
+    big[n++] = '\n';
+    CHECK(sync_import_plain(&B, (const uint8_t *)big, n) == 0 && value_present(&B, "eggs") == 1,
+          "lost: a value over the limit is refused without failing the merge");
+    ais_close(&B);
+    scratch_rm(db);
 }
 
 /* I1: a tag removed on one device must propagate (and NOT resurrect) on a peer
@@ -9935,6 +10084,54 @@ static void test_seq_resolves_ascending_without_off(void)
     scratch_rm(dir);
 }
 
+/* What the app reads on its UI thread leaves the handle as it was, the recall's
+ * cursor apart: a read that reloaded next_id beside a writer rewound it, and two
+ * records got one id. The counter holds a value the disk does not, so a reload
+ * shows. */
+static void test_reads_leave_the_handle(void)
+{
+    ais a, was;
+    const char *dir = "/tmp/ais_ut_readonly";
+    struct tlvec tv;
+    char *r[13];
+    size_t i;
+    int made = 1;
+
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_put(&a, "k", "one");
+    ais_put(&a, "k due:2020-01-01", "two");
+    ais_put(&a, "other", "three");
+    a.next_id = 777;
+    memcpy(&was, &a, sizeof a);
+    tv.n = 0;
+    ais_row(&a, 2, collect_tl, &tv);
+    r[0] = ais_embed_timeline(&a, 0, 10, "", "");
+    r[1] = ais_embed_timeline(&a, 3, 10, "", "");      /* the next page, by cursor */
+    r[2] = ais_embed_timeline_key(&a, "k", 0, 10, "", "");
+    r[3] = ais_embed_due(&a, "2026-01-01");
+    r[4] = ais_embed_recall(&a, "k", 0);
+    r[5] = ais_embed_find(&a, "thr");
+    r[6] = ais_embed_tags(&a);
+    r[7] = ais_embed_tags_prefix(&a, "o", 5);
+    r[8] = ais_embed_keys(&a, 2);
+    r[9] = ais_embed_keys_many(&a, "1 2 3");
+    r[10] = ais_embed_synonyms(&a);
+    r[11] = ais_embed_display(&a, "one");
+    r[12] = ais_embed_tag_count(&a, "k");
+    for (i = 0; i < sizeof r / sizeof r[0]; i++) {
+        made = made && r[i] != NULL;
+        ais_embed_free(r[i]);
+    }
+    CHECK(made && tv.n == 1 && ais_embed_count(&a) == 3, "readonly: every read answers");
+    CHECK(ais_embed_next_id(&a) == 4, "readonly: the next id is the disk's");
+    a.seq_off = was.seq_off;
+    a.seq_id = was.seq_id;
+    CHECK(memcmp(&a, &was, sizeof a) == 0, "readonly: and the handle is as it was");
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
 /* Out-of-order and absent ids stay correct: a backward id restarts the scan, an
  * absent id emits nothing, and the run afterwards still resolves. */
 static void test_seq_out_of_order_and_absent_ids(void)
@@ -10171,6 +10368,10 @@ static void test_serve_host_and_headers(void)
     CHECK(http_txn(port, "GET /api/get?keys=venice HTTP/1.0\r\n\r\n", resp, sizeof resp) == 0
           && strstr(resp, "200 OK") != NULL,
           "serve: a Host-less script request still passes");
+    CHECK(http_txn(port, "POST /api/import-bundle HTTP/1.0\r\nCONTENT-LENGTH: 43\r\n\r\n"
+                         "A|2026-01-01T00:00:00Z|venice|Caffe Florian", resp, sizeof resp) == 0
+          && strstr(resp, "merged") != NULL,
+          "serve: a header's name is read in any case");
 
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
@@ -11061,6 +11262,8 @@ int main(void)
     test_sync_sealed();
     printf("sync transport (socket, forked loopback):\n");
     test_sync_socket();
+    test_sync_host_outlives_a_silent_peer();
+    test_sync_host_outlives_a_signal();
     test_sync_pull_unreachable();
     printf("folder sync (two devices converge through a shared folder):\n");
     test_edit_beats_earlier_delete();
@@ -11153,6 +11356,8 @@ int main(void)
     test_resave_after_compacted_delete();
     printf("folder sync B1 (device-id clone healed):\n");
     test_sync_clone_heal();
+    test_sync_folder_saves_seq_first();
+    test_import_reports_lost_records();
     printf("folder sync I1 (tag removal propagates + survives compaction):\n");
     test_sync_tag_detach();
     printf("embed sync (FFI pull/serve over loopback):\n");
@@ -11201,6 +11406,7 @@ int main(void)
     test_seq_out_of_order_and_absent_ids();
     test_seq_cursor_survives_a_store_rewrite();
     test_seq_multi_id_reads_all_lines();
+    test_reads_leave_the_handle();
     printf("case-insensitive find + /api/find:\n");
     test_find_ci();
     test_serve_api_find();

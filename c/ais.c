@@ -547,7 +547,7 @@ long ais_put_at_k_resolved(ais *a, const char *keys, const char *value, const ch
         char now[AIS_TS_MAX];
         const char *use_ts = ts;
         long off = -1;                      /* store_append reports where the line lands */
-        int  ok  = off_consistent(a);
+        int  ok  = off_consistent(a, a->next_id);
         if (use_ts == NULL) {
             store_now(now, sizeof now);     /* "" if the clock is unreadable */
             use_ts = now;
@@ -2475,15 +2475,17 @@ static long tl_slot(const ais *a, int useoff, long id)
 int ais_row(ais *a, long id, ais_tl_cb cb, void *ctx)
 {
     struct tl_emit e;
+    long next;
     int t = tomb_contains(a, id);
 
     if (t != 0)
         return (t < 0) ? -1 : 0;             /* deleted */
     e.cb = cb; e.ctx = ctx; e.a = a; e.kt = NULL;
     e.filter = (ktomb_active(a) == 1);
-    if (store_load_next_id(a) != 0)          /* off_consistent reads it */
+    next = store_peek_next_id(a);
+    if (next < 0)
         return -1;
-    return tl_first(a, id, tl_slot(a, off_consistent(a) == 1, id), tl_emit_one, &e);
+    return tl_first(a, id, tl_slot(a, off_consistent(a, next) == 1, id), tl_emit_one, &e);
 }
 
 /* One kept row: where its line starts and what orders it, never its text. The
@@ -2679,6 +2681,7 @@ static int tl_page(ais *a, const syn_group *g, long before_id, int count,
     struct tl_scan_ctx s;
     struct tomb_ids tomb = { NULL, 0, 0, 0 };
     struct ktomb_set kt;
+    long next;
     int i, rc;
 
     if (count <= 0)
@@ -2689,13 +2692,14 @@ static int tl_page(ais *a, const syn_group *g, long before_id, int count,
 
     /* Re-read the counter before off_consistent() compares "off" against it
      * (LAYOUT.md, "A long-lived process must re-read next_id"). */
-    if (store_load_next_id(a) != 0)
+    next = store_peek_next_id(a);
+    if (next < 0)
         return -1;
 
     s.a = a; s.g = g;
     s.from = from; s.to = to;
     s.cur = 0; s.curoff = -1; s.derived = 0; s.maxid = 0; s.cap = count; s.n = 0;
-    s.useoff = (off_consistent(a) == 1);
+    s.useoff = (off_consistent(a, next) == 1);
     if (before_id > 0) {
         s.curoff = tl_slot(a, s.useoff, before_id);
         rc = (s.curoff >= 0) ? store_record_at(a, before_id, s.curoff, tl_cursor_cb, &s) : 0;

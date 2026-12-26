@@ -263,16 +263,12 @@ static long off_slots(const ais *a)
     return (long)(st.st_size / AIS_OFF_WIDTH);
 }
 
-/* (Re)load next_id from disk, recovering it (store_recover_next_id) if the
- * cache file is absent. Called at open, and by every writer under the exclusive
- * lock, so two processes never hand out the same id. Returns 0/-1. */
-int store_load_next_id(ais *a)
+long store_peek_next_id(const ais *a)
 {
     char nidpath[AIS_PATH_MAX];
     FILE *fp;
     long cached = 0;
 
-    a->next_id = 1;
     if (store_path(a, "next_id", nidpath, sizeof(nidpath)) != 0)
         return -1;
     fp = fopen(nidpath, "r");
@@ -295,18 +291,20 @@ int store_load_next_id(ais *a)
      * the store (a merge can append a value line for an older id, so it is a
      * bound and not the maximum), and so is the number of slots in "off": a
      * cache at or below either is provably unusable. */
-    if (cached > 0 && cached > store_last_line_id(a, NULL) && cached > off_slots(a)) {
-        a->next_id = cached;                /* good cache: the O(1) fast path */
-        return 0;
-    }
+    if (cached > 0 && cached > store_last_line_id(a, NULL) && cached > off_slots(a))
+        return cached;                      /* good cache: the O(1) fast path */
     /* Cache absent, unparseable, or below an id the store holds (see above). Trusting it would reset ids to
      * 1 and reissue live ones, colliding records silently. */
-    {
-        long nid = store_recover_next_id(a);
-        if (nid < 0)
-            return -1;
-        a->next_id = nid;
-    }
+    return store_recover_next_id(a);
+}
+
+int store_load_next_id(ais *a)
+{
+    long nid = store_peek_next_id(a);
+
+    if (nid < 0)
+        return -1;
+    a->next_id = nid;
     return 0;
 }
 
@@ -422,19 +420,17 @@ int store_save_next_id(const ais *a)
     return 0;
 }
 
-int store_append(const ais *a, long id, const char *ts,
-                 const char *keys, const char *value, long *start)
+int store_line_fits(long id, const char *ts, const char *keys, const char *value, int say)
 {
-    char path[AIS_PATH_MAX];
-    FILE *fp;
     int need;
 
     /* A record is ONE line: an embedded newline ends the fgets on read and drops
      * everything after it (silent, unrecoverable loss). Keys are already
      * '|'/control-sanitized upstream; a multi-line value is refused here. */
     if (strpbrk(value, "\r\n") != NULL || strpbrk(keys, "\r\n") != NULL) {
-        fprintf(stderr, "ais: value spans multiple lines -- use --doc for multi-line/large values\n");
-        return -1;
+        if (say)
+            fprintf(stderr, "ais: value spans multiple lines -- use --doc for multi-line/large values\n");
+        return 0;
     }
 
     /* The whole record must round-trip through one AIS_LINE_MAX fgets on read; refuse one
@@ -443,9 +439,10 @@ int store_append(const ais *a, long id, const char *ts,
          ? snprintf(NULL, 0, "%ld|%s|%s|%s\n", id, ts, keys, value)
          : snprintf(NULL, 0, "%ld|%s|%s\n", id, keys, value);
     if (need < 0 || need >= AIS_LINE_MAX) {
-        fprintf(stderr, "ais: record too long (%d bytes; max %d) -- use --doc for large values\n",
-                need, AIS_LINE_MAX - 1);
-        return -1;
+        if (say)
+            fprintf(stderr, "ais: record too long (%d bytes; max %d) -- use --doc for large values\n",
+                    need, AIS_LINE_MAX - 1);
+        return 0;
     }
     /* And it must fit the WIRE, which is not the same bound. An extra value on a
      * multi-value record travels as "M|<ts>|<hash>|<value>", 41 bytes of frame
@@ -454,11 +451,22 @@ int store_append(const ais *a, long id, const char *ts,
      * the record reaches the peer missing that value. Saving it is the last point
      * at which the user can be told, so tell them here. */
     if ((size_t)strlen(value) + AIS_WIRE_FRAME_MAX >= AIS_LINE_MAX) {
-        fprintf(stderr, "ais: value too long to sync (%d bytes; max %d) -- use --doc\n",
-                (int)strlen(value), (int)(AIS_LINE_MAX - AIS_WIRE_FRAME_MAX - 1));
-        return -1;
+        if (say)
+            fprintf(stderr, "ais: value too long to sync (%d bytes; max %d) -- use --doc\n",
+                    (int)strlen(value), (int)(AIS_LINE_MAX - AIS_WIRE_FRAME_MAX - 1));
+        return 0;
     }
+    return 1;
+}
 
+int store_append(const ais *a, long id, const char *ts,
+                 const char *keys, const char *value, long *start)
+{
+    char path[AIS_PATH_MAX];
+    FILE *fp;
+
+    if (!store_line_fits(id, ts, keys, value, 1))
+        return -1;
     if (store_path(a, "store", path, sizeof(path)) != 0)
         return -1;
     fp = fopen(path, "a+");
@@ -805,11 +813,11 @@ int off_append(const ais *a, long offset)
     return 0;
 }
 
-int off_consistent(const ais *a)
+int off_consistent(const ais *a, long next_id)
 {
     char path[AIS_PATH_MAX];
     struct stat st;
-    long want = (a->next_id - 1) * (long)AIS_OFF_WIDTH;
+    long want = (next_id - 1) * (long)AIS_OFF_WIDTH;
 
     if (store_path(a, "off", path, sizeof(path)) != 0)
         return 0;
