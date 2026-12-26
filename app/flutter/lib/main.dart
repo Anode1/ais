@@ -6089,10 +6089,6 @@ class _AutoLockState extends State<_AutoLock> with WidgetsBindingObserver {
       );
 }
 
-// A barrier dialog shown while a sync FFI call blocks: it keeps the UI off the
-// shared engine handle during the sync and closes itself when the future
-// completes (peer done, or timeout). The barrier does not dismiss it; its Hide
-// button does. Used by both receive and send.
 // A link as a code for the other device's camera.
 Widget _qrBox(String data) => Container(
       color: Colors.white,
@@ -6142,6 +6138,10 @@ class GetAisDialog extends StatelessWidget {
       );
 }
 
+// A barrier dialog shown while a sync FFI call blocks: it keeps the UI off the
+// shared engine handle during the sync and closes itself when the future
+// completes (peer done, or timeout). The barrier does not dismiss it; its Hide
+// button does. Used by both receive and send.
 class _SyncWaitDialog extends StatefulWidget {
   final String title;
   final String? qrData;       // ais:// pairing link; shown as a QR on host, null hides it
