@@ -10,9 +10,6 @@ GOOGLE PLAY STORE LISTING
 -------------------------
 (paste into Play Console: Grow > Store presence > Main store listing)
 
-App name:
-AIS
-
 Package name (permanent):
 com.aisindex.ais
 
@@ -68,7 +65,7 @@ never from a terminal: the store keeps every line break.
 
 Description:
 
-AIS keeps the things you want to find again: links, notes, file paths, commands, passwords. You save each one under tags you choose, and find it later by typing those tags.
+AIS is an offline bookmark manager and notes app. It keeps the things you want to find again: links, notes, file paths, commands, passwords. You save each one under tags you choose, and find it later by typing those tags.
 
 Examples
 wifi guest: the guest Wi-Fi password

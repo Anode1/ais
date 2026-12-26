@@ -81,7 +81,9 @@ has no such guard: check the apk if you built one by hand.
 
 - Create app: name `AIS`, package `com.aisindex.ais`, free.
 - Store listing text, the icon, the feature graphic and which screenshots to use
-  are in [`../public-text.txt`](../public-text.txt), ready to paste.
+  are in [`../public-text.txt`](../public-text.txt), ready to paste. When a
+  listing change passes review, compare the public page with the files: on
+  2026-12-25 Play still served the full description of 2026-10-09.
 - Content rating, Data safety, target-API statement, and the privacy-policy URL
   (`PRIVACY.md` in this repo).
 
@@ -148,7 +150,10 @@ Download).
 ours, so it needs the app and its dependencies to be FOSS (GPLv2 plus Monocypher
 under CC0/BSD: fine). Submit the metadata recipe to `fdroiddata`, or self-host an
 F-Droid repo and publish the `.apk` there. This is the free-software front door
-and it is independent of Play.
+and it is independent of Play. Its inclusion policy has no AI rule (read
+2026-12-25), but [admin issue 710](https://gitlab.com/fdroid/admin/-/issues/710)
+proposes a "VibeCoded" label and names `AGENTS.md` as a sign: check its state
+before submitting.
 
 ## Appendix: automate the upload later
 
