@@ -122,6 +122,7 @@ void main() {
       'Show a code',
       'Scan or type a code',
       'Sync one tag',
+      'Get AIS on the other device',
       'Sync this tag',
       'Recent',
       'Tags',

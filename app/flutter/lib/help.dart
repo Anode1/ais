@@ -6,6 +6,8 @@
 import 'package:flutter/material.dart';
 
 const kSourceUrl = 'https://github.com/Anode1/ais';
+// README's Download section: every store and the desktop builds on one page.
+const kDownloadUrl = '$kSourceUrl#download';
 const kPrivacyUrl = 'https://github.com/Anode1/ais/blob/main/PRIVACY.md';
 const kIssuesUrl = 'https://github.com/Anode1/ais/issues';
 
@@ -111,7 +113,8 @@ const helpSections = <(String, String)>[
     'Menu, Sync & backup. Show a code on one device; on the other, point the '
         'camera at it and tap the link, or choose Scan or type a code and type '
         'what is under the code. The transfer goes directly between the two '
-        'devices on the same Wi-Fi, encrypted. A sync folder (Syncthing, a '
+        'devices on the same Wi-Fi, encrypted. If the other one has no AIS '
+        'yet, Get AIS on the other device shows a code for the download page. A sync folder (Syncthing, a '
         'cloud drive) works too.'
   ),
   _oneTag,
@@ -142,7 +145,8 @@ const helpSectionsIos = <(String, String)>[
     'Menu, Sync & backup. Show a code on one device; on the other, point the '
         'camera at it and tap the link, or choose Scan or type a code and type '
         'what is under the code. The transfer goes directly between the two '
-        'devices on the same Wi-Fi, encrypted.'
+        'devices on the same Wi-Fi, encrypted. If the other one has no AIS '
+        'yet, Get AIS on the other device shows a code for the download page.'
   ),
   _oneTag,
   _links,

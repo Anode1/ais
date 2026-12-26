@@ -313,7 +313,9 @@ static const char PAGE[] =
 /* Tag sync: the same exchange for the items under ONE tag (sync.h). Its own row,
  * so the two buttons above stay the whole-index sync they have always been. */
 "<div id=synctagpick><p class=muted style='margin:1rem 0 .5rem;font-size:.85rem;text-align:center'>Or only the items under one tag, with another device:</p>"
-"<div class=actions style='justify-content:center'><button id=synctagbtn class=ghost>Sync one tag</button></div></div>"
+"<div class=actions style='justify-content:center'><button id=synctagbtn class=ghost>Sync one tag</button></div>"
+"<p class=muted style='margin:1rem 0 .5rem;font-size:.85rem;text-align:center'>No AIS on the other device yet?</p>"
+"<div class=actions style='justify-content:center'><button id=getbtn class=ghost>Get AIS on the other device</button></div></div>"
 "<div id=synctag hidden>"
 "<input id=stag placeholder='Tag' autocomplete=off autocapitalize=off style='margin-bottom:.4rem'>"
 "<p class=muted style='margin:0 0 .6rem;font-size:.85rem'>The same tag on both devices. Use a new one to hand over a few items.</p>"
@@ -344,6 +346,12 @@ static const char PAGE[] =
 "<div style='font-family:monospace;font-size:.85rem;word-break:break-all;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:.6rem'>"
 "<div id=hostaddr></div><div id=hosttok class=muted></div><div id=hosttag class=muted></div></div>"
 "<p id=hoststatus class=muted style='margin:.6rem 0 0;font-size:.9rem'>Waiting for the other device...</p></div>"
+/* Get AIS: the download page as a code. Apart from the Host pane, whose ais://
+ * link only an installed AIS opens and whose wait ends after five minutes. */
+"<div id=getais hidden>"
+"<p style='margin:.2rem 0 .6rem;font-size:.9rem'>Point its camera at this code and install AIS from the page that opens. Then come back and choose Show a code.</p>"
+"<div id=getqr style='display:flex;justify-content:center;margin:.4rem 0 .8rem'></div>"
+"<p style='margin:0;font-size:.85rem;text-align:center'><a id=getlink target=_blank rel=noopener></a></p></div>"
 /* Join pane: address + token inputs and a status line. */
 "<div id=syncjoin hidden>"
 "<p id=jointagline hidden style='margin:.2rem 0 .6rem;font-size:.9rem;font-weight:600'></p>"
@@ -1253,9 +1261,13 @@ static const char PAGE[] =
 "function pickShow(on){$('syncpick').style.display=on?'flex':'none';$('syncfile').style.display=on?'block':'none';$('synctagpick').style.display=on?'block':'none'}"
 "var HOSTINTRO='Scan with the phone\\'s camera, or on the other device choose Scan or type a code and enter:',"
 "JOINHELP='On the other device, choose Show a code. Type its address and code here.';"
-"function openSync(){syncTag='';pickShow(true);$('synctag').hidden=true;$('synchost').hidden=true;$('syncjoin').hidden=true;"
+"function openSync(){syncTag='';pickShow(true);$('synctag').hidden=true;$('synchost').hidden=true;$('syncjoin').hidden=true;$('getais').hidden=true;"
 "$('hosttagline').hidden=true;$('jointagline').hidden=true;$('synctitle').textContent='Sync & backup';"
 "$('hostintro').textContent=HOSTINTRO;$('joinhelp').textContent=JOINHELP;$('syncsheet').hidden=false}"
+/* README's Download section: every store and the desktop builds on one page */
+"var GETURL='https://github.com/Anode1/ais#download';"
+"function openGet(){pickShow(false);$('getais').hidden=false;$('synctitle').textContent='Get AIS on the other device';"
+"$('getlink').href=GETURL;$('getlink').textContent=GETURL;qrDraw($('getqr'),GETURL)}"
 /* the engine's rule (ais_scope_key_ok), for the message under the field; the
  * server refuses the same tags whatever the page thinks */
 "function tagOk(t){return !!t&&!/[\\s,|]/.test(t)&&t.charAt(0)!='-'&&!/^due:/i.test(t)}"
@@ -1392,7 +1404,7 @@ static const char PAGE[] =
 "else $('joinstatus').textContent='Couldn\\'t connect. Check both devices are on the same Wi-Fi and the code is still showing.'}"
 "$('syncbtn').onclick=openSync;$('synccancel').onclick=closeSync;"
 "$('synchostbtn').onclick=syncHost;$('syncjoinbtn').onclick=syncJoinPane;$('jgo').onclick=syncJoinGo;"
-"$('synctagbtn').onclick=function(){openTagSync('')};$('staghost').onclick=function(){tagGo(true)};$('stagjoin').onclick=function(){tagGo(false)};"
+"$('getbtn').onclick=openGet;$('synctagbtn').onclick=function(){openTagSync('')};$('staghost').onclick=function(){tagGo(true)};$('stagjoin').onclick=function(){tagGo(false)};"
 "$('expbtn').onclick=fileExport;$('impbtn').onclick=function(){$('fileimp').click()};"
 "$('fileimp').onchange=function(){if(this.files[0])fileImport(this.files[0]);this.value=''};"
 "$('linksbtn').onclick=pickLinks;"

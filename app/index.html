@@ -22,7 +22,7 @@
    outside an .actions row (folder Sync, and the empty-folder override) */
 .getbtn { border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600;
   padding: .7rem 1.4rem; border-radius: 22px; cursor: pointer; white-space: nowrap; }
-#qr { display: flex; justify-content: center; margin: .4rem 0 .8rem; }
+#qr, #getqr { display: flex; justify-content: center; margin: .4rem 0 .8rem; }
 /* the pairing line is read aloud or typed on the other device: monospace, and it
    wraps rather than overflowing, because a truncated token cannot be retyped */
 .pair { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem;
@@ -243,6 +243,10 @@
       <div class="actions" style="justify-content:center">
         <button id="synctagbtn" class="ghost">Sync one tag</button>
       </div>
+      <p class="muted" style="margin:1rem 0 .5rem;font-size:.85rem;text-align:center">No AIS on the other device yet?</p>
+      <div class="actions" style="justify-content:center">
+        <button id="getbtn" class="ghost">Get AIS on the other device</button>
+      </div>
     </div>
     <div id="synctag" hidden>
       <input id="stag" placeholder="Tag" autocomplete="off" autocapitalize="off" style="margin-bottom:.4rem">
@@ -287,6 +291,14 @@
       <div id="qr"></div>
       <div class="pair"><div id="hostaddr"></div><div id="hosttok" class="muted"></div><div id="hosttag" class="muted"></div></div>
       <p id="hoststatus" class="muted" style="margin:.6rem 0 0;font-size:.9rem">Waiting for the other device...</p>
+    </div>
+    <!-- Get AIS: the download page as a code. Apart from the Host pane, whose
+         ais:// link only an installed AIS opens and whose wait ends after five
+         minutes. -->
+    <div id="getais" hidden>
+      <p style="margin:.2rem 0 .6rem;font-size:.9rem">Point its camera at this code and install AIS from the page that opens. Then come back and choose Show a code.</p>
+      <div id="getqr"></div>
+      <p style="margin:0;font-size:.85rem;text-align:center"><a id="getlink" target="_blank" rel="noopener"></a></p>
     </div>
     <!-- Join pane: address + token inputs and a status line -->
     <div id="syncjoin" hidden>
@@ -2086,12 +2098,21 @@ function openSync() {
   syncTag = '';
   pickShow(true);
   $('synctag').hidden = true;
-  $('synchost').hidden = true; $('syncjoin').hidden = true;
+  $('synchost').hidden = true; $('syncjoin').hidden = true; $('getais').hidden = true;
   $('hosttagline').hidden = true; $('jointagline').hidden = true;
   $('synctitle').textContent = 'Sync & backup';
   $('hostintro').textContent = HOSTINTRO; $('joinhelp').textContent = JOINHELP;
   $('syncsheet').hidden = false;
   $('syncsheet').querySelector('.card').focus();
+}
+// README's Download section: every store and the desktop builds on one page
+var GETURL = 'https://github.com/Anode1/ais#download';
+function openGet() {
+  pickShow(false);
+  $('getais').hidden = false;
+  $('synctitle').textContent = 'Get AIS on the other device';
+  $('getlink').href = GETURL; $('getlink').textContent = GETURL;
+  qrDraw($('getqr'), GETURL);
 }
 // the engine's rule (ais_scope_key_ok), for the message under the field; the
 // server refuses the same tags whatever the page thinks
@@ -2402,6 +2423,7 @@ function syncFolderAlert(msg) {
 $('syncbtn').onclick = openSync;
 $('synccancel').onclick = closeSync;
 $('synchostbtn').onclick = syncHost;
+$('getbtn').onclick = openGet;
 $('synctagbtn').onclick = function () { openTagSync(''); };
 $('staghost').onclick = function () { tagGo(true); };
 $('stagjoin').onclick = function () { tagGo(false); };

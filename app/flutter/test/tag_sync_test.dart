@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:ais/ais_ffi.dart';
 import 'package:ais/main.dart';
 import 'package:ais/tag_sync.dart';
@@ -337,7 +338,7 @@ void main() {
         "desktop:  ais --sync http://10.0.0.2:8766 --token ab12 --just 'it'\\''s&b'");
   });
 
-  // The nearby-device rows keep their order; the new one is third.
+  // The nearby-device rows and their order.
   testWidgets('the Sync & backup rows', (tester) async {
     final picked = <String>[];
     await tester.pumpWidget(MaterialApp(
@@ -346,13 +347,14 @@ void main() {
         .widgetList<ListTile>(find.byType(ListTile))
         .map((t) => (t.title as Text).data)
         .toList();
-    expect(titles, ['Show a code', 'Scan or type a code', 'Sync one tag']);
+    expect(titles, ['Show a code', 'Scan or type a code', 'Sync one tag',
+        'Get AIS on the other device']);
     expect(find.text('Only the items under one tag, with another device'),
         findsOneWidget);
     for (final t in titles) {
       await tester.tap(find.text(t!));
     }
-    expect(picked, ['host', 'join', 'tag']);
+    expect(picked, ['host', 'join', 'tag', 'get']);
   });
 
   // The Tags row menu: Sync this tag under Make it the project, and it opens
@@ -604,6 +606,33 @@ void main() {
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Tag'))
           .controller!.text, '');
+    });
+
+    // The row for a device without AIS: the download page as a code and as
+    // text, on a small screen too, and Close leaves it.
+    testWidgets('the Sync & backup sheet opens Get AIS on the other device',
+        (tester) async {
+      await pumpPage(tester, sync: (tag, token, {url, port = 0}) async =>
+          const TagSyncResult(0, 0, 0, 0));
+      await tester.tap(find.byTooltip('Settings'));
+      await settle(tester);
+      await tester.tap(find.text('Sync & backup'));
+      await settle(tester);
+      final row = find.widgetWithText(ListTile, 'Get AIS on the other device');
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await settle(tester);
+      expect(find.byType(GetAisDialog), findsOneWidget);
+      expect(tester.getSize(find.byType(QrImageView)), const Size(180, 180));
+      expect(find.text('https://github.com/Anode1/ais#download'), findsOneWidget);
+      tester.view.physicalSize = const Size(360, 420);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Close'));
+      await settle(tester);
+      expect(find.byType(GetAisDialog), findsNothing);
     });
   });
 }

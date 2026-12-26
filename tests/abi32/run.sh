@@ -26,7 +26,7 @@ fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/ais_abi32.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 # the working tree as it stands (tracked and untracked, not ignored): no objects
-(cd "$root" && git ls-files -co --exclude-standard -z -- c tests Makefile man doc |
+(cd "$root" && git ls-files -co --exclude-standard -z -- c tests Makefile man doc README.md |
     tar --null -T - -cf - 2>/dev/null) | tar -xf - -C "$work" || exit 1
 
 # Read-only mount, copied inside: the container's root then owns nothing on

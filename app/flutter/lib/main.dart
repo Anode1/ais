@@ -375,7 +375,8 @@ Future<bool> askFarAddress(BuildContext context, String url, {String? tag}) asyn
     true;
 
 /// The Sync & backup sheet's nearby-device rows, in order: Show a code, Scan
-/// or type a code, Sync one tag. [pick] gets 'host', 'join' or 'tag'.
+/// or type a code, Sync one tag, Get AIS on the other device. [pick] gets
+/// 'host', 'join', 'tag' or 'get'.
 List<Widget> nearbySyncRows(void Function(String choice) pick) => [
       ListTile(
         leading: const Icon(Icons.wifi_tethering),
@@ -394,6 +395,12 @@ List<Widget> nearbySyncRows(void Function(String choice) pick) => [
         title: const Text('Sync one tag'),
         subtitle: const Text('Only the items under one tag, with another device'),
         onTap: () => pick('tag'),
+      ),
+      ListTile(
+        leading: const Icon(Icons.install_mobile),
+        title: const Text('Get AIS on the other device'),
+        subtitle: const Text('No AIS there yet? A code for the download page.'),
+        onTap: () => pick('get'),
       ),
     ];
 
@@ -1454,6 +1461,10 @@ class _RecallPageState extends State<RecallPage> with WidgetsBindingObserver {
         break;
       case 'tag':
         await _tagSyncPane(''); // empty: the project is not offered to someone else
+        break;
+      case 'get':
+        await showDialog<void>(
+            context: context, builder: (_) => const GetAisDialog());
         break;
       case 'export':
         await _exportFile();
@@ -6082,6 +6093,55 @@ class _AutoLockState extends State<_AutoLock> with WidgetsBindingObserver {
 // shared engine handle during the sync and closes itself when the future
 // completes (peer done, or timeout). The barrier does not dismiss it; its Hide
 // button does. Used by both receive and send.
+// A link as a code for the other device's camera.
+Widget _qrBox(String data) => Container(
+      color: Colors.white,
+      padding: const EdgeInsets.all(8),
+      child: QrImageView(
+        data: data,
+        version: QrVersions.auto,
+        size: 180,
+        backgroundColor: Colors.white,
+        errorStateBuilder: (ctx, err) => const SizedBox(
+          width: 180,
+          height: 180,
+          child: Center(child: Text('QR unavailable')),
+        ),
+      ),
+    );
+
+/// Get AIS on the other device: the download page as a code. Apart from Show a
+/// code, whose link only an installed AIS opens and whose wait ends after five
+/// minutes, less than an install can take.
+class GetAisDialog extends StatelessWidget {
+  const GetAisDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Get AIS on the other device'),
+        // The width is bounded for the reason given in _SyncWaitDialog.
+        content: SizedBox(
+          width: 260,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('Point its camera at this code and install AIS from '
+                  'the page that opens. Then come back and choose Show a code.'),
+              const SizedBox(height: 12),
+              _qrBox(kDownloadUrl),
+              const SizedBox(height: 12),
+              SelectableText(kDownloadUrl,
+                  style: Theme.of(context).textTheme.bodySmall),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close')),
+        ],
+      );
+}
+
 class _SyncWaitDialog extends StatefulWidget {
   final String title;
   final String? qrData;       // ais:// pairing link; shown as a QR on host, null hides it
@@ -6140,21 +6200,7 @@ class _SyncWaitDialogState extends State<_SyncWaitDialog> {
               const SizedBox(height: 8),
             ],
             if (widget.qrData != null) ...[
-              Container(
-                color: Colors.white,
-                padding: const EdgeInsets.all(8),
-                child: QrImageView(
-                  data: widget.qrData!,
-                  version: QrVersions.auto,
-                  size: 180,
-                  backgroundColor: Colors.white,
-                  errorStateBuilder: (ctx, err) => const SizedBox(
-                    width: 180,
-                    height: 180,
-                    child: Center(child: Text('QR unavailable')),
-                  ),
-                ),
-              ),
+              _qrBox(widget.qrData!),
               const SizedBox(height: 16),
             ],
             if (widget.command != null) ...[

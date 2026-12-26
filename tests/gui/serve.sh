@@ -269,6 +269,12 @@ ok "page: sync sheet title"  "Sync &amp; backup"  "$PAGE"
 ok "page: host label"        "synchostbtn"               "$PAGE"
 ok "page: join label"        "syncjoinbtn"               "$PAGE"
 ok "page: QR encoder (pure JS, no server dep)" "function qrGen" "$PAGE"
+# Get AIS on the other device opens a README heading: renamed, or without a
+# store, the code in every installed app leads nowhere.
+ok "page: the download link" "github.com/Anode1/ais#download" "$PAGE"
+DL=$(sed -n '/^## Download$/,/^## /p' "$(dirname "$0")/../../README.md")
+ok "README: Download names Google Play"  "play.google.com/store/apps/details?id=com.aisindex.ais" "$DL"
+ok "README: Download names the App Store" "apps.apple.com/app/ais-index/id6820540879" "$DL"
 # Run the encoder and compare against a decodable golden: grepping for the
 # function name passes a malformed QR no phone can scan. Needs node.
 if command -v node >/dev/null 2>&1; then

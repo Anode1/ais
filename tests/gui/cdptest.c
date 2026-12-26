@@ -1186,6 +1186,22 @@ int main(int argc, char **argv) {
         "&&document.getElementById('joinstatus').textContent===''", 5000) == 0);
     cdp_eval_bool(c, "(function(){closeSync();return true})()", &(int){0});
 
+    /* --- Get AIS: a device without AIS gets the download page as a code. No
+     * sync starts, and the sheet opened again is the ordinary one. */
+    cdp_eval_bool(c, "(function(){openSync();document.getElementById('getbtn').click();return true})()", &(int){0});
+    ok("Get AIS on the other device draws the download link, and hosts nothing", cdp_wait_bool(c,
+        "(function(){var g=document.getElementById('getais'),a=document.getElementById('getlink');"
+        "return !g.hidden&&g.offsetParent!==null&&!!document.querySelector('#getqr canvas')"
+        "&&a.href==='https://github.com/Anode1/ais#download'&&a.textContent===a.href"
+        "&&document.getElementById('synctitle').textContent==='Get AIS on the other device'"
+        "&&document.getElementById('synchost').hidden&&hostUrl===''"
+        "&&document.getElementById('syncpick').style.display==='none'})()", 3000) == 0);
+    cdp_eval_bool(c, "(function(){closeSync();openSync();return true})()", &(int){0});
+    ok("and the sheet opened again is the ordinary one", cdp_wait_bool(c,
+        "document.getElementById('getais').hidden&&document.getElementById('syncpick').style.display==='flex'"
+        "&&document.getElementById('synctitle').textContent==='Sync & backup'", 3000) == 0);
+    cdp_eval_bool(c, "(function(){closeSync();return true})()", &(int){0});
+
     /* --- tag sync: one tag's items over the same Host / Join ---------------
      * The row and the pane; a tag no sync takes is refused with its sentence;
      * the host says what leaves before it shows a code; the code names the tag
