@@ -1216,7 +1216,7 @@ static const char TOOLS[] =
 "{\"name\":\"due\",\"description\":\""
     "The user's reminders that have come due: every record filed under a key due:YYYY, "
     "due:YYYY-MM or due:YYYY-MM-DD whose date has arrived, as 'id|timestamp|keys|value' "
-    "per line, oldest saved first. A record stays due until the user removes its due key. "
+    "per line, in id order. A record stays due until the user removes its due key. "
     "Answers 'what is due', 'anything I should do', 'what did I plan'. Takes no arguments."
     "\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}";
 

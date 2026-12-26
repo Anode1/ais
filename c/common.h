@@ -9,8 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Fixed buffers. Peak footprint is a function of these, never of the data
- * size: a 10 GB store and a 10 KB store run in the same memory. */
+/* Fixed buffers. On the record path peak footprint is a function of these,
+ * never of the data size: a 10 GB store and a 10 KB store save and recall in
+ * the same memory. The heap blocks are listed in doc/dev/STYLE.md. */
 #define AIS_LINE_MAX   65536   /* one store line: id|ts|keys|value      */
 #define AIS_PATH_MAX    4096   /* a built path: dir + "/idx/" + p + key */
 #define AIS_KEY_MAX      512   /* one encoded key (a path component)    */

@@ -19,7 +19,7 @@ shapes the CLI prints. A GUI that can be debugged with `curl` is the point.
 | --- | --- | --- |
 | GET | `/api/get?keys=A+B[&or=1][&syn=1][&count=N][&after=ID][&meta=1]` | `id\|value` per line, one line per LINK; `meta=1` emits `id\|keys\|value` (the record's visible tags, space-separated, possibly empty); `syn=1` reads a tag's synonyms as the tag. Without it the answer is for the exact tag, which is what a delete preview needs |
 | GET | `/api/find?q=TEXT[&key=TAG]` | `id\|value` per line: live records whose value contains TEXT as a case-insensitive substring, as `--find` prints; `key=` keeps only the records filed under TAG or a synonym (the project). Values come verbatim from the store, so a document row is its `blobs/` path: the search covers stored values, not document bodies. Both pages append these after the tag matches, deduped by id, under one "Found in the text" separator |
-| GET | `/api/timeline?count=N[&before=ID][&from=D][&to=D][&key=TAG]` | `id\|ts\|keys\|value`, newest first; `key=` restricts the page to one tag and its synonyms (the project) |
+| GET | `/api/timeline?count=N[&before=ID][&from=D][&to=D][&key=TAG]` | `id\|ts\|keys\|value`, newest save time first; `before=` is the id of the last row of the page before, and an id that is no row of the store gives an empty page; `key=` restricts the page to one tag and its synonyms (the project) |
 | GET | `/api/synonyms` | one group of synonyms per line, its tags alphabetical, a space between |
 | GET | `/api/tags[?count=N&afterc=C&afterk=K]` | `count\|key`, busiest first |
 | GET | `/api/tags?prefix=P[&count=N]` | the N (1..32, default 6) busiest keys beginning with P, case folded, read from their own shard: the per-keystroke completion call |

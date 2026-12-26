@@ -49,9 +49,9 @@ static void *work(void *unused)
         ais_embed_free(r);
     } else if (strcmp(g_mode, "recent") == 0) {
         /* the app's Recent, whole and inside a project, then "load more": the
-         * pass over the store, a second scan from inside it for a further value
-         * "multi" does not name, then each row read back with its detached key
-         * hidden. */
+         * pass over the store, started over with "multi" read from the store
+         * for a further value it does not name, then each row read back with
+         * its detached key hidden. */
         char *r = ais_embed_timeline(h, 0, 10, "", "");
         char *t = ais_embed_timeline_key(h, "alpha", 0, 10, "", "");
         char *m = ais_embed_timeline(h, 3, 10, "", "");

@@ -44,8 +44,9 @@ WHAT IT IS
   Windows a Win32 tray launcher that starts the web GUI. A browser PWA/WASM
   build is planned, not shipped.
 
-  Bounded and quick. It streams: memory stays flat whether the index holds ten
-  records or ten million, and an offset index keeps recall fast.
+  Bounded and quick. It streams: a save or a recall takes the same memory
+  whether the index holds ten records or ten million, and an offset index keeps
+  recall fast.
 
   Universal. Anything you can name with keys: bookmarks, files, shell commands,
   phone numbers, and multi-line documents (`ais --doc`).

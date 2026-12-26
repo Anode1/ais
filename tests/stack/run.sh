@@ -130,7 +130,7 @@ check folder    "import a shared folder"   400   # the app's auto-sync   (floor 
 check links     "import a links CSV"       404   # the app's Import bookmarks (floor 340)
 check linkshtml "import a bookmarks HTML"  404   # the same path, the HTML parser (floor 340)
 check due       "the due rows (Recent on open)" 224   # readdir + ais_get + a seek per row (floor 160)
-check recent    "a Recent page, in a project too" 336   # the store pass, a scan inside it, the rows (floor 288)
+check recent    "a Recent page, in a project too" 336   # the store pass, started over once, the rows (floor 288)
 check tags      "tag completions (a keystroke)" 208   # shard readdir + tomb set + top-N (floor 144)
 check keysmany  "the tags of a search page" 224   # the tag list, then ais_get per tag (floor 160)
 check untag     "remove a tag"             272   # one ais_update per record (floor 224)

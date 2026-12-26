@@ -2714,7 +2714,7 @@ static int tl_page(ais *a, const syn_group *g, long before_id, int count,
     if (rc < 0)
         return -1;
     e.kt = (rc == 1) ? &kt : NULL;
-    e.filter = (e.kt != NULL);
+    e.filter = (ktomb_active(a) == 1);
     s.kt = (g != NULL) ? e.kt : NULL;
     s.tomb = tomb_ids_load(a, &tomb);
     multi_ids_load(a, &s.multi);

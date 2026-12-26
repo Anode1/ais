@@ -2714,23 +2714,29 @@ static void test_timeline_ties(void)
 }
 
 /* ---- timeline against accelerators that lie: an "off" slot naming a record's
- * further line, with and without "multi", and a tomb that cannot be read. */
+ * further line, with and without "multi", and a tomb that cannot be read. The
+ * slot's line is later than records 2 and 4, so a cursor on record 3 read
+ * through it takes the wrong time; record 2 lies between the two times and
+ * record 1, of two values, is older than both. Record 1's first line stands
+ * after record 2's, so without "multi" the pass starts over twice: for that
+ * line, then for the cursor's time, with rows and marks already taken. */
 static void test_timeline_bad_accelerators(void)
 {
     const char *dir = "/tmp/ais_ut_tlbad";
     static const char *const lines[] = {
+        "2|2026-04-10T00:00:00Z|work|two\n",
         "1|2026-01-01T00:00:00Z|work|one\n",
-        "2|2026-02-02T00:00:00Z|work|two\n",
         "3|2026-03-03T00:00:00Z|work|three\n",
         "4|2026-04-04T00:00:00Z|work|four\n",
         "5|2026-05-05T00:00:00Z|work|five\n",
-        "2|2026-04-20T00:00:00Z|work|two-b\n",
+        "3|2026-04-20T00:00:00Z|work|three-b\n",
+        "1|2026-04-25T00:00:00Z|work|one-b\n",
     };
     ais a;
     struct tlvec v;
     char path[AIS_PATH_MAX];
     FILE *fp;
-    long at[6], pos = 0, live = -1, cur;
+    long at[7], pos = 0, live = -1, cur;
     int i, round, walked[8], n;
 
     scratch_rm(dir);
@@ -2739,7 +2745,7 @@ static void test_timeline_bad_accelerators(void)
     snprintf(path, sizeof(path), "%s/store", dir);
     fp = fopen(path, "w");
     if (fp != NULL) {
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < 7; i++) {
             at[i] = pos;
             pos += (long)strlen(lines[i]);
             fputs(lines[i], fp);
@@ -2748,37 +2754,42 @@ static void test_timeline_bad_accelerators(void)
     }
     snprintf(path, sizeof(path), "%s/next_id", dir); remove(path);
     snprintf(path, sizeof(path), "%s/off",     dir); remove(path);
-    ais_open(&a, dir);
-    ais_compact(&a);
+    snprintf(path, sizeof(path), "%s/multi",   dir); remove(path);
+    ais_open(&a, dir);                       /* next_id from the store: 6 */
 
-    /* slot 2 names record 2's further line, later than records 3 and 4 */
+    /* a slot for each id's first line, but slot 3 names record 3's further line */
     snprintf(path, sizeof(path), "%s/off", dir);
     fp = fopen(path, "w");
     if (fp != NULL) {
-        for (i = 0; i < 5; i++)
-            off_write(fp, at[i == 1 ? 5 : i]);
+        off_write(fp, at[1]);
+        off_write(fp, at[0]);
+        off_write(fp, at[5]);
+        off_write(fp, at[3]);
+        off_write(fp, at[4]);
         fclose(fp);
     }
+    snprintf(path, sizeof(path), "%s/multi", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) { fputs("3\n1\n", fp); fclose(fp); }
     for (round = 0; round < 2; round++) {
-        if (round == 1) {                    /* and "multi" does not name it either */
-            snprintf(path, sizeof(path), "%s/multi", dir);
+        if (round == 1)                      /* and "multi" names neither record */
             remove(path);
-        }
         v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
-        CHECK(v.n == 5 && v.r[0].id == 5 && v.r[1].id == 4 && v.r[2].id == 3 &&
-              v.r[3].id == 2 && v.r[4].id == 1 && strcmp(v.r[3].value, "two") == 0,
-              round ? "timeline: a lying slot, no multi: one row a record {5,4,3,2,1}"
-                    : "timeline: a lying slot: one row a record {5,4,3,2,1}");
+        CHECK(v.n == 5 && v.r[0].id == 5 && v.r[1].id == 2 && v.r[2].id == 4 &&
+              v.r[3].id == 3 && v.r[4].id == 1 && strcmp(v.r[3].value, "three") == 0 &&
+              strcmp(v.r[4].value, "one") == 0,
+              round ? "timeline: a lying slot, no multi: one row a record {5,2,4,3,1}"
+                    : "timeline: a lying slot: one row a record {5,2,4,3,1}");
         for (n = 0, cur = 0; n < 8; n++) {   /* pages of one */
             v.n = 0; ais_timeline(&a, cur, 1, "", "", collect_tl, &v);
             if (v.n != 1)
                 break;
             walked[n] = (int)(cur = v.r[0].id);
         }
-        CHECK(n == 5 && walked[0] == 5 && walked[1] == 4 && walked[2] == 3 &&
-              walked[3] == 2 && walked[4] == 1,
-              round ? "timeline: a lying slot, no multi: the walk ends {5,4,3,2,1}"
-                    : "timeline: a lying slot: the walk ends {5,4,3,2,1}");
+        CHECK(n == 5 && walked[0] == 5 && walked[1] == 2 && walked[2] == 4 &&
+              walked[3] == 3 && walked[4] == 1,
+              round ? "timeline: a lying slot, no multi: the walk ends {5,2,4,3,1}"
+                    : "timeline: a lying slot: the walk ends {5,2,4,3,1}");
     }
 
     /* a tomb that cannot be read is an error, never "nothing is deleted" */
@@ -2793,6 +2804,99 @@ static void test_timeline_bad_accelerators(void)
         fclose(fp);
     }
     chmod(path, 0600);
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* ---- timeline over a store "multi" does not describe: first lines out of id
+ * order, further lines next to their first and far from it, no "multi", no
+ * "off". The set is read from the store and the pass starts over. */
+static void test_timeline_derived_multi(void)
+{
+    const char *dir = "/tmp/ais_ut_tlderive";
+    ais a;
+    struct tlvec v;
+    char path[AIS_PATH_MAX];
+    FILE *fp;
+
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_close(&a);
+    snprintf(path, sizeof(path), "%s/store", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        fprintf(fp, "5|2026-01-05T00:00:00Z|k|five\n");
+        fprintf(fp, "3|2026-01-03T00:00:00Z|k|three\n");
+        fprintf(fp, "7|2026-01-07T00:00:00Z|k|seven\n");
+        fprintf(fp, "7|2026-02-07T00:00:00Z|k|seven-b\n");
+        fprintf(fp, "7|2026-02-08T00:00:00Z|k|seven-c\n");
+        fprintf(fp, "3|2026-02-03T00:00:00Z|k|three-b\n");
+        fprintf(fp, "1|2026-01-01T00:00:00Z|k|one\n");
+        fprintf(fp, "6|2026-01-06T00:00:00Z|k|six\n");
+        fclose(fp);
+    }
+    snprintf(path, sizeof(path), "%s/next_id", dir); remove(path);
+    snprintf(path, sizeof(path), "%s/off",     dir); remove(path);
+    snprintf(path, sizeof(path), "%s/multi",   dir); remove(path);
+    ais_open(&a, dir);
+
+    v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 5 && v.r[0].id == 7 && v.r[1].id == 6 && v.r[2].id == 5 &&
+          v.r[3].id == 3 && v.r[4].id == 1 && strcmp(v.r[0].value, "seven") == 0 &&
+          strcmp(v.r[3].value, "three") == 0,
+          "timeline: multi read from the store: one row a record {7,6,5,3,1}");
+    v.n = 0; ais_timeline(&a, 6, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 2 && v.r[0].id == 5 && v.r[1].id == 3,
+          "timeline: multi read from the store, page 2 (before 6) = {5,3}");
+    v.n = 0; ais_timeline_key(&a, "k", 3, 2, "", "", collect_tl, &v);
+    CHECK(v.n == 1 && v.r[0].id == 1, "tl-key: multi read from the store, page 3 (before 3) = {1}");
+    ais_close(&a);
+    scratch_rm(dir);
+}
+
+/* ---- the rows of a page hide detached keys: several detaches of one record,
+ * not next to each other in ktomb, and one typed in another case. */
+static void test_timeline_detached_rows(void)
+{
+    const char *dir = "/tmp/ais_ut_tldetach";
+    ais a;
+    struct tlvec v;
+    char path[AIS_PATH_MAX];
+    FILE *fp;
+
+    scratch_rm(dir);
+    ais_open(&a, dir);
+    ais_close(&a);
+    snprintf(path, sizeof(path), "%s/store", dir);
+    fp = fopen(path, "w");
+    if (fp != NULL) {
+        fprintf(fp, "1|2026-01-01T00:00:00Z|a b c d|one\n");
+        fprintf(fp, "2|2026-01-02T00:00:00Z|a b|two\n");
+        fprintf(fp, "3|2026-01-03T00:00:00Z|caf\xc3\xa9 a|three\n");
+        fclose(fp);
+    }
+    snprintf(path, sizeof(path), "%s/next_id", dir); remove(path);
+    snprintf(path, sizeof(path), "%s/off",     dir); remove(path);
+    ais_open(&a, dir);
+    ais_compact(&a);
+    ais_update(&a, 3, "-CAF\xc3\x89");       /* ktomb lines: 3, 1, 2, 1 */
+    ais_update(&a, 1, "-b");
+    ais_update(&a, 2, "-b");
+    ais_update(&a, 1, "-c");
+
+    v.n = 0; ais_timeline(&a, 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 3 && strcmp(v.r[0].keys, "a") == 0 && strcmp(v.r[1].keys, "a") == 0 &&
+          strcmp(v.r[2].keys, "a d") == 0,
+          "timeline: each row hides its detached keys {a, a, a d}");
+    v.n = 0; ais_timeline_key(&a, "a", 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 3 && strcmp(v.r[0].keys, "a") == 0 && strcmp(v.r[2].keys, "a d") == 0,
+          "tl-key: each row hides its detached keys");
+    v.n = 0; ais_timeline_key(&a, "b", 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 0, "tl-key: a key detached from every record has no row");
+    v.n = 0; ais_timeline_key(&a, "c", 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 0, "tl-key: the second detach of a record counts too");
+    v.n = 0; ais_timeline_key(&a, "d", 0, 0, "", "", collect_tl, &v);
+    CHECK(v.n == 1 && v.r[0].id == 1, "tl-key: the key left on that record still finds it");
     ais_close(&a);
     scratch_rm(dir);
 }
@@ -10904,6 +11008,8 @@ int main(void)
     test_timeline_ties();
     test_timeline_many_deleted();
     test_timeline_bad_accelerators();
+    test_timeline_derived_multi();
+    test_timeline_detached_rows();
     test_timeline_after_healed_tail();
     test_timeline_stale_off_slot();
     test_timeline_dates();

@@ -279,7 +279,8 @@ pass over with that set read from the store. The pass asks about every line and
 every row about each of its keys, so the deleted ids, the ids of `multi` and
 the place of each id's lines in `ktomb` are read once and held, each block the
 size of its file (STYLE.md, the heap list). The cost is the record count
-(ROADMAP.md, "Scale"), plus for each row the `ktomb` lines of its own id.
+(ROADMAP.md, "Scale"), plus the `ktomb` lines of its own id for each row and,
+under a tag, for each line that holds the tag.
 
 **Format versions.** v1 was `id|keys|value` (no `ts`); v2 added a local `ts`;
 v3 makes `ts` UTC with a trailing `Z`; v4 makes `mts`, `sts` and `katt` real

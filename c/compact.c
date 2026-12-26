@@ -128,7 +128,7 @@ static int tomb_count_cb(long id, const char *ts, const char *hash, void *ctx)
 
 const struct tomb_ids *tomb_ids_load(const ais *a, struct tomb_ids *t)
 {
-    int dead = tomb_active(a);
+    int dead = tomb_active(a), fitted = 0;
 
     if (dead == 0)
         return NULL;
@@ -139,9 +139,14 @@ const struct tomb_ids *tomb_ids_load(const ais *a, struct tomb_ids *t)
         if (dead > 0 && tomb_each(a, tomb_count_cb, &lines) == 0 && lines > 0 &&
             lines <= INT_MAX && (t->id = malloc((size_t)lines * sizeof(long))) != NULL)
             t->cap = (int)lines;
+        fitted = (t->cap > 0);
     }
     if (dead < 0 || t->cap <= 0 || tomb_each(a, tomb_ids_cb, t) == -1)
         t->over = 1;
+    else if (fitted)
+        t->over = 0;                         /* a line added since the count: the
+                                              * tomb as it was then, not a scan
+                                              * of the file for every id */
     if (t->n > 0)
         qsort(t->id, (size_t)t->n, sizeof(long), store_id_cmp);
     return t;

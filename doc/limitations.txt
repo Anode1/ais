@@ -2,7 +2,7 @@ AIS limitations (for developers)
 ================================
 Hard limits (c/common.h) and design constraints. Plain text, fixed stack
 buffers, no heap in the data path (the few bounded mallocs are listed in
-doc/dev/STYLE.md, "The only heap the core sanctions"). Peak memory is a function of these sizes, never of the data.
+doc/dev/STYLE.md, "The only heap the core sanctions"). Peak memory is a function of these sizes, plus, for a page of Recent and the item count, 8 B per deletion kept, 16 B per detach kept and 26 B per record of several values.
 
 Sizes (compile-time, c/common.h)
   AIS_LINE_MAX   65536   one store line "id|ts|keys|value": a single VALUE, or
